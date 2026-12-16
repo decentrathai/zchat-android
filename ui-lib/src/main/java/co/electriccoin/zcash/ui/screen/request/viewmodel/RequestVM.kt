@@ -20,6 +20,7 @@ import co.electriccoin.zcash.ui.common.wallet.ExchangeRateState
 import co.electriccoin.zcash.ui.design.util.getPreferredLocale
 import co.electriccoin.zcash.ui.screen.qrcode.ext.fromReceiveAddressType
 import co.electriccoin.zcash.ui.screen.receive.ReceiveAddressType
+import co.electriccoin.zcash.ui.screen.request.ext.convertToBigDecimal
 import co.electriccoin.zcash.ui.screen.request.ext.convertToDouble
 import co.electriccoin.zcash.ui.screen.request.model.AmountState
 import co.electriccoin.zcash.ui.screen.request.model.MemoState
@@ -286,10 +287,11 @@ class RequestVM(
                     isValid = null
                 )
             } else if (!resultAmount.contains(allowedNumberFormatValidationRegex)) {
+                // ZC-2324: a refused key keeps the previous text and its validity (0.00000000 stays invalid)
                 AmountState(
                     amount = request.value.amountState.amount,
                     currency = request.value.amountState.currency,
-                    isValid = true
+                    isValid = request.value.amountState.isValid
                 )
             } else {
                 AmountState(
@@ -459,9 +461,14 @@ class RequestVM(
         memo: String,
         zip321BuildUriUseCase: Zip321BuildUriUseCase,
     ): String {
-        val amountNumber = amount.convertToDouble(application)?.toBigDecimal()
+        // ZC-2311: exact from the text, never through a Double (0.00000001 would become 1.0E-8, scale 9)
+        val amountNumber = amount.convertToBigDecimal(application)
         return if (amountNumber == null) {
             Twig.error { "Unexpected amount state" }
+            DEFAULT_URI
+        } else if (amountNumber.signum() <= 0) {
+            // ZC-2324: NonNegativeAmount refuses zero or less; never hand it to the builder
+            Twig.error { "Unexpected non-positive amount" }
             DEFAULT_URI
         } else {
             zip321BuildUriUseCase.invoke(

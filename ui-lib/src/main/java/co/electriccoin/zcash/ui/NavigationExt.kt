@@ -31,7 +31,6 @@ object NavigationTargets {
     const val QR_CODE = "qr_code"
     const val REQUEST = "request"
     const val WHATS_NEW = "whats_new"
-    const val CRASH_REPORTING_OPT_IN = "crash_reporting_opt_in"
 }
 
 object NavigationArgs {

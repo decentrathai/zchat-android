@@ -410,6 +410,8 @@ class InviteReadBeforeItsKeyStillJoinsTest {
                 epoch,
                 held,
             )
+            // ZC-691: a group joined on 2.13 through the chat at the admin's address carries `j`.
+            rig.phone.infos[GID] = TrustedAdminSource.trustedRecord(rig.phone.infos.getValue(GID), TrustedAdminSource.JOINED)
             rig.phone.states[GID] = AnnounceState(usedInviteIds = setOf(inviteTx.txIdString()))
 
             pass(rig, Memo(k2Invite(rig), inviteTx, invitedAt))

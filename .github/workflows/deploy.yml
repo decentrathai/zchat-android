@@ -8,22 +8,14 @@
 # UPLOAD_KEYSTORE_PASSWORD - The password for UPLOAD_KEYSTORE_BASE_64
 # UPLOAD_KEY_ALIAS - The key alias inside UPLOAD_KEYSTORE_BASE_64
 # UPLOAD_KEY_ALIAS_PASSWORD - The password for the key alias
-# FIREBASE_DEBUG_JSON_BASE64 - Optional JSON to enable Firebase (e.g. Crashlytics) for debug builds
-# FIREBASE_RELEASE_JSON_BASE64 - Optional JSON to enable Firebase (e.g. Crashlytics) for release builds
 
 name: Deploy
 
+# ZC-2224: inherited from Zashi. ZChat does not publish to Google Play from CI: the owner uploads the reviewed AAB.
+# The push trigger is removed and build_and_deploy is switched off (if: false), so nothing here can publish by
+# accident, also not from a manual run.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - '.github/ISSUE_TEMPLATE/*'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
-      - 'LICENSE'
-      - 'README.md'
-      - 'docs/**'
 
 concurrency: deploy
 
@@ -65,7 +57,8 @@ jobs:
         run: echo "defined=true" >> $GITHUB_OUTPUT
 
   build_and_deploy:
-    if: needs.check_secrets.outputs.has-secrets == 'true'
+    # ZC-2224: switched off; was "needs.check_secrets.outputs.has-secrets == 'true'".
+    if: false
     needs: [validate_gradle_wrapper, check_secrets]
     environment: deployment
     permissions:
@@ -90,17 +83,6 @@ jobs:
         timeout-minutes: 10
         with:
           gradle-home-cache-cleanup: true
-      - name: Export Google Services JSON
-        env:
-          FIREBASE_DEBUG_JSON_BASE64: ${{ secrets.FIREBASE_DEBUG_JSON_BASE64 }}
-          FIREBASE_RELEASE_JSON_BASE64: ${{ secrets.FIREBASE_RELEASE_JSON_BASE64 }}
-        if: "${{ env.FIREBASE_DEBUG_JSON_BASE64 != '' && env.FIREBASE_RELEASE_JSON_BASE64 != '' }}"
-        shell: bash
-        run: |
-          mkdir -p app/src/debug/
-          mkdir -p app/src/release/
-          echo ${FIREBASE_DEBUG_JSON_BASE64} | base64 --decode > app/src/debug/google-services.json
-          echo ${FIREBASE_RELEASE_JSON_BASE64} | base64 --decode > app/src/release/google-services.json
       - name: Authenticate to Google Cloud for Google Play
         # TODO [#1033]: Use token-based authorization on Google Play for automated deployment
         # TODO [#1033]: https://github.com/Electric-Coin-Company/zashi-android/issues/1033
@@ -148,7 +130,6 @@ jobs:
           ORG_GRADLE_PROJECT_ZCASH_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
           ORG_GRADLE_PROJECT_ZCASH_RELEASE_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
           ORG_GRADLE_PROJECT_ZCASH_RELEASE_KEY_ALIAS_PASSWORD: ${{ secrets.UPLOAD_KEY_ALIAS_PASSWORD }}
-          ORG_GRADLE_PROJECT_ZCASH_FLEXA_KEY: ${{ secrets.FLEXA_PUBLISHABLE_KEY }}
           ORG_GRADLE_PROJECT_ZCASH_CMC_KEY: ${{ secrets.CMC_PUBLISHABLE_KEY }}
         run: |
           ./gradlew :app:publishToGooglePlay

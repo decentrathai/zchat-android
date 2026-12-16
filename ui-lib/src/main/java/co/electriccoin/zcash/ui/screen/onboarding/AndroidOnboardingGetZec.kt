@@ -14,6 +14,7 @@ fun AndroidOnboardingGetZec() {
         onSkip = { viewModel.completeOnboarding() },
         onRequestFromFriend = { viewModel.completeOnboardingAndShowReceive() },
         onCentralizedExchange = { viewModel.completeOnboardingAndShowReceive() },
-        onInAppSwap = { viewModel.completeOnboardingAndShowSwap() },
+        // ZC-2282 (W-206): no In-App Swap option in the Google Play build.
+        onInAppSwap = if (viewModel.isSwapAvailable) ({ viewModel.completeOnboardingAndShowSwap() }) else null,
     )
 }

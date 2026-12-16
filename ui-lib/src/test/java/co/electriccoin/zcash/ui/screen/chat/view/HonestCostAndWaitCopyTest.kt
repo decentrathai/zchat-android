@@ -146,7 +146,7 @@ class HonestCostAndWaitCopyTest {
         assertTrue("failureReasonFor(" in retry.takeLast(3000), "the Retry row does not show why the send failed")
 
         val method =
-            ChatSendCopy::class.java.methods.firstOrNull { it.name == "failureReasonFor" }
+            ChatSendCopy::class.java.methods.firstOrNull { it.name == "failureReasonFor" && it.parameterCount == 1 }
                 ?: fail("ChatSendCopy.failureReasonFor(message) is missing")
         val failed =
             ChatMessage(

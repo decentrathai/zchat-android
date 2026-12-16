@@ -59,7 +59,7 @@ class AiTopupCustomAmountTest {
         // "1.234,5" (Spanish thousands) and "1,234.5" (English thousands) each read one way only: $1234.50.
         for (pasted in listOf("1.234,5", "1,234.5")) {
             assertEquals("1234.5", paste(pasted).settled, "'$pasted'")
-            assertEquals(1234, customUsdTier(paste(pasted).settled), "'$pasted'")
+            assertNull(customUsdTier(paste(pasted).settled), "'$pasted': above the \$1,000 limit (W-230.1)")
         }
         // Typed keystroke by keystroke, the third decimal and the second mark are ignored: the amount never grows.
         assertEquals("1.23", type("1", ".", "2", "3", "4", ",", "5"))
@@ -96,7 +96,7 @@ class AiTopupCustomAmountTest {
         assertNull(customUsdTier("."))
         assertEquals("", paste("").settled)
         assertEquals("12", paste("\$12").settled, "a pasted dollar sign is dropped, as before")
-        assertEquals(1_000_000, customUsdTier("99999999999"), "the upper clamp is unchanged")
+        assertNull(customUsdTier("99999999999"), "ZC-2540: above the server's credit limit there is no quote, not a clamp")
     }
 
     @Test

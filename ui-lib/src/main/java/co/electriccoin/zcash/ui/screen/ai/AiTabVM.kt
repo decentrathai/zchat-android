@@ -997,13 +997,63 @@ class AiTabVM(
                 return@launch
             }
             val answered = ask(asked, { it is TopupHistoryResult.Failure && it.refused }) { client.topupHistory(it) }
+            val r = answered?.takeIf { it.keyStillSaved }?.result
             _topupHistory.value =
-                when (val r = answered?.takeIf { it.keyStillSaved }?.result) {
+                when (r) {
                     null -> TopupHistoryState.Error(walletChanged())
-                    is TopupHistoryResult.Success -> TopupHistoryState.Data(r.deposits)
+                    is TopupHistoryResult.Success -> TopupHistoryState.Data(withSentTopups(r.deposits))
                     is TopupHistoryResult.Failure -> TopupHistoryState.Error(r.error)
                 }
+            // ZC-2356: a deposit credited since the last load moves the balance header in the same pass, with the
+            // server's figure (money-path rule 4: never added up here).
+            if (r is TopupHistoryResult.Success && newlyCredited(r.deposits)) refreshBalance()
         }
+    }
+
+    /** ZC-2356: the credited deposits the last history load showed; null before the first load of this tab. */
+    private var creditedShown: Set<String>? = null
+
+    /** ZC-2356: true when [deposits] hold a credited deposit the last load did not show as credited. */
+    private fun newlyCredited(deposits: List<AiTopupEntry>): Boolean {
+        val credited =
+            deposits
+                .filter { it.status.equals(STATUS_CREDITED, ignoreCase = true) }
+                .mapTo(HashSet()) { it.id.ifEmpty { it.zecTxId } }
+        val before = creditedShown.orEmpty()
+        creditedShown = credited
+        return (credited - before).isNotEmpty()
+    }
+
+    /**
+     * ZC-2355: the server's deposits, after the top-up sends this phone recorded that the server does not list yet
+     * (matched by txid). Such a row is not credited and shows no USD figure; the server's row of the same txid replaces
+     * it, with the server's figures. A row the server has not listed for a day says so instead of "Pending".
+     */
+    private fun withSentTopups(deposits: List<AiTopupEntry>): List<AiTopupEntry> {
+        val sent = useStore { it.pendingTopups() }.orEmpty()
+        if (sent.isEmpty()) return deposits
+        val listed = deposits.mapNotNullTo(HashSet()) { d -> d.zecTxId.lowercase().takeIf { it.isNotEmpty() } }
+        val now = System.currentTimeMillis()
+        val waiting =
+            sent
+                .filter { it.zecTxId.lowercase() !in listed }
+                .map { row ->
+                    AiTopupEntry(
+                        id = "",
+                        zecTxId = row.zecTxId,
+                        zatoshi = row.zatoshi,
+                        usdCredited = -1.0,
+                        status =
+                            if (now - row.sentAtMillis < AiTopupEntry.NOT_RECEIVED_AFTER_MS) {
+                                AiTopupEntry.STATUS_PENDING
+                            } else {
+                                AiTopupEntry.STATUS_NOT_RECEIVED
+                            },
+                        createdAtMillis = row.sentAtMillis,
+                        creditedAtMillis = null,
+                    )
+                }
+        return waiting + deposits
     }
 
     /** Switch Chat↔Image without discarding either history. */
@@ -1041,6 +1091,9 @@ class AiTabVM(
 
     companion object {
         const val DEFAULT_MODEL_ID = "venice-uncensored-1-2"
+
+        /** The server's status of a deposit it credited (GET /api/v1/ai/topup/status). */
+        private const val STATUS_CREDITED = "credited"
 
         /**
          * ZC-733-A: the fixed error line while the AI store cannot be opened; [localizeAiMessage] turns it into

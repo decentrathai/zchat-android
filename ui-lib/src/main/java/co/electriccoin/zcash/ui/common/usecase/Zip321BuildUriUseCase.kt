@@ -25,10 +25,17 @@ class Zip321BuildUriUseCase {
         amount: BigDecimal,
         memo: String,
     ): String {
+        // ZC-2311: NonNegativeAmount checks the scale, not the value, so an exact amount in scale 9 or more
+        // (1.0E-8 = 1 zatoshi) throws. Drop trailing zeros only; a real digit past the zatoshi is refused, never
+        // rounded.
+        val exactAmount = amount.stripTrailingZeros()
+        require(exactAmount.scale() <= ZEC_FRACTION_DIGITS) {
+            "ZIP-321 amount has more than $ZEC_FRACTION_DIGITS decimals (scale ${exactAmount.scale()})"
+        }
         val payment =
             Payment(
                 recipientAddress = RecipientAddress(address),
-                nonNegativeAmount = NonNegativeAmount(amount),
+                nonNegativeAmount = NonNegativeAmount(exactAmount),
                 memo =
                     if (memo.isBlank()) {
                         null
@@ -53,3 +60,5 @@ class Zip321BuildUriUseCase {
         return zip321Uri
     }
 }
+
+private const val ZEC_FRACTION_DIGITS = 8

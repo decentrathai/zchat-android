@@ -1,12 +1,16 @@
 package co.electriccoin.zcash.ui.screen.chat.viewmodel
 
+import cash.z.ecc.android.sdk.model.Memo
 import cash.z.ecc.android.sdk.model.Proposal
 import cash.z.ecc.android.sdk.model.UnifiedSpendingKey
+import cash.z.ecc.android.sdk.model.WalletAddress
+import cash.z.ecc.android.sdk.model.Zatoshi
 import co.electriccoin.zcash.ui.common.datasource.AccountDataSource
 import co.electriccoin.zcash.ui.common.datasource.OnTransactionsStored
 import co.electriccoin.zcash.ui.common.datasource.ProposalDataSource
 import co.electriccoin.zcash.ui.common.datasource.StoredTransaction
 import co.electriccoin.zcash.ui.common.datasource.Zip321TransactionProposal
+import co.electriccoin.zcash.ui.common.model.FeeProbe
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.model.ZashiAccount
@@ -340,6 +344,14 @@ internal class IdsHandshakeSeam(
     /** While set, every submit waits for it after the ids were handed over. */
     @Volatile var holdSubmits: CompletableDeferred<Unit>? = null
 
+    /**
+     * ZC-2288 (ZC-1274 sender fixtures): while true, the price probe and every build answer a real proposal of the
+     * request's payments, each in Ironwood with an Ironwood change ([BundleProposalBytes]), priced at [IRONWOOD_FEE], so
+     * a first contact in one transaction can be asked its exact price and built. Off by default: every other ledger test
+     * keeps today's seam (a probe that throws, a build with no payments).
+     */
+    @Volatile var ironwoodProposals = false
+
     val proposals = AtomicInteger(0)
     val stored: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val submits = AtomicInteger(0)
@@ -372,8 +384,39 @@ internal class IdsHandshakeSeam(
                     .sum()
             return feeCarryingZip321Proposal(peer, zip321Uri, listOf(1_000_000L), it)
         }
+        if (ironwoodProposals) {
+            return Zip321TransactionProposal(
+                destination = WalletAddress.Unified.new(peer),
+                amount = Zatoshi(1_000L),
+                memo = Memo("synthetic-ledger-memo"),
+                proposal = ironwoodProposal(zip321Uri),
+            )
+        }
         return syntheticZip321Proposal(peer, amount = 1_000L, memo = "synthetic-ledger-memo")
     }
+
+    override suspend fun probeZip321Fee(
+        account: WalletAccount,
+        zip321Uri: String,
+    ): FeeProbe =
+        if (ironwoodProposals) {
+            BundleSeams.probeOf(ironwoodProposal(zip321Uri))
+        } else {
+            recording.probeZip321Fee(account, zip321Uri)
+        }
+
+    /** ZC-2288: a proposal of [zip321Uri]'s payments, every one and the change in Ironwood. */
+    private fun ironwoodProposal(zip321Uri: String): Proposal =
+        BundleProposalBytes.proposal(
+            BundleProposalBytes.bytes(
+                BundleProposalBytes.ironwood(
+                    co.electriccoin.zcash.ui.screen.chat.usecase
+                        .zip321Amounts(zip321Uri)
+                        .size,
+                ),
+                fee = IRONWOOD_FEE,
+            ),
+        )
 
     override suspend fun submitTransaction(
         proposal: Proposal,
@@ -419,6 +462,9 @@ internal class IdsHandshakeSeam(
     companion object {
         const val FIRST_ID = 7_001
         const val EXPIRY_AHEAD = 40L
+
+        /** ZC-2288: the fee of an [ironwoodProposals] probe and build (one note in, as BundleProposalBytes' default). */
+        const val IRONWOOD_FEE = 15_000L
     }
 }
 
@@ -461,6 +507,15 @@ internal class LedgerPrefs(
 
     /** While true a note or row write does not reach the store. */
     @Volatile var failRowWrites = false
+
+    /**
+     * ZC-2318: while true the store keeps the accounts and the reason a confirmed Reset records before it wipes anything
+     * (setKexOwedAccount, setKexOwedReason, setZbootQuotedAccount) and answers them back, as the app's store does, so the
+     * Reset's own writes stand. False (the default): the three fall to [base], which refuses them.
+     */
+    @Volatile var keepsResetRecords = false
+    val kexOwedAccount = ConcurrentHashMap<String, String>()
+    val zbootQuotedAccount = ConcurrentHashMap<String, String>()
 
     /** The calls that throw, as a store that cannot be read (by method name). */
     @Volatile var unreadable: Set<String> = emptySet()
@@ -517,11 +572,37 @@ internal class LedgerPrefs(
                 "getPeerNostrPubkey" -> peerNostr[peer()]
                 "isKexOwed" -> peer() in kexOwed
                 "setKexOwed" -> {
-                    if (arg(1) as Boolean) kexOwed += peer() else kexOwed -= peer()
+                    if (arg(1) as Boolean) {
+                        kexOwed += peer()
+                    } else {
+                        kexOwed -= peer()
+                        // As the app's store: the account and the reason go with the mark (only once this world keeps them).
+                        if (keepsResetRecords) {
+                            kexOwedAccount.remove(peer())
+                            kexOwedReason.remove(peer())
+                        }
+                    }
                     true
                 }
                 "getKexOwedPeers" -> kexOwed.toSet()
                 "getKexOwedReason" -> kexOwedReason[peer()]
+                "setKexOwedReason" ->
+                    if (keepsResetRecords) {
+                        val value = arg(1) as String?
+                        if (value == null) kexOwedReason.remove(peer()) else kexOwedReason[peer()] = value
+                        true
+                    } else {
+                        forward(method, args)
+                    }
+                "getKexOwedAccount" -> if (keepsResetRecords) kexOwedAccount[peer()] else forward(method, args)
+                "setKexOwedAccount" ->
+                    if (keepsResetRecords) {
+                        val value = arg(1) as String?
+                        if (value == null) kexOwedAccount.remove(peer()) else kexOwedAccount[peer()] = value
+                        true
+                    } else {
+                        forward(method, args)
+                    }
                 "isZbootQuoted" -> peer() in zbootQuoted
                 "setZbootQuoted" -> {
                     if (arg(1) as Boolean) {
@@ -529,9 +610,20 @@ internal class LedgerPrefs(
                     } else {
                         zbootQuoted -= peer()
                         zbootOwed -= peer()
+                        // As the app's store: the account goes with the allowance (only once this world keeps it).
+                        if (keepsResetRecords) zbootQuotedAccount.remove(peer())
                     }
                     true
                 }
+                "getZbootQuotedAccount" -> if (keepsResetRecords) zbootQuotedAccount[peer()] else forward(method, args)
+                "setZbootQuotedAccount" ->
+                    if (keepsResetRecords) {
+                        val value = arg(1) as String?
+                        if (value == null) zbootQuotedAccount.remove(peer()) else zbootQuotedAccount[peer()] = value
+                        true
+                    } else {
+                        forward(method, args)
+                    }
                 "restoreQuotedZbootAsOwed" -> {
                     zbootQuoted += peer()
                     zbootOwed += peer()
@@ -565,14 +657,19 @@ internal class LedgerPrefs(
                     if (arg(1) as Boolean) grantedRequests += arg(0) as String else grantedRequests -= arg(0) as String
                     true
                 }
-                else ->
-                    try {
-                        method.invoke(base.proxy, *(args ?: emptyArray()))
-                    } catch (e: InvocationTargetException) {
-                        throw e.targetException
-                    }
+                else -> forward(method, args)
             }
         } as ZchatPreferences
+
+    private fun forward(
+        method: java.lang.reflect.Method,
+        args: Array<out Any?>?,
+    ): Any? =
+        try {
+            method.invoke(base.proxy, *(args ?: emptyArray()))
+        } catch (e: InvocationTargetException) {
+            throw e.targetException
+        }
 
     private companion object {
         val WRITE_PREFIXES = listOf("set", "mark", "clear", "add", "commit", "remove", "restore", "save", "delete", "store", "record")

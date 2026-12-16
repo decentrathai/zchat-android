@@ -131,7 +131,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cash.z.ecc.android.sdk.model.Zatoshi
-import co.electriccoin.zcash.ui.BuildConfig
 import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.common.compose.SecureScreen
@@ -160,7 +159,9 @@ import co.electriccoin.zcash.ui.screen.chat.view.components.BottomNavItem
 import co.electriccoin.zcash.ui.screen.chat.view.components.NightwireBottomNav
 import co.electriccoin.zcash.ui.screen.chat.view.components.UnreadBadge
 import co.electriccoin.zcash.ui.screen.update.UpdateCheckTrigger
+import co.electriccoin.zcash.ui.screen.update.UpdateEntry
 import co.electriccoin.zcash.ui.screen.update.UpdateRequiredBar
+import co.electriccoin.zcash.ui.screen.update.rememberUpdateEntry
 import co.electriccoin.zcash.ui.screen.wallettab.WalletTab
 import co.electriccoin.zcash.ui.screen.whatsnew.upgrade.PostUpgradeRules
 import kotlinx.coroutines.Dispatchers
@@ -537,17 +538,19 @@ fun ChatListView(
                                 // Store builds get their updates from the app store, and Play's
                                 // Device & Network Abuse policy forbids in-app self-update, so the
                                 // entry is absent there rather than present and inert.
-                                if (BuildConfig.IS_SELF_UPDATE_ENABLED) {
+                                // ZC-2104: a store install updates in its store; the built-in updater is off there.
+                                val updateEntry = rememberUpdateEntry()
+                                if (updateEntry == UpdateEntry.SELF_UPDATE) {
                                     DropdownMenuItem(
+                                        onClick = {
+                                            showMenu = false
+                                            UpdateCheckTrigger.trigger()
+                                        },
                                         text = {
                                             Text(
                                                 stringResource(R.string.chat_list_menu_check_updates),
                                                 color = chatColors().textPrimary
                                             )
-                                        },
-                                        onClick = {
-                                            showMenu = false
-                                            UpdateCheckTrigger.trigger()
                                         },
                                         leadingIcon = {
                                             Icon(
@@ -557,6 +560,17 @@ fun ChatListView(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
+                                    )
+                                } else if (updateEntry == UpdateEntry.FROM_STORE) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(R.string.update_from_store_line),
+                                                color = chatColors().textSecondary
+                                            )
+                                        },
+                                        onClick = { showMenu = false },
+                                        enabled = false
                                     )
                                 }
                                 DropdownMenuItem(

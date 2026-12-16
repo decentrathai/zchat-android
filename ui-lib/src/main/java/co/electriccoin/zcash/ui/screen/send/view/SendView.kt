@@ -313,6 +313,10 @@ private fun SendMainContent(
                     stringResource(R.string.send_dialog_error_reason_public_crossing)
                 SendStage.REASON_SAPLING_CROSSING ->
                     stringResource(R.string.send_dialog_error_reason_sapling_crossing)
+                SendStage.REASON_SAPLING_DEPOSIT ->
+                    stringResource(R.string.send_dialog_error_reason_sapling_deposit)
+                SendStage.REASON_SAPLING_DEPOSIT_CHANGE ->
+                    stringResource(R.string.send_dialog_error_reason_sapling_deposit_change)
                 else ->
                     stringResource(R.string.send_dialog_error_reason_generic)
             }

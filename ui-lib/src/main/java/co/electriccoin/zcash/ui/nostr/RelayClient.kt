@@ -55,6 +55,12 @@ class RelayClient(private val url: String) {
      */
     var sinceProvider: (() -> Long?)? = null
 
+    /**
+     * ZC-2749: set by the pool in place of [sinceProvider]; asked with the REQ's filter and subscription id, so the line
+     * can tie a lowered REQ to its subscription and to that REQ's EOSE.
+     */
+    var reqSinceProvider: ((filter: Map<String, Any>, subId: String) -> Long?)? = null
+
     /** KI-24: set by the pool; invoked with the subId when the relay ends a live subscription's stored events. */
     var onEose: ((String) -> Unit)? = null
 
@@ -150,7 +156,9 @@ class RelayClient(private val url: String) {
         subId: String,
         filter: Map<String, Any>,
     ): String {
-        val since = runCatching { sinceProvider?.invoke() }.getOrNull()?.takeIf { it > 0 }
+        val perReq = reqSinceProvider
+        val since =
+            runCatching { if (perReq != null) perReq(filter, subId) else sinceProvider?.invoke() }.getOrNull()?.takeIf { it > 0 }
         val sent =
             if (since != null) {
                 sinceBySub[subId] = since

@@ -9,4 +9,6 @@
     <string name="restore_success_button">¡Entendido!</string>
     <string name="restore_success_bullet_1">Mantén la app de ZCHAT abierta con la pantalla del teléfono activa.</string>
     <string name="restore_success_bullet_2">Para evitar que la pantalla se apague, desactiva el modo de ahorro de energía y mantén el teléfono conectado a la corriente.</string>
+    <!-- ZC-2557: borrador para revisión nativa. -->
+    <string name="restore_success_ai_note">Si tu cuenta de IA está vinculada a tu frase de recuperación, tu saldo de IA vuelve aquí y se cierra la sesión en cualquier otro teléfono con esta cuenta cuando este teléfono inicie sesión en la IA. Hasta entonces, el otro teléfono puede seguir usando el saldo.</string>
 </resources>

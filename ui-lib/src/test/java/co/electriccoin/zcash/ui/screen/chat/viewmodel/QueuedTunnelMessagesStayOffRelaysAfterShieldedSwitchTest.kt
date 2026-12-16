@@ -410,6 +410,78 @@ class QueuedTunnelMessagesStayOffRelaysAfterShieldedSwitchTest {
 
     // ------------------------------------------------------------------ S-B1 text
 
+    // ------------------------------------------------------------------ B2-8
+
+    /**
+     * ZC-2642 round 2 (Fable review of cbbeb6e72, finding 2): the Retry's question is open, another send starts running,
+     * and the store stops writing. Pay takes the switched row ([claimSwitchedRow] removes it) and the queued path cannot
+     * store the new row (ChatViewModel ~:19873): at cbbeb6e72 the message is gone (no row, no text handed back, no notice).
+     * Wanted: the message stays in the chat as a FAILED bubble with its text; nothing is queued or paid.
+     */
+    @Test
+    fun `B2-8 a Retry whose new row cannot be stored while another send runs keeps the message as a FAILED bubble`() =
+        runBlocking<Unit> {
+            val c = Chat(13)
+            val vm = c.viewModel()
+            c.queue(vm, LONG_TEXT)
+            c.switchToShielded(vm)
+            c.inboundBoot(vm, epoch = 1)
+            val row = c.switchedRow(vm, LONG_TEXT)
+            val proposalsBefore = c.proposals()
+
+            vm.retryMessage(c.peer, row.id)
+            c.awaitSettled(vm)
+            val asked = HandshakeHarness.sendMessageState(vm)
+            assertEquals(QUESTION, asked.javaClass.simpleName, "fixture: a several-memo Retry did not ask first, state $asked")
+            // Another send starts running while the question is open, and the store stops saving rows.
+            PaymentHarness.setSendMessageState(vm, SendMessageState.Sending)
+            PaymentHarness.setField(vm, "zchatPreferences", commitFails(c.proxy, c.peer))
+            vm.confirmPaidAction()
+            c.awaitSettled(vm)
+
+            assertEquals(0, c.proposals() - proposalsBefore, "a Retry whose row was not stored paid")
+            val queue =
+                ChatViewModel::class.java
+                    .getDeclaredField("messageQueue")
+                    .apply { isAccessible = true }
+                    .get(vm) as List<*>
+            assertEquals(0, queue.size, "a Retry whose row was not stored was queued")
+            val kept = c.outgoingRows(vm).filter { it.text == LONG_TEXT }
+            assertEquals(
+                1,
+                kept.size,
+                "a Retry whose new row could not be stored lost the message: no bubble keeps its text (rows " +
+                    "${c.outgoingRows(vm).map { it.id to it.status }}; text handed back ${FirstMessagePlanChat.restored(vm)})",
+            )
+            assertEquals(MessageStatus.FAILED, kept.single().status, "the kept bubble is not FAILED")
+            assertFalse(kept.single().isPending, "the kept bubble still shows as sending")
+        }
+
+    /** [inner], whose `commitPendingMessage` of [peer]'s rows throws: the store cannot save. */
+    private fun commitFails(
+        inner: ZchatPreferences,
+        peer: String,
+    ): ZchatPreferences =
+        Proxy.newProxyInstance(
+            ZchatPreferences::class.java.classLoader,
+            arrayOf(ZchatPreferences::class.java),
+        ) { p, method, args ->
+            val row = args?.firstOrNull() as? ZchatPreferences.PendingMessageData
+            when {
+                method.name == "toString" -> "CommitFails"
+                method.name == "hashCode" -> System.identityHashCode(p)
+                method.name == "equals" -> p === args?.get(0)
+                method.name == "commitPendingMessage" && row?.peerAddress == peer ->
+                    throw IllegalStateException("synthetic durable write failure")
+                else ->
+                    try {
+                        method.invoke(inner, *(args ?: emptyArray()))
+                    } catch (e: InvocationTargetException) {
+                        throw e.targetException
+                    }
+            }
+        } as ZchatPreferences
+
     @Test
     fun `S-B1 the reason is a resource in English and Spanish and promises no question`() {
         val en = ChatResourceText.strings("values")

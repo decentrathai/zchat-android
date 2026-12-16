@@ -1,5 +1,6 @@
 package co.electriccoin.zcash.ui.common.provider
 
+import co.electriccoin.zcash.ui.BuildConfig
 import co.electriccoin.zcash.ui.common.model.near.ErrorDto
 import co.electriccoin.zcash.ui.common.model.near.NearTokenDto
 import co.electriccoin.zcash.ui.common.model.near.QuoteRequest
@@ -10,12 +11,10 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,23 +48,21 @@ class KtorNearApiProvider(
 ) : NearApiProvider {
     override suspend fun getSupportedTokens(): GetNearSupportedTokensResponse =
         execute {
-            get("https://1click.chaindefuser.com/v0/tokens").body()
+            get(TOKENS_URL).body()
         }
 
     override suspend fun requestQuote(request: QuoteRequest): QuoteResponseDto =
         execute {
-            post("https://1click.chaindefuser.com/v0/quote") {
+            post("$SWAP_PROXY_URL/v0/quote") {
                 contentType(ContentType.Application.Json)
-                header(HttpHeaders.Authorization, AUTH_TOKEN)
                 setBody(request)
             }.body()
         }
 
     override suspend fun submitDepositTransaction(request: SubmitDepositTransactionRequest) {
         execute {
-            post("https://1click.chaindefuser.com/v0/deposit/submit") {
+            post("$SWAP_PROXY_URL/v0/deposit/submit") {
                 contentType(ContentType.Application.Json)
-                header(HttpHeaders.Authorization, AUTH_TOKEN)
                 setBody(request)
             }
         }
@@ -73,9 +70,8 @@ class KtorNearApiProvider(
 
     override suspend fun checkSwapStatus(depositAddress: String): SwapStatusResponseDto =
         execute {
-            get("https://1click.chaindefuser.com/v0/status") {
+            get("$SWAP_PROXY_URL/v0/status") {
                 contentType(ContentType.Application.Json)
-                header(HttpHeaders.Authorization, AUTH_TOKEN)
                 parameter("depositAddress", depositAddress)
             }.body()
         }
@@ -102,12 +98,10 @@ class KtorNearApiProvider(
         }
 }
 
-// Current Zodl/NEAR-Intents 1Click partner token (partner_id=zodl, exp 2027-04-01). Replaces the old
-// 'electriccoin' token (kid 2025-04-23, exp 2026-08-14) — which would have stopped all swaps in Aug 2026.
-// NOTE the "Bearer " prefix: the header is set verbatim from this const; the old value was missing it.
-private const val AUTH_TOKEN =
-    "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjIwMjUtMDEtMTItdjEifQ.eyJ2IjoxLCJrZXlfdHlwZSI6ImRpc3RyaWJ1dG" +
-        "lvbl9jaGFubmVsIiwicGFydG5lcl9pZCI6InpvZGwiLCJpYXQiOjE3NzUwMjc5MzgsImV4cCI6MTgwNjU2MzkzOH0.TwBxHbVpCZWhvREfK0" +
-        "hvQMPn4eibIqBylc9AI-dy7xR5-k519lFoDxqTaIfv70E-Oa4aswOkWv_Rx2OQUkbL41RMHxWiOU6jnn6z6gXVGfylZ-sZK5bELnvPugyucD" +
-        "-BLSRw3ia-czvTO_LDYGBNDO78J0QbjOe0-CIbg06PxA59tui8SGXQ5paGi6bHUpdjnKXOOB1PAwkIZOaZjqrlh4YoATdFhAgEfbfu9zXdNq" +
-        "jtmYfmAzn8B3_hGI_ZoyIN1sR3ka-LWa5rIaIMfaqBTvDFn2zmCdCbUCUMKhkeBijfpVAf3UmrK4gQeLgo70AQqAFSHZeIk6X0loH_AwzBag"
+// ZC-2073: quote, deposit submit and status go to ZChat's swap proxy, which adds ZChat's own 1Click partner key on the
+// server, so the app fee of a quote is credited to ZChat's Developer Wallet; the app holds no key. The base URL is the
+// build value ZCHAT_SWAP_PROXY_URL (gradle.properties).
+private val SWAP_PROXY_URL: String = BuildConfig.ZCHAT_SWAP_PROXY_URL.trimEnd('/')
+
+// The public token list needs no key and carries no fee or wallet data, so it stays a direct call to 1Click.
+private const val TOKENS_URL = "https://1click.chaindefuser.com/v0/tokens"

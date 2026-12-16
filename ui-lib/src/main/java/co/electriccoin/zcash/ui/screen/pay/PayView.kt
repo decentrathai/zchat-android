@@ -82,6 +82,7 @@ import co.electriccoin.zcash.ui.screen.send.view.SendAddressBookHint
 import co.electriccoin.zcash.ui.screen.swap.SlippageButton
 import co.electriccoin.zcash.ui.screen.swap.SwapErrorFooter
 import co.electriccoin.zcash.ui.screen.swap.SwapErrorFooterState
+import co.electriccoin.zcash.ui.screen.swap.SwapProviderNote
 
 @Composable
 internal fun PayView(
@@ -162,6 +163,8 @@ internal fun PayView(
                     state = state.primaryButton
                 )
             }
+            Spacer(16.dp)
+            SwapProviderNote()
         }
     }
 }

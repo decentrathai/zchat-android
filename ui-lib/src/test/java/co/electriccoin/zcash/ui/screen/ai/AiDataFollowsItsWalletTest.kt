@@ -446,7 +446,6 @@ class AiDataFollowsItsWalletTest {
         assertTrue("the keep step does not wait for keep unticked", "if (!keepFiles" in invoke.substring(prompt, keepAt))
         val later =
             listOf(
-                "flexaRepository.disconnect(",
                 "closeFlow(",
                 "recordChatOwner(",
                 "clearSDK(",

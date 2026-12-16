@@ -104,6 +104,14 @@ data class GroupInfo(
      * rebuilt group send messages and grant key requests. Local only; written only when true.
      */
     val rebuiltKeyReachedMember: Boolean = false,
+    /**
+     * ZC-691 (KI-408) — how [creatorPublicKey] was proven, as stored: `<letter>:<first 16 lowercase hex of SHA-256 over
+     * the UTF-8 bytes of the key>` (`j` joined on 2.13 through the chat at the admin's address, `p` that chat was
+     * proven, `c` the Confirm tap). Null: not proven. Only [GroupAdminCheck.trustedCreatorKey] reads it, and a hash
+     * that is not the stored key's reads as absent. Written only with its key ([withCreatorKey]); local only, emitted
+     * only when set; LAST so every positional construction and stored JSON load unchanged.
+     */
+    val creatorKeySource: String? = null,
 ) {
     /**
      * Generate a unique group ID.

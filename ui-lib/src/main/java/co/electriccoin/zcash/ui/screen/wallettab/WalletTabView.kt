@@ -81,7 +81,8 @@ fun WalletTabView(
     oldBalanceCard: OldBalanceCardState?,
     onReceive: () -> Unit,
     onSend: () -> Unit,
-    onSwap: () -> Unit,
+    // ZC-2282 (W-206): null = no Swap button (the Google Play build).
+    onSwap: (() -> Unit)?,
     onShield: () -> Unit,
     onMoveOldBalance: () -> Unit,
     onDismissOldBalance: () -> Unit,
@@ -260,19 +261,21 @@ fun WalletTabView(
                     onClick = onSend,
                     modifier = Modifier.weight(1f)
                 )
-                WalletActionButton(
-                    label = stringResource(R.string.home_button_swap),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.SwapHoriz,
-                            contentDescription = stringResource(R.string.home_button_swap),
-                            tint = cc.textOnAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    onClick = onSwap,
-                    modifier = Modifier.weight(1f)
-                )
+                if (onSwap != null) {
+                    WalletActionButton(
+                        label = stringResource(R.string.home_button_swap),
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = stringResource(R.string.home_button_swap),
+                                tint = cc.textOnAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        onClick = onSwap,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             // 1-click shield entry point — only when there are transparent funds to shield.

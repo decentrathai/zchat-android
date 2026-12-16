@@ -31,16 +31,20 @@ class AdminKeyChangeThroughTheRealPathsTest : KeyChangeAcceptTestBase() {
         chat: KeyChangeAcceptChat,
         creatorKey: String,
     ): ZchatPreferences {
+        // ZC-691: the creator's key captured at a 2.13 join through the chat at PEER carries its source `j`.
         val record =
-            ZMSGGroupProtocol.serializeGroupInfo(
-                GroupInfo(
-                    groupId = GID,
-                    name = "Synthetic group",
-                    creatorAddress = PEER,
-                    createdAt = Instant.ofEpochMilli(AdminCheck.T),
-                    isActive = true,
-                    creatorPublicKey = creatorKey,
+            TrustedAdminSource.trustedRecord(
+                ZMSGGroupProtocol.serializeGroupInfo(
+                    GroupInfo(
+                        groupId = GID,
+                        name = "Synthetic group",
+                        creatorAddress = PEER,
+                        createdAt = Instant.ofEpochMilli(AdminCheck.T),
+                        isActive = true,
+                        creatorPublicKey = creatorKey,
+                    ),
                 ),
+                TrustedAdminSource.JOINED,
             )
         return Proxy.newProxyInstance(
             ZchatPreferences::class.java.classLoader,

@@ -169,7 +169,9 @@ class GroupJoinAcceptReachesCreatorTest {
                 "the chat list never renders the consent question its own ChatViewModel raised when it joined " +
                     "the group, so the paid \"I joined\" reply waits for an answer nobody is shown and the " +
                     "creator keeps the member on Invited (round 5 phone, §4b)",
-                list.contains("NeedsHandshakeSpendConsent") && list.contains("grantHandshakeSpendConsent()"),
+                list.contains("NeedsHandshakeSpendConsent") &&
+                    // ZC-2617: the Allow names the consent question it was shown.
+                    Regex("""grantHandshakeSpendConsent\(\s*\w+\.questionId\s*\)""").containsMatchIn(list),
             )
             assertTrue(
                 "the chat list's consent question has no \"Not now\" that records the answer",

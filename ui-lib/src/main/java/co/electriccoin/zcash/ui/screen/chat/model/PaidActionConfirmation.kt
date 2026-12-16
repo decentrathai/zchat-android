@@ -109,6 +109,34 @@ enum class PaidAction {
      * with its price once; the answer clears the mark, so later messages ask only as any Shielded message does.
      */
     PEER_MOVED_TO_SHIELDED,
+
+    /**
+     * ZC-1274 (SPEC draft 3 2.8) — a first contact in ONE transaction: the message, our key exchange and, when our relay
+     * identity must go on-chain ([PaidActionConfirmation.includesRelayIdentity]), our relay identity. Asked with the exact
+     * price of that one transaction (or, while the funds confirm, the most it may cost); nothing is built before Pay.
+     */
+    FIRST_CONTACT_ONE_TRANSACTION,
+
+    /**
+     * ZC-2350 (W-212) — a Call or Reconnect tap after the user cancelled the first-contact question (W-205 holds the
+     * automatic key exchange): our key exchange alone, one on-chain message, asked before anything is built. Pay sends it
+     * and ends the hold; Cancel pays nothing and keeps it.
+     */
+    KEY_EXCHANGE_AFTER_CANCEL,
+
+    /**
+     * ZC-2873 (owner W-262) — a Call or Reconnect tap whose relay identity (our ZBOOT) can only go on-chain now: the
+     * contact's relay key is unknown, or the relays are not ready or took nothing. One on-chain message, asked with its
+     * price even under the standing consent; Pay sends it against that answer, Cancel pays nothing.
+     */
+    RELAY_IDENTITY_RESEND,
+
+    /**
+     * ZC-2878 (owner W-262) — a Call or Reconnect tap whose own key exchange (our KEX) would be paid on-chain under the
+     * standing consent: the exchange with the contact is incomplete. One on-chain message, asked with its price first;
+     * Pay sends it against that answer, Cancel pays nothing and holds the contact out of the standing consent.
+     */
+    KEY_EXCHANGE_ON_TAP,
 }
 
 /**

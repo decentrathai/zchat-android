@@ -70,6 +70,7 @@ fun About(
     onTermsOfUse: () -> Unit,
     onCheckForUpdates: () -> Unit,
     versionInfo: VersionInfo,
+    selfUpdateAllowed: Boolean = true,
 ) {
     Scaffold(
         topBar = {
@@ -85,6 +86,7 @@ fun About(
             onPrivacyPolicy = onPrivacyPolicy,
             onTermsOfUse = onTermsOfUse,
             onCheckForUpdates = onCheckForUpdates,
+            selfUpdateAllowed = selfUpdateAllowed,
             modifier =
                 Modifier
                     .fillMaxHeight()
@@ -157,7 +159,8 @@ fun AboutMainContent(
     onTermsOfUse: () -> Unit,
     onCheckForUpdates: () -> Unit,
     versionInfo: VersionInfo,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selfUpdateAllowed: Boolean = true,
 ) {
     Column(modifier) {
         Text(
@@ -270,18 +273,44 @@ fun AboutMainContent(
         // Absent in store builds: those update through the app store, and Google Play's Device &
         // Network Abuse policy forbids an app updating itself by any other route.
         if (BuildConfig.IS_SELF_UPDATE_ENABLED) {
-            ZashiListItem(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                state =
-                    ListItemState(
-                        bigIcon = imageRes(R.drawable.ic_update),
-                        title = stringRes(R.string.about_check_for_updates),
-                        onClick = onCheckForUpdates
-                    )
-            )
+            // ZC-2104: a store install updates in its store; the built-in updater is off there (W-167.2).
+            if (selfUpdateAllowed) {
+                ZashiListItem(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    state =
+                        ListItemState(
+                            bigIcon = imageRes(R.drawable.ic_update),
+                            title = stringRes(R.string.about_check_for_updates),
+                            onClick = onCheckForUpdates
+                        )
+                )
+            } else {
+                Text(
+                    modifier =
+                        Modifier.padding(
+                            horizontal = ZashiDimensions.Spacing.spacing3xl,
+                            vertical = ZashiDimensions.Spacing.spacingLg
+                        ),
+                    text = stringResource(R.string.update_from_store_line),
+                    color = ZashiColors.Text.textPrimary,
+                    style = ZashiTypography.textSm
+                )
+            }
         }
 
         Spacer(Modifier.weight(1f))
+
+        // ZC-2120 (W-174): the AI tab shows Venice's badge and Swap the NEAR Intents logo; About says whose marks
+        // they are.
+        Text(
+            modifier =
+                Modifier
+                    .padding(horizontal = ZashiDimensions.Spacing.spacing3xl, vertical = 16.dp)
+                    .fillMaxWidth(),
+            text = stringResource(id = R.string.about_trademark_notice),
+            color = ZashiColors.Text.textSecondary,
+            style = ZashiTypography.textXs
+        )
 
         ZashiVersion(
             modifier = Modifier.fillMaxWidth(),

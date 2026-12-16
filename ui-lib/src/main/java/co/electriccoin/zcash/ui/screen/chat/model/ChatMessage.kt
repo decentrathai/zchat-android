@@ -605,6 +605,9 @@ data class Conversation(
     // free relay — it never spends on-chain — so calls are placeable whenever this is true, EVEN in a
     // VAULT message conversation. Gating call buttons on the message mode alone wrongly hid them here.
     val hasNostrCallChannel: Boolean = false,
+    // ZC-1885: this is the ZChat Team or old Team chat, by the same alias-aware rule as the call receive gate
+    // (TeamCallBlock.isTeamPeer, set by ChatViewModel.withLiveStatus): no Call buttons, no "calls locked" banner.
+    val isTeamChat: Boolean = false,
     // Round 8 D9 (DECISIONS_NIGHT §3): a Shielded chat whose contact has not answered the key exchange yet, so its
     // messages go out without ZChat's own end-to-end layer (ChatViewModel.appLayerE2EPending, the predicate the send
     // path uses). The ⋮ menu says so instead of "always on".
@@ -624,6 +627,14 @@ data class Conversation(
      */
     val isE2EReady: Boolean
         get() = e2eEnabled && e2eKeyExchangeComplete
+
+    /**
+     * ZC-2805 (owner test 24 Nov, O3): the sender-not-verified chip's session: the keys are exchanged and our answer is
+     * settled (E2EAckSettlement). A held first contact's receiver has the contact's key before its answer, so no session
+     * could have signed a message yet. The payment-request chip keeps [isE2EReady].
+     */
+    val senderChipSessionExists: Boolean
+        get() = isE2EReady && e2eAckSettled
 
     /** Honest handshake state for the ⋮-menu row (#257). ON only when we hold both keys AND our KEXACK is
      *  settled; FINISHING covers the responder's un-delivered-ack window and the initiator's KEX→KEXACK

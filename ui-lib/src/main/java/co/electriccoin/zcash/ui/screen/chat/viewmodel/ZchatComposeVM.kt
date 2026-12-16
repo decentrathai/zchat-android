@@ -16,6 +16,7 @@ import co.electriccoin.zcash.ui.common.model.KeystoneAvailability
 import co.electriccoin.zcash.ui.common.model.NetworkUpgradeRequiredException
 import co.electriccoin.zcash.ui.common.model.SendMaxResult
 import co.electriccoin.zcash.ui.common.model.SendMaxUnavailable
+import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.model.ShortfallReason
 import co.electriccoin.zcash.ui.common.model.Zip317
 import co.electriccoin.zcash.ui.common.model.orchardSealedRefusal
@@ -66,6 +67,23 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import co.electriccoin.zcash.ui.common.model.SubmitResult
+import co.electriccoin.zcash.ui.common.sendattempt.BundleAttemptPayload
+import co.electriccoin.zcash.ui.common.sendattempt.LedgerWriteFailedException
+import co.electriccoin.zcash.ui.common.sendattempt.SendAttemptClaim
+import co.electriccoin.zcash.ui.common.sendattempt.SendAttemptKind
+import co.electriccoin.zcash.ui.common.sendattempt.SendAttemptProcess
+import co.electriccoin.zcash.ui.common.sendattempt.SendAttemptTag
+import co.electriccoin.zcash.ui.nostr.NostrChatBridge
+import co.electriccoin.zcash.ui.screen.chat.crypto.SeedDerivedE2EKeyProvider
+import co.electriccoin.zcash.ui.screen.chat.model.AutomaticSetupKind
+import co.electriccoin.zcash.ui.screen.chat.model.FirstContactBundle
+import co.electriccoin.zcash.ui.screen.chat.model.HandshakePaidRecord
+import co.electriccoin.zcash.ui.screen.chat.model.ZATTMessage
+import co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
+import co.electriccoin.zcash.ui.screen.chat.model.ZFILEMessage
+import co.electriccoin.zcash.ui.screen.chat.usecase.FirstContactSetupMemos
+import co.electriccoin.zcash.ui.screen.chat.util.UserFacingSendRefusal
 
 class ZchatComposeVM(
     private val contactBook: ContactBook,
@@ -76,8 +94,17 @@ class ZchatComposeVM(
     private val prefillZchat: PrefillZchatUseCase,
     private val transactionRepository: TransactionRepository,
     private val zchatPreferences: ZchatPreferences,
-    private val validateAddress: ValidateAddressUseCase
+    private val validateAddress: ValidateAddressUseCase,
+    // ZC-2284 (ZC-1274 SPEC draft 3.2): what New Chat's first contact in one transaction needs, as ChatViewModel has them:
+    // the seed our relay identity (KZ) derives from, and the send-attempt ledger every bundle records in. Koin binds both
+    // (viewModelOf); null only in a unit test that installs none, and then no bundle is planned (fail closed).
+    private val persistableWalletProvider: co.electriccoin.zcash.ui.common.provider.PersistableWalletProvider? = null,
+    private val sendAttempts: co.electriccoin.zcash.ui.common.sendattempt.SendAttemptEnvironment? = null,
 ) : ViewModel() {
+    // ZC-2284: our per-contact key pair for a first contact in one transaction, from the seed (the chat's own provider:
+    // no key is made before this process has read its own history). Null without a seed: no bundle.
+    private val seedKeyProvider: SeedDerivedE2EKeyProvider? =
+        persistableWalletProvider?.let { SeedDerivedE2EKeyProvider.create(zchatPreferences, it) }
 
     private val _state = MutableStateFlow<ZchatComposeState>(ZchatComposeState.Loading)
     val state: StateFlow<ZchatComposeState> = _state.asStateFlow()
@@ -138,6 +165,37 @@ class ZchatComposeVM(
 
     @Volatile private var pricedSend: PricedSend? = null
 
+    // ZC-2653 (ZC-2350, ZC-2580): the contact whose first-contact hold reached the disk when the open question opened,
+    // so its Cancel writes nothing more. Null when no question is open or its hold was refused (the setup was withdrawn).
+    @Volatile private var holdStoredAtOpening: String? = null
+
+    /** ZC-2611 — New Chat's open price question and its id; the dialog's Pay names the id ([confirmPaidAction]). */
+    data class PriceQuestion(
+        val confirmation: PaidActionConfirmation,
+        val questionId: Long,
+    )
+
+    private val _priceQuestion = MutableStateFlow<PriceQuestion?>(null)
+
+    /** ZC-2611 — [paidActionConfirmation] with its question's id, set together; what AndroidZchatCompose shows. */
+    val priceQuestion: StateFlow<PriceQuestion?> = _priceQuestion.asStateFlow()
+
+    /** ZC-2611 — the id of the open price question (0 when none). */
+    val paidQuestionId: Long get() = _priceQuestion.value?.questionId ?: 0L
+
+    /**
+     * ZC-2611, ZC-2618 — when the open question opened ([paidQuestionNowMs]); null when none is open. Every question is
+     * stamped as it opens (the first one, a re-ask after a Pay such as the [SendQuoteChangedException] re-price, and one
+     * that took an open one's place): a Pay naming it inside [ChatViewModel.PAID_QUESTION_REPLACE_GUARD_MS] after that
+     * pays nothing and it stays open.
+     */
+    @Volatile private var priceQuestionGuardFromMs: Long? = null
+
+    // ZC-2611: the clock the guard reads; null = the monotonic clock. Only tests set it.
+    @Volatile private var paidQuestionClock: (() -> Long)? = null
+
+    private fun paidQuestionNowMs(): Long = paidQuestionClock?.invoke() ?: (System.nanoTime() / NANOS_PER_MILLI)
+
     // ZC-601: from the tap until the question, a refusal or Pay the form works out the price; it never says "Sending"
     // before Pay.
     @Volatile private var askingPrice = false
@@ -169,6 +227,13 @@ class ZchatComposeVM(
         val coversZboot: Boolean = false,
         // ZC-1306: the funds are confirming, so Pay saves the row at [acceptedTotal] and a block sends it from the chat.
         val waitsForFunds: Boolean = false,
+        // ZC-2284 (ZC-1274 SPEC draft 3 2.1): a first contact in one transaction ("K" or "KZ"): [quote] is that one
+        // transaction (the message's memos and the shape's setup memos), and Pay sends it or nothing.
+        val bundleShape: String? = null,
+        // ZC-2959: a Tunnel first contact whose one transaction ("KZ" or "K") waits for this process to read its own
+        // history (our E2E key waits for it): Pay saves the row with this shape at [acceptedTotal] and pays nothing; a block
+        // sends it from the chat as that one transaction ([ChatViewModel.resumeFundsWaitRows]). Set with [waitsForFunds].
+        val waitingBundleShape: String? = null,
     ) {
         val acceptedTotal: Zatoshi
             get() = Zatoshi(quote.total.value + setupLegs * (setupLeg?.value ?: 0L))
@@ -228,6 +293,13 @@ class ZchatComposeVM(
 
         /** Zatoshi per ZEC, as a decimal scale. */
         private const val ZEC_DECIMALS = 8
+
+        private const val NANOS_PER_MILLI = 1_000_000L
+
+        /** ZC-2611 — the source of [PriceQuestion.questionId] (0 is never an id). */
+        private val PRICE_QUESTION_IDS =
+            java.util.concurrent.atomic
+                .AtomicLong()
 
         /** M1: how much of another chat's address the "already belongs to" notice shows, when it has no name. */
         private const val SHORT_HEAD = 10
@@ -989,18 +1061,72 @@ class ZchatComposeVM(
         _showCostDisclaimer.value = false
     }
 
-    /** ZC-601 — Pay on the price question: send exactly what it priced, or nothing. */
+    /**
+     * ZC-2611 (money-path rule 1) — the Pay of the dialog that showed question [questionId]: it pays only that question
+     * while it is still open, and not inside [ChatViewModel.PAID_QUESTION_REPLACE_GUARD_MS] after it opened (ZC-2618: the
+     * first question too, not only a re-ask). A
+     * Pay for a question no longer on screen pays nothing and leaves the open one open.
+     */
+    fun confirmPaidAction(questionId: Long) {
+        val open = _priceQuestion.value
+        if (open == null || questionId == 0L || questionId != open.questionId) {
+            android.util.Log.w("ZCHAT_SEND", "ZC-2611: a New Chat Pay for a question no longer open: nothing paid")
+            return
+        }
+        val guardFrom = priceQuestionGuardFromMs
+        if (guardFrom != null && paidQuestionNowMs() - guardFrom < ChatViewModel.PAID_QUESTION_REPLACE_GUARD_MS) {
+            android.util.Log.w("ZCHAT_SEND", "ZC-2618: a New Chat Pay inside the guard window after it opened: nothing paid, it stays")
+            return
+        }
+        confirmPaidAction()
+    }
+
+    /** ZC-601 — Pay on the price question: send exactly what it priced, or nothing. The screen names the question. */
+    @androidx.annotation.VisibleForTesting
     fun confirmPaidAction() {
         val priced = pricedSend ?: return
         pricedSend = null
-        _paidActionConfirmation.value = null
+        holdStoredAtOpening = null
+        clearPriceQuestion()
         doSendMessage(priced)
+    }
+
+    private fun clearPriceQuestion() {
+        _paidActionConfirmation.value = null
+        _priceQuestion.value = null
+        priceQuestionGuardFromMs = null
+    }
+
+    /**
+     * ZC-2611 — open [confirmation] as the price question, with a new id. ZC-2618: every question is guarded from this
+     * moment, the first one of this New Chat included.
+     */
+    private fun openPriceQuestion(confirmation: PaidActionConfirmation) {
+        priceQuestionGuardFromMs = paidQuestionNowMs()
+        val questionId = PRICE_QUESTION_IDS.incrementAndGet()
+        _paidActionConfirmation.value = confirmation
+        _priceQuestion.value = PriceQuestion(confirmation, questionId)
     }
 
     /** ZC-601 — Cancel, Back or a tap outside the price question: nothing was built, stored or paid; the form stays. */
     fun dismissPaidAction() {
+        val dismissed = pricedSend
+        val heldAtOpening = holdStoredAtOpening
         pricedSend = null
-        _paidActionConfirmation.value = null
+        holdStoredAtOpening = null
+        clearPriceQuestion()
+        // ZC-2284, ZC-2360 (W-205): New Chat asks only first contacts (bundle, Shielded, Tunnel, funds waiting): every
+        // Cancel holds this contact's automatic key exchange until the user's send or Pay, in this process and on disk.
+        // ZC-2653: the hold was written when the question opened; when it reached the disk there is nothing more to write.
+        if (dismissed == null || heldAtOpening == dismissed.recipient) return
+        if (ChatViewModel.holdFirstContactOf(zchatPreferences, dismissed.recipient)) return
+        // ZC-2588 (as ZC-2580 on the chat screen): a hold the store refused holds in this process only, and after a
+        // restart a chat open or a block would pay the key exchange the user put off. The setup is withdrawn on disk
+        // instead (nothing automatic until the user's next send) and the user is told either way.
+        if (!ChatViewModel.withdrawAutomaticSetupOf(zchatPreferences, dismissed.recipient)) {
+            android.util.Log.w("KEX", "New Chat: hold and withdrawn setup both refused: held in this process only")
+        }
+        _state.value = errorState(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
     }
 
     /** One of this wallet's own addresses: the self registry, the default address, or the send door's own answer. */
@@ -1050,6 +1176,9 @@ class ZchatComposeVM(
         // address and the update-required state before its probe; a Send All in that state has no quote to get here.
         if (!KeystoneAvailability.CHAT_SIGNING && account is KeystoneAccount) throw KeystoneChatSendRefusedException()
         orchardSealedRefusal(account.unified)?.let { throw it }
+        // ZC-2984 (W-276): as ChatViewModel.shieldedFundsRefusal, a wallet with nothing in Ironwood or Orchard whose ZEC is
+        // transparent or Sapling is told to shield it, before anything is probed, asked or paid.
+        if (needsShieldingFirst(account)) throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_SHIELD_NEEDED)
         val memos = ZMSGProtocol.calculateV4ChunkCount(text, zchatPreferences.needsConversationInit(recipient), senderAddress)
         val amount: Zatoshi
         val fee: Zatoshi
@@ -1096,9 +1225,85 @@ class ZchatComposeVM(
                 }
             }
         }
+        // ZC-2284 (ZC-1274 SPEC draft 3 2.1, 2.2, 2.7): a first contact that may share one transaction is asked as one, at
+        // the SDK's exact price of that transaction, as the chat asks it. A shape the SDK would put outside Ironwood, or
+        // one it cannot price, takes the classic question below.
+        if (sendAllQuote == null) {
+            newChatBundleShape(recipient, text, mode, amount.value, account is KeystoneAccount)?.let { shape ->
+                val messageMemos = ZMSGProtocol.calculateV4ChunkCount(text, true, senderAddress)
+                priceNewChatBundle(recipient, messageMemos, shape, amount)?.let { (built, total) ->
+                    return PricedSend(
+                        recipient = recipient,
+                        text = text,
+                        mode = mode,
+                        amountPerOutput = amount.value,
+                        quote =
+                            ChatSendQuote(
+                                recipient = recipient,
+                                chunkCount = messageMemos + FirstContactBundle.setupMemos(shape),
+                                amountPerOutput = amount,
+                                total = Zatoshi(total),
+                                fee = built.fee,
+                            ),
+                        sendAllQuote = null,
+                        bundleShape = shape,
+                    )
+                }
+            }
+            // ZC-2959 (no new wire format): a Tunnel first contact is asked as the one transaction (INIT + KEX + ZBOOT), not as
+            // the classic legs, whose plain INIT says nothing of Tunnel before the contact's Accept. While our key waits for
+            // this process to read its own history that transaction cannot be built yet: it is priced now (placeholder
+            // memos, no key made) and Pay saves it to wait, paying nothing until a block can send it within this total.
+            if (mode == ConversationMode.TUNNEL && keyWaitsForHistory(recipient)) {
+                newChatBundleShape(
+                    recipient,
+                    text,
+                    mode,
+                    amount.value,
+                    account is KeystoneAccount,
+                    assumeHistoryRead = true,
+                )?.let { shape ->
+                    val messageMemos = ZMSGProtocol.calculateV4ChunkCount(text, true, senderAddress)
+                    priceNewChatBundle(recipient, messageMemos, shape, amount)?.let { (built, total) ->
+                        return PricedSend(
+                            recipient = recipient,
+                            text = text,
+                            mode = mode,
+                            amountPerOutput = amount.value,
+                            quote =
+                                ChatSendQuote(
+                                    recipient = recipient,
+                                    chunkCount = messageMemos + FirstContactBundle.setupMemos(shape),
+                                    amountPerOutput = amount,
+                                    total = Zatoshi(total),
+                                    fee = built.fee,
+                                ),
+                            sendAllQuote = null,
+                            waitsForFunds = true,
+                            waitingBundleShape = shape,
+                        )
+                    }
+                }
+            }
+        }
         // ZC-1272: a Tunnel chat's setup is in this one question. A Send All keeps its own figure and its kept reserve.
         val kexDue = sendAllQuote == null && mode != ConversationMode.VAULT && setupKexDue(recipient)
         val zbootDue = sendAllQuote == null && mode != ConversationMode.VAULT && setupZbootDue(recipient)
+        // ZC-2780 (money-path rules 1, 2): the chat's first-message plan check before this question, as the chat asks it.
+        // A plan the wallet cannot pay (a bundle refused for its dust change falls back here) is never asked: nothing is
+        // stored or paid and the reason is shown. Funds still confirming are asked as a wait, as in the chat.
+        // ZC-2782: a question that also asks our relay identity is checked with that leg too: it never asks or allows a
+        // relay identity the wallet cannot pay after the key exchange and the message.
+        // ZC-2793: a relay identity due on its own (our key exchange already went out) is checked too: message, then relay.
+        if (kexDue || zbootDue) {
+            val plan = checkFirstMessagePlan(recipient, memos, amount, kexLeg = kexDue, relayIdentityLeg = zbootDue)
+            if (plan is co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan.WaitForFunds) {
+                return priceWhileConfirming(recipient, text, mode, memos, amount)
+            }
+            if (plan !is co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan.Fundable) {
+                throw UserFacingSendRefusal(firstMessagePlanRefusal(plan))
+            }
+        }
         val outputs = CreateChunkedMessageProposalUseCase.totalCost(1, CreateChunkedMessageProposalUseCase.DEFAULT_AMOUNT_PER_OUTPUT)
         // A one-memo message has the shape of a setup leg, so its fee is that leg's; any other message says nothing about it.
         val setupLeg =
@@ -1127,6 +1332,50 @@ class ZchatComposeVM(
             coversZboot = zbootDue,
         )
     }
+
+    /**
+     * ZC-2780 — the chat's first-message plan check (M2, [co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlanCheck]
+     * as Koin gives it to ChatViewModel): can the wallet pay our key exchange and then this message? Fail closed.
+     * ZC-2782: with [relayIdentityLeg], and then our relay identity (ZBOOT) the question also asks.
+     * ZC-2793: with [kexLeg] false (our key exchange already went out), the message and then our relay identity.
+     */
+    private suspend fun checkFirstMessagePlan(
+        recipient: String,
+        memos: Int,
+        amount: Zatoshi,
+        kexLeg: Boolean,
+        relayIdentityLeg: Boolean,
+    ): co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan =
+        co.electriccoin.zcash.ui.screen.chat.usecase
+            .ProbeFirstMessagePlanUseCase(createChunkedMessageProposal)
+            .check(recipient, memos, amount, relayIdentityLeg, kexLeg)
+
+    /** ZC-2984: nothing in Ironwood or Orchard (pending included, as the chat reads it), something transparent or Sapling. */
+    private fun needsShieldingFirst(account: WalletAccount): Boolean =
+        account.unified.ironwood.total + account.unified.balance.total <= Zatoshi(0) &&
+            (account.totalTransparentBalance > Zatoshi(0) || (account.sapling?.balance?.total ?: Zatoshi(0)) > Zatoshi(0))
+
+    /** ZC-2780 — what a refused first-message plan shows in New Chat: the chat's own texts (ChatViewModel.firstMessagePlanRefusal). */
+    private fun firstMessagePlanRefusal(plan: co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan): String =
+        when (plan) {
+            co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan.WaitForFunds ->
+                CreateChunkedMessageProposalUseCase.PENDING_BALANCE_WAIT_MESSAGE
+            is co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan.Unchecked ->
+                when (val cause = plan.cause) {
+                    is KeystoneChatSendRefusedException,
+                    is OwnAddressChatSendRefusedException,
+                    -> cause.toZchatUserMessage(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+                    else -> {
+                        val update = NetworkUpgradeRequiredException.MESSAGE
+                        if (cause?.toZchatUserMessage(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED) == update) {
+                            update
+                        } else {
+                            ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED
+                        }
+                    }
+                }
+            else -> ChatSendCopy.FIRST_MESSAGE_PLAN_UNFUNDABLE
+        }
 
     /** ZC-1272: our key exchange is still to go, as the chat's bootstrap reads it. */
     private fun setupKexDue(recipient: String): Boolean =
@@ -1179,9 +1428,24 @@ class ZchatComposeVM(
     /** ZC-601 (R1), ZC-1272 — open the one question for [priced]: every leg it covers, with its figure. */
     private fun askThePrice(priced: PricedSend) {
         pricedSend = priced
+        // ZC-2284: the one question of a first contact in one transaction, the chat's own (exact: funds never wait here).
+        priced.bundleShape?.let { shape ->
+            openPriceQuestion(
+                ChatViewModel.bundleConfirmation(shape, priced.quote.total.value, priced.quote.fee, priced.quote.chunkCount, waits = false),
+            )
+            return
+        }
+        // ZC-2959: the same one-transaction question, at most its total (the fee is taken again when it goes), and no word
+        // of confirming ZEC: what it waits for is the wallet's own history, and nothing is paid at Pay.
+        priced.waitingBundleShape?.let { shape ->
+            openPriceQuestion(
+                ChatViewModel.bundleConfirmation(shape, priced.quote.total.value, fee = null, priced.quote.chunkCount, waits = false),
+            )
+            return
+        }
         val outputs = CreateChunkedMessageProposalUseCase.totalCost(1, CreateChunkedMessageProposalUseCase.DEFAULT_AMOUNT_PER_OUTPUT)
         val setupFees = priced.setupLegs * ((priced.setupLeg?.value ?: 0L) - outputs.value)
-        _paidActionConfirmation.value =
+        openPriceQuestion(
             PaidActionConfirmation(
                 action =
                     when {
@@ -1200,7 +1464,8 @@ class ZchatComposeVM(
                 setupLegCost = priced.setupLeg,
                 messageLegCost = priced.quote.total.takeIf { priced.setupLeg != null },
                 waitsForFunds = priced.waitsForFunds,
-            )
+            ),
+        )
     }
 
     /**
@@ -1210,6 +1475,10 @@ class ZchatComposeVM(
     private suspend fun saveWaitingFirstMessage(paid: PricedSend) {
         val accountKey = GetDefaultUnifiedAddressUseCase.accountKeyOf(getSelectedWalletAccount())
         zchatPreferences.setConversationMode(paid.recipient, paid.mode)
+        // ZC-2193: the user sends again (this Pay): an earlier deleted first message withdraws nothing of this one,
+        // as on the paid path below (ZC-1352); else the resume skips this row and the message the user paid for never
+        // goes. The deleted row keeps its own tombstone.
+        zchatPreferences.setAutomaticSetupWithdrawn(paid.recipient, false)
         zchatPreferences.addPendingMessage(
             ZchatPreferences.PendingMessageData(
                 id = "pending_${System.nanoTime()}",
@@ -1223,6 +1492,8 @@ class ZchatComposeVM(
                 acceptedPriceZatoshi = paid.acceptedTotal.value,
                 acceptedAccountKey = accountKey,
                 acceptedMode = paid.mode.name.takeIf { paid.mode != ConversationMode.VAULT },
+                // ZC-2959: the chat's resume sends it as this one transaction (or stops it when the plan changed).
+                firstContactBundle = paid.waitingBundleShape,
             ),
         )
     }
@@ -1241,11 +1512,19 @@ class ZchatComposeVM(
                 account = GetDefaultUnifiedAddressUseCase.accountKeyOf(getSelectedWalletAccount()),
             )
         // ZC-1390: the allowance names the same account (an earlier question's account on it would hold this one back).
-        if (zchatPreferences.setQuotedChatSetup(paid.recipient, setup.encode()) &&
-            paid.coversZboot &&
-            zchatPreferences.setZbootQuotedAccount(paid.recipient, setup.account)
-        ) {
-            zchatPreferences.setZbootQuoted(paid.recipient, true)
+        // ZC-2216: New Chat names no owner row; a stale one an earlier row left is cleared before the grant, under the
+        // lock ChatViewModel's owner-bound writes and withdrawals take.
+        synchronized(ChatViewModel.coveredSetupLock) {
+            if (zchatPreferences.setQuotedChatSetup(paid.recipient, setup.encode()) &&
+                paid.coversZboot &&
+                zchatPreferences.setZbootQuotedAccount(paid.recipient, setup.account) &&
+                (
+                    !zchatPreferences.isZbootQuoted(paid.recipient) ||
+                        zchatPreferences.setZbootQuotedRow(paid.recipient, null)
+                )
+            ) {
+                zchatPreferences.setZbootQuoted(paid.recipient, true)
+            }
         }
     }
 
@@ -1254,6 +1533,376 @@ class ZchatComposeVM(
         if (paid.setupLeg == null) return
         zchatPreferences.setQuotedChatSetup(paid.recipient, null)
         if (paid.coversZboot) zchatPreferences.setZbootQuoted(paid.recipient, false)
+    }
+
+    /**
+     * ZC-2284 (ZC-1274 SPEC draft 3 2.2) — the shape a first message of [text] to [recipient] in [mode] goes out as in one
+     * transaction ("K" or "KZ"), or null (the classic question). The facts the chat's plan reads, for a New Chat first
+     * contact: Shielded is K (no ZBOOT); Tunnel is KZ unless the contact's relay key is known and the relays are ready. No
+     * ledger or no seed (our key pair and relay identity derive from it): no bundle. Read at the tap and again at Pay under
+     * the claims; nothing is written. A fact that cannot be read plans nothing.
+     */
+    @Suppress("CyclomaticComplexMethod", "TooGenericExceptionCaught", "ReturnCount")
+    private suspend fun newChatBundleShape(
+        recipient: String,
+        text: String,
+        mode: ConversationMode,
+        amountZatoshi: Long,
+        keystone: Boolean,
+        assumeHistoryRead: Boolean = false,
+    ): String? {
+        val ledger = sendAttempts?.ledger ?: return null
+        val wallet = persistableWalletProvider ?: return null
+        val keys = seedKeyProvider ?: return null
+        return try {
+            val firstMessage =
+                zchatPreferences.needsConversationInit(recipient) || zchatPreferences.getConversationIdOwedInitOnChain(recipient) != null
+            if (!firstMessage) return null
+            val entries = ledger.all()
+            val ourKey = zchatPreferences.getE2EOurPublicKey(recipient)
+            val zbootDue =
+                mode == ConversationMode.TUNNEL &&
+                    (zchatPreferences.getPeerNostrPubkey(recipient) == null || !NostrChatBridge.isOutboundReady())
+            val facts =
+                FirstContactBundle.Facts(
+                    plainTypedText =
+                        amountZatoshi == CreateChunkedMessageProposalUseCase.DEFAULT_AMOUNT_PER_OUTPUT.value &&
+                            !ZBootMessage.isBootMessage(text) &&
+                            !ZMSGProtocol.isKEXMessage(text) &&
+                            !ZMSGProtocol.isKEXAckMessage(text) &&
+                            !ZFILEMessage.isFileMessage(text) &&
+                            !ZATTMessage.isZatt(text),
+                    paidMode = mode == ConversationMode.VAULT || mode == ConversationMode.TUNNEL,
+                    mainnetUnified = recipient.startsWith("u1"),
+                    keystone = keystone,
+                    ownAddress =
+                        recipient == userAddress ||
+                            zchatPreferences.isSelfAddress(recipient) ||
+                            createChunkedMessageProposal.refusesAsOwnAddress(recipient),
+                    keyChangeWaiting = zchatPreferences.isE2EKeyChanged(recipient),
+                    historyRead = assumeHistoryRead || !keys.isKeyCreationWaitingForHistory(recipient),
+                    responder =
+                        zchatPreferences.getE2EPeerPublicKey(recipient) != null ||
+                            zchatPreferences.getReceivedKexPubkey(recipient) != null,
+                    kexEntryStands = entries.any { it.kind == SendAttemptKind.KEX && it.subject == recipient },
+                    storedOwnKexTxid = zchatPreferences.getE2EKexTxId(recipient) != null,
+                    ownBootSent = zchatPreferences.isOwnBootSent(recipient),
+                    kexPaidRecord =
+                        ourKey != null &&
+                            HandshakePaidRecord.names(
+                                zchatPreferences.getHandshakePaidRecord(HandshakePaidRecord.slot(AutomaticSetupKind.KEX, recipient)),
+                                ourKey,
+                            ),
+                    // New Chat adopts no mark: any owed KEX, covered setup or ZBOOT allowance takes the classic path.
+                    classicInProgress =
+                        zchatPreferences.getQuotedChatSetup(recipient) != null ||
+                            zchatPreferences.isZbootQuoted(recipient) ||
+                            zchatPreferences.isKexOwed(recipient),
+                    zbootDue = zbootDue,
+                    relayIdentityDerivable = !zbootDue || ChatViewModel.deriveNostrIdentityOf(wallet, zchatPreferences) != null,
+                )
+            FirstContactBundle.plan(facts)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            android.util.Log.w(
+                "ZCHAT_SEND",
+                "ZC-2284: a New Chat first contact in one transaction was not planned (${e.javaClass.simpleName})",
+            )
+            null
+        }
+    }
+
+    /** ZC-2959 — our E2E key for [recipient] waits for this process to read its own history; a store that cannot be read: no. */
+    private fun keyWaitsForHistory(recipient: String): Boolean =
+        runCatching { seedKeyProvider?.isKeyCreationWaitingForHistory(recipient) == true }.getOrDefault(false)
+
+    /** ZC-2284 — the SDK's exact price of the one transaction (the chat's own pricing, [ChatViewModel.priceBundleWith]). */
+    private suspend fun priceNewChatBundle(
+        recipient: String,
+        messageMemos: Int,
+        shape: String,
+        amount: Zatoshi,
+    ): Pair<FeeProbe.Built, Long>? =
+        ChatViewModel.priceBundleWith(createChunkedMessageProposal, recipient, messageMemos, shape, amount.value)
+
+    /**
+     * ZC-2284 (ZC-1274 SPEC draft 3.2 2.5) — Pay on New Chat's one-transaction first contact: [paid] goes out as exactly the
+     * transaction its question priced, or nothing. Under the chat's claims (the contact's owed-KEX lock and, for KZ, the
+     * ZBOOT in-flight claim) the plan is read again; a plan other than the one asked throws [SendQuoteChangedException]
+     * (nothing written: the question is asked again). Order of writes, as the chat's: the mark (reason `bundle` naming the
+     * row), the key pair, the memos and the proposal; in onSubmitStarting the set (LIVE, one commit), the row's submit
+     * record, the markers and paid records (a refused write throws: everything stamped is withdrawn and nothing reaches the
+     * SDK), then [onSubmitStarted]; in onTransactionsStored the set's ids, then the row's. When nothing of it reached the
+     * SDK, the stamp, the row and the mark are withdrawn: the form keeps the text.
+     */
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "TooGenericExceptionCaught", "ThrowsCount")
+    private suspend fun sendFirstContactBundle(
+        paid: PricedSend,
+        senderAddress: String,
+        onSubmitStarted: () -> Unit,
+    ) {
+        val shape = checkNotNull(paid.bundleShape)
+        val recipient = paid.recipient
+        val environment = sendAttempts ?: throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+        val wallet = persistableWalletProvider ?: throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+        val keyProvider = seedKeyProvider ?: throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+        val ledger = environment.ledger
+        val rowId = "pending_${System.nanoTime()}"
+        val owner = Any()
+        val lock = ChatViewModel.owedKexLockFor(recipient)
+        var bootClaimed = false
+        var markWritten = false
+        var stamped = false
+        var undoStamp: (() -> Unit)? = null
+        val flights = mutableListOf<String>()
+        lock.lock(owner)
+        try {
+            val account = getSelectedWalletAccount()
+            // The facts again, under the claims.
+            if (newChatBundleShape(recipient, paid.text, paid.mode, paid.amountPerOutput, account is KeystoneAccount) != shape) {
+                throw SendQuoteChangedException()
+            }
+            if (shape == FirstContactBundle.SHAPE_KZ) {
+                if (!ChatViewModel.claimBootInFlight(recipient)) throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+                bootClaimed = true
+            }
+            zchatPreferences.setConversationMode(recipient, paid.mode)
+            // ZC-1352: the user sends again: an earlier deleted first message withdraws nothing of this one.
+            zchatPreferences.setAutomaticSetupWithdrawn(recipient, false)
+            // FC-ID (5.3a item 4): the message and our KEX go out under an id this phone made for the contact.
+            val convId =
+                zchatPreferences.ownConversationIdForStart(recipient)
+                    ?: throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+            // 1. The mark and its account: the reason first, so a mark never stands without the row it names.
+            if (!zchatPreferences.setKexOwedAccount(recipient, GetDefaultUnifiedAddressUseCase.accountKeyOf(account))) {
+                android.util.Log.w("KEX", "The owed-KEX account of a New Chat bundle was not saved")
+            }
+            if (!zchatPreferences.setKexOwedReason(recipient, ZchatPreferences.bundleOwedReason(rowId))) {
+                throw UserFacingSendRefusal(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+            }
+            markWritten = true
+            if (!zchatPreferences.setKexOwed(recipient, true)) {
+                android.util.Log.w("KEX", "The owed-KEX mark of a New Chat bundle was not saved")
+            }
+            ChatViewModel.noteKexOwed(recipient, owed = true)
+            // 2. The key pair.
+            val storedPublic = zchatPreferences.getE2EOurPublicKey(recipient)
+            val storedPrivate = zchatPreferences.getE2EPrivateKey(recipient)
+            val keys =
+                if (storedPublic != null && storedPrivate != null) {
+                    storedPublic to storedPrivate
+                } else {
+                    keyProvider.getOrCreateKeyPairForSend(recipient)?.let { it.publicKey to it.privateKey }
+                } ?: throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+            val (ourPublic, ourPrivate) = keys
+            // 3. The memos (the chat's builders, byte for byte) and the proposal.
+            val identity = ChatViewModel.deriveNostrIdentityOf(wallet, zchatPreferences)
+            identity?.let { runCatching { zchatPreferences.registerOwnNostrPubkey(it.publicKey) } }
+            if (shape == FirstContactBundle.SHAPE_KZ && identity == null) {
+                throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+            }
+            val kexMemo =
+                FirstContactBundleBuilder.kexMemo(convId, senderAddress, ourPublic, ourPrivate, identity?.publicKey, identity?.relay)
+            val zbootMemo =
+                identity?.takeIf { shape == FirstContactBundle.SHAPE_KZ }?.let {
+                    FirstContactBundleBuilder.zbootMemo(
+                        convId,
+                        ourPrivate,
+                        it.publicKey,
+                        it.relay,
+                        zchatPreferences.getNostrRotationIndex().toLong(),
+                    )
+                }
+            val setupMemos = listOfNotNull(kexMemo, zbootMemo)
+            val initMemos = ZMSGProtocol.createChunkedV4InitMessages(convId, senderAddress, paid.text)
+            if (!FirstContactBundle.mayShareOneTransaction(initMemos + setupMemos)) {
+                throw UserFacingSendRefusal(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED)
+            }
+            if (initMemos.size + setupMemos.size != paid.quote.chunkCount) throw SendQuoteChangedException()
+            val stamp = ChatViewModel.nextBundleStamp()
+            val payload = BundleAttemptPayload(rowId, stamp, shape).encode()
+            val kexTag = SendAttemptTag(SendAttemptKind.KEX, recipient, ourPublic, reason = BundleAttemptPayload.REASON, payload = payload)
+            val zbootTag =
+                identity?.takeIf { zbootMemo != null }?.let {
+                    SendAttemptTag(SendAttemptKind.ZBOOT, recipient, it.publicKey, reason = BundleAttemptPayload.REASON, payload = payload)
+                }
+            val kexSlot = HandshakePaidRecord.slot(AutomaticSetupKind.KEX, recipient)
+            val zbootSlot = HandshakePaidRecord.slot(AutomaticSetupKind.ZBOOT, recipient)
+            var begun: List<SendAttemptClaim> = emptyList()
+            var row: ZchatPreferences.PendingMessageData? = null
+            val writtenMarkers = mutableListOf<() -> Unit>()
+            val undo: () -> Unit = {
+                // Markers first, newest first; then the row; then the set (each entry LIVE, with no id).
+                writtenMarkers.asReversed().forEach { runCatching { it() } }
+                writtenMarkers.clear()
+                if (row != null) runCatching { synchronized(ChatViewModel.pendingRowLock) { zchatPreferences.removePendingMessage(rowId) } }
+                for (claim in begun) runCatching { ledger.discard(claim.key, claim.startedAt) }
+            }
+            undoStamp = undo
+            val outcome =
+                withContext(kotlinx.coroutines.NonCancellable + FirstContactSetupMemos(setupMemos)) {
+                    createChunkedMessageProposal(
+                        destinationAddress = recipient,
+                        senderAddress = senderAddress,
+                        message = paid.text,
+                        isFirstMessage = true,
+                        amountPerOutput = Zatoshi(paid.amountPerOutput),
+                        platformFeeAmount = Zatoshi(PLATFORM_FEE_MIN_ZATOSHI),
+                        directSubmit = true,
+                        skipNavigation = true,
+                        conversationId = convId,
+                        sendQuote = paid.quote,
+                        onSubmitStarting = {
+                            val accountHash = environment.accountHash()
+                            // 4.1 the set, LIVE, in one commit.
+                            begun =
+                                if (zbootTag != null) {
+                                    ledger.beginPair(kexTag, zbootTag, stamp, null, SendAttemptProcess.ID, accountHash, null)
+                                } else {
+                                    listOf(ledger.begin(kexTag, stamp, null, SendAttemptProcess.ID, accountHash, null, null))
+                                }
+                            begun.forEach {
+                                SendAttemptProcess.enter(it.flightId)
+                                flights += it.flightId
+                            }
+                            try {
+                                // 4.2 the row's submit record: the row is written with it, in flight in this process.
+                                SendAttemptProcess.enter(rowId)
+                                flights += rowId
+                                val written =
+                                    ZchatPreferences.PendingMessageData(
+                                        id = rowId,
+                                        text = paid.text,
+                                        timestampMillis = Instant.now().toEpochMilli(),
+                                        peerAddress = recipient,
+                                        sendAmountZatoshi = paid.amountPerOutput,
+                                        submitTracked = true,
+                                        submitStartedAtMillis = ChatViewModel.nextBundleStamp(),
+                                        attemptProcessId = SendAttemptProcess.ID,
+                                        attemptAccountHash = accountHash,
+                                        firstContactBundle = shape,
+                                    )
+                                row = written
+                                synchronized(ChatViewModel.pendingRowLock) { zchatPreferences.commitPendingMessage(written) }
+
+                                // 4.3 the markers and paid records of the shape, each confirmed.
+                                fun mark(
+                                    write: () -> Boolean,
+                                    undoMark: () -> Unit,
+                                ) {
+                                    writtenMarkers += undoMark
+                                    if (!write()) {
+                                        throw LedgerWriteFailedException("ZC-2284: a marker of the New Chat bundle was not written")
+                                    }
+                                }
+                                mark({ zchatPreferences.setOwnBootSent(recipient, true) }) {
+                                    zchatPreferences.setOwnBootSent(recipient, false)
+                                }
+                                mark({ zchatPreferences.setHandshakePaidRecord(kexSlot, HandshakePaidRecord.encode(ourPublic, stamp)) }) {
+                                    if (HandshakePaidRecord.isRecord(zchatPreferences.getHandshakePaidRecord(kexSlot), ourPublic, stamp)) {
+                                        zchatPreferences.setHandshakePaidRecord(kexSlot, null)
+                                    }
+                                }
+                                if (zbootTag != null) {
+                                    val bootKey = zbootTag.identity
+                                    val bootRecord = HandshakePaidRecord.encode(bootKey, stamp)
+                                    mark({ zchatPreferences.setHandshakePaidRecord(zbootSlot, bootRecord) }) {
+                                        val standing = zchatPreferences.getHandshakePaidRecord(zbootSlot)
+                                        if (HandshakePaidRecord.isRecord(standing, bootKey, stamp)) {
+                                            zchatPreferences.setHandshakePaidRecord(zbootSlot, null)
+                                        }
+                                    }
+                                    mark({ zchatPreferences.setSentNostrBootPubkey(recipient, bootKey) }) {
+                                        if (zchatPreferences.getSentNostrBootPubkey(recipient) == bootKey) {
+                                            zchatPreferences.setSentNostrBootPubkey(recipient, null)
+                                        }
+                                    }
+                                }
+                                // R2-6 (c): the INIT may go out from here; never send it again.
+                                zchatPreferences.markConversationInitSubmitted(recipient, convId)
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                undo()
+                                throw e
+                            }
+                            stamped = true
+                            onSubmitStarted()
+                        },
+                        onTransactionsStored = { stored ->
+                            val ids = stored.map { it.txId }
+                            val expiries = stored.mapNotNull { s -> s.expiryHeight?.let { s.txId to it } }.toMap()
+                            // 5. the set's ids in one commit, then the row's.
+                            if (begun.size == 2) {
+                                ledger.recordStoredPair(begun[0], begun[1], ids, expiries)
+                            } else {
+                                ledger.recordStored(begun.single(), ids, expiries)
+                            }
+                            updateBundleRow(rowId, checkNotNull(row)) {
+                                it.copy(
+                                    submittedTxIds = (it.submittedTxIds + ids).distinct(),
+                                    submittedExpiries = it.submittedExpiries + expiries,
+                                )
+                            }
+                        },
+                    )
+                }
+            val submittedIds =
+                when (outcome) {
+                    is SubmitResult.Success -> outcome.txIds
+                    is SubmitResult.Failure -> outcome.txIds
+                    is SubmitResult.Partial -> outcome.txIds
+                    is SubmitResult.GrpcFailure -> outcome.txIds
+                    is SubmitResult.SentUnconfirmed -> outcome.txIds
+                    null -> emptyList()
+                }.distinct()
+            row?.let { written ->
+                if (submittedIds.isNotEmpty()) {
+                    updateBundleRow(rowId, written) { it.copy(submittedTxIds = (it.submittedTxIds + submittedIds).distinct()) }
+                }
+            }
+            begun.forEach { runCatching { ledger.finish(it) } }
+        } catch (e: Exception) {
+            // Nothing of it reached the SDK: what this run stamped and its mark go (the form keeps the text). A send that
+            // may have gone out keeps everything; the chat settles it from its row and its set.
+            val nothingSent = !stamped || memoFailureProvesNothingSent(e, submitStarted = true)
+            if (nothingSent) {
+                if (stamped) runCatching { undoStamp?.invoke() }
+                if (markWritten) withdrawNewChatBundleMark(recipient, rowId)
+            }
+            throw e
+        } finally {
+            if (bootClaimed) ChatViewModel.releaseBootInFlight(recipient)
+            flights.forEach(SendAttemptProcess::leave)
+            if (lock.holdsLock(owner)) runCatching { lock.unlock(owner) }
+        }
+    }
+
+    /** ZC-2284 — [rowId]'s row, as stored (or as this send wrote it when the store returns none), changed by [change]. */
+    private fun updateBundleRow(
+        rowId: String,
+        written: ZchatPreferences.PendingMessageData,
+        change: (ZchatPreferences.PendingMessageData) -> ZchatPreferences.PendingMessageData,
+    ) {
+        synchronized(ChatViewModel.pendingRowLock) {
+            val current = zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId } ?: written
+            check(current.submitStartedAtMillis == written.submitStartedAtMillis) { "the send's row changed" }
+            zchatPreferences.commitPendingMessage(change(current))
+        }
+    }
+
+    /** ZC-2284: the owed mark this New Chat bundle wrote goes (a mark naming another row, or of another kind, stays). */
+    private fun withdrawNewChatBundleMark(
+        recipient: String,
+        rowId: String,
+    ) {
+        val named = runCatching { zchatPreferences.getKexOwedReason(recipient)?.let(ZchatPreferences::bundleOwedRow) }.getOrNull()
+        if (named != rowId) return
+        if (runCatching { zchatPreferences.setKexOwed(recipient, false) }.getOrDefault(false)) {
+            runCatching { zchatPreferences.setKexOwedReason(recipient, null) }
+            ChatViewModel.noteKexOwed(recipient, owed = false)
+        } else {
+            android.util.Log.w("KEX", "A New Chat bundle's owed mark was not withdrawn (it pays nothing; adoptable, its row is gone)")
+        }
     }
 
     /**
@@ -1381,13 +2030,52 @@ class ZchatComposeVM(
                     // running. The form moved while the price was worked out: that price is for a send it no
                     // longer holds, and nothing is asked.
                     endFlight()
-                    if (holdsWhatWasPriced(priced)) askThePrice(priced)
+                    if (holdsWhatWasPriced(priced)) {
+                        // ZC-2653 (ZC-2350, ZC-2580 as on the chat screen): the hold is written before the question
+                        // opens, so a process that ends with it open pays no automatic key exchange. A refused hold
+                        // withdraws the setup on disk instead; when the store refuses both, a Cancel could keep
+                        // nothing past the process: nothing is asked, the text stays and the user is told.
+                        val held = ChatViewModel.holdFirstContactOf(zchatPreferences, priced.recipient)
+                        if (!held && !ChatViewModel.withdrawAutomaticSetupOf(zchatPreferences, priced.recipient)) {
+                            android.util.Log.w("KEX", "New Chat: hold and withdrawn setup both refused: not asked")
+                            _state.value = errorState(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+                            return@launch
+                        }
+                        holdStoredAtOpening = priced.recipient.takeIf { held }
+                        askThePrice(priced)
+                    }
                     updateState()
                     return@launch
                 }
                 val text = paid.text
+                // ZC-2780: Pay asks the plan check again before anything is written, the hold included (as the chat's send
+                // gate): a wallet that can no longer pay our key exchange and then the message pays and writes nothing.
+                // ZC-2793: and a relay identity it priced on its own (our key exchange already went out).
+                if (paid.coversKex || paid.coversZboot) {
+                    val plan =
+                        withContext(Dispatchers.IO) {
+                            checkFirstMessagePlan(
+                                recipient,
+                                paid.quote.chunkCount,
+                                Zatoshi(paid.amountPerOutput),
+                                kexLeg = paid.coversKex,
+                                relayIdentityLeg = paid.coversZboot,
+                            )
+                        }
+                    if (plan !is co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan.Fundable) {
+                        throw UserFacingSendRefusal(firstMessagePlanRefusal(plan))
+                    }
+                }
                 // ZC-1272: the user accepted a price for what the form still holds: the cost notice has nothing to add.
                 zchatPreferences.setAcknowledgedMessageCost()
+                // ZC-2284 (W-205, ZC-2316): the user's Pay ends a cancelled first contact's hold, as in the chat.
+                withContext(Dispatchers.IO) { ChatViewModel.endFirstContactHoldOf(zchatPreferences, recipient) }
+                if (paid.bundleShape != null) {
+                    // ZC-2284: the one transaction the question priced, or nothing (a changed plan or price asks again).
+                    withContext(Dispatchers.IO) { sendFirstContactBundle(paid, senderAddress) { submitStarted = true } }
+                    navigationRouter.replace(ChatDetail(recipient))
+                    return@launch
+                }
                 if (paid.waitsForFunds) {
                     withContext(Dispatchers.IO) { saveWaitingFirstMessage(paid) }
                     endFlight()

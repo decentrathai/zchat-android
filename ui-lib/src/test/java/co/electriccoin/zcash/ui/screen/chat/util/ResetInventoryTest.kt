@@ -74,9 +74,12 @@ class ResetInventoryTest {
     private val table =
         listOf(
             Row("app/src/main/AndroidManifest.xml", "<provider", 1, NO_FILE),
+            // ZC-2801: the start-up sweep of camera_* captures; a file at the top of cache/ goes with every keep value.
+            Row("app/src/main/java/co/electriccoin/zcash/app/ZcashApplication.kt", "cacheDir", 1, WALLET),
             Row("app/src/zcashmainnetFossDebug/AndroidManifest.xml", "<provider", 1, NO_FILE),
             Row("app/src/zcashmainnetFossRelease/AndroidManifest.xml", "<provider", 1, NO_FILE),
             Row("app/src/zcashmainnetStoreDebug/AndroidManifest.xml", "<provider", 1, NO_FILE),
+            Row("app/src/zcashmainnetStoreRelease/AndroidManifest.xml", "<provider", 1, NO_FILE),
             Row("app/src/zcashtestnetFossDebug/AndroidManifest.xml", "<provider", 1, NO_FILE),
             Row("app/src/zcashtestnetFossRelease/AndroidManifest.xml", "<provider", 1, NO_FILE),
             Row("app/src/zcashtestnetStoreDebug/AndroidManifest.xml", "<provider", 1, NO_FILE),
@@ -89,14 +92,6 @@ class ResetInventoryTest {
                 2,
                 CRASH_REPORTS
             ),
-            Row("crash-android-lib/src/zcashmainnetStoreDebug/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashmainnetStoreDebug/AndroidManifest.xml", "android:process=", 2, PROCESS),
-            Row("crash-android-lib/src/zcashmainnetStoreRelease/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashmainnetStoreRelease/AndroidManifest.xml", "android:process=", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreDebug/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreDebug/AndroidManifest.xml", "android:process=", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreRelease/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreRelease/AndroidManifest.xml", "android:process=", 2, PROCESS),
             Row("$PREFERENCE_IMPL/AndroidPreferenceProvider.kt", "EncryptedSharedPreferences.create(", 1, WALLET),
             Row("$PREFERENCE_IMPL/AndroidPreferenceProvider.kt", "getSharedPreferences(", 1, WALLET),
             Row("spackle-android-lib/src/main/AndroidManifest.xml", "<provider", 1, NO_FILE),
@@ -137,6 +132,8 @@ class ResetInventoryTest {
             Row("$U/screen/changeidentity/IdentityManager.kt", "getSharedPreferences(", 1, DATA),
             Row("$U/screen/chat/AndroidChat.kt", "cacheDir", 2, DATA),
             Row("$U/screen/chat/AndroidChat.kt", "setPrimaryClip", 2, CLIPBOARD),
+            // ZC-2801: Take Photo's raw capture, cache/camera_<ms>.jpg, not one of the kept cache folders.
+            Row("$U/screen/chat/CameraCaptureFiles.kt", "cacheDir", 6, WALLET),
             Row("$U/screen/chat/datasource/AddressCacheImpl.kt", "getSharedPreferences(", 1, DATA),
             Row("$U/screen/chat/datasource/AvatarStore.kt", "filesDir", 3, DATA),
             Row(
@@ -187,6 +184,16 @@ class ResetInventoryTest {
             Row("$U/screen/update/UpdateChecker.kt", "cacheDir", 2, WALLET),
             Row("$U/screen/update/UpdateChecker.kt", "externalCacheDir", 1, "none: the external cache, which no Reset touches (R25)"),
             Row("$U/screen/update/UpdateChecker.kt", "getSharedPreferences(", 2, kept("shared_prefs/zchat_update_check.xml")),
+            // ZC-2025 (orchestrator decision 17 Nov 2026): the background check for a REQUIRED update is handled like every
+            // other ZChat notice, job and preference. Its notification is cancelled by the pass and its channel stays, as
+            // every channel does on a Reset; its periodic job (unique name) is stopped with all work; its "last notified"
+            // stamp is its OWN file (RequiredUpdateNotification.STAMP_PREFS_NAME), not the kept zchat_update_check.xml,
+            // and is deleted without keep by listing (it is in no kept set).
+            Row("$U/screen/update/RequiredUpdateNotification.kt", ".notify(", 1, NOTICES),
+            Row("$U/screen/update/RequiredUpdateNotification.kt", "NotificationChannel(", 1, NOTICES),
+            Row("$U/screen/update/RequiredUpdateNotification.kt", "PendingIntent.get", 1, NOTICES),
+            Row("$U/screen/update/RequiredUpdateNotification.kt", "getSharedPreferences(", 1, DATA),
+            Row("$U/screen/update/RequiredUpdateWorker.kt", "WorkRequest", 2, JOBS),
             Row("$U/screen/viewingkeyexport/ViewingKeyExportVM.kt", "setPrimaryClip", 1, CLIPBOARD),
             // ZC-090-O: old wallet data that was set aside goes without keep (W-52).
             Row("$U/screen/walletstartup/WalletDataDatabaseFiles.kt", "noBackupFilesDir", 2, DATA),

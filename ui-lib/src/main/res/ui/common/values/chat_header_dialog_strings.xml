@@ -25,6 +25,9 @@
     <string name="chat_a11y_mode_shielded">Mode: Shielded</string>
     <string name="chat_a11y_mode_tunnel">Mode: Tunnel</string>
     <string name="chat_a11y_mode_open">Mode: Open</string>
+    <!-- ZC-2805: a held Tunnel first contact: the chip's readable label and its dialog text. "Accept" is chat_request_accept. -->
+    <string name="chat_a11y_mode_tunnel_pending">Mode: Tunnel, waiting for your Accept</string>
+    <string name="chat_mode_dialog_tunnel_pending">Tunnel, waiting for your Accept: your contact started a Tunnel chat. Until you tap Accept, no message is sent from this chat. Accept sends your answer on chain, at the price shown beside it; once your answer is sent, this chat switches to Tunnel and its messages go free over the relays.</string>
     <!-- The mode chip's dialog: the button that opens the mode picker. -->
     <string name="chat_mode_dialog_change">Change mode</string>
     <!-- The price on the send button of a paid send. %1$s = the least this message costs, in ZEC (the app's formatter). -->
@@ -33,7 +36,7 @@
     <string name="chat_send_cost_cd">Send. Costs at least %1$s ZEC.</string>
     <!-- ZC-1482 (train OT213n B2): the mode intro dialog's texts. The two bodies are byte for byte MODE_INTRO_TUNNEL_BODY and MODE_INTRO_OPEN_BODY (ConversationModeUi.kt), which the honesty tests pin. -->
     <string name="chat_mode_intro_title">Choose how each chat travels</string>
-    <string name="chat_mode_intro_tunnel_body">Tunnel: a secure handshake, then free messages through the same Nostr relays as Open. If you never finished a handshake with this contact, switching to Tunnel costs two or three on-chain payments, each at least 0.00017 ZEC; the exact number is shown before you pay, and both of you need ZChat 2.13 or newer.</string>
+    <string name="chat_mode_intro_tunnel_body">Tunnel: a secure handshake, then free messages through the same Nostr relays as Open. If you never finished a handshake with this contact, switching to Tunnel costs up to two on-chain payments, each at least 0.00017 ZEC; the exact number is shown before you pay, and both of you need ZChat 2.13 or newer.</string>
     <string name="chat_mode_intro_open_body">Free, end-to-end encrypted messages through three Nostr relays, one run by ZChat and two by other people. Relays can\'t read them. But each relay can see your chat key (one key for all your chats), your IP address, when you\'re online, and which chat keys you send to. Needs the contact\'s ZCHAT code (scan their QR or paste their zchat: link), which carries their chat key; with only a bare Zcash address, use Tunnel instead. Voice calls allowed.</string>
     <string name="chat_mode_intro_footer">All three modes are end-to-end encrypted. The mode is picked per conversation and can be changed anytime in the chat header.</string>
     <!-- ZC-1482: the privacy card's detail rows. -->

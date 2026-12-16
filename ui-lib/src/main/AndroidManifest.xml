@@ -17,6 +17,8 @@
     <!-- Required from API 34 to raise a full-screen incoming-call UI over the lockscreen. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- ZC-2049: the message and call listener starts again after a reboot (BootListenerReceiver). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- ZC-1925: AndroidCallRingPlayer wakes the screen with ACQUIRE_CAUSES_WAKEUP, which target 34+ allows only with this. -->
     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -76,6 +78,16 @@
         <receiver
             android:name=".work.SyncAlarmReceiver"
             android:exported="false" />
+
+        <!-- ZC-2049: after a reboot (sent after the first unlock) starts the listener when a wallet exists and background
+             sync is on. Not exported: only the system sends this broadcast to it. -->
+        <receiver
+            android:name="co.electriccoin.zcash.ui.service.BootListenerReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Accept/Decline taps from the incoming-call notification. Not exported —
              only our own PendingIntents target it. -->

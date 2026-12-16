@@ -12,7 +12,42 @@ directly impact users rather than highlighting other key architectural updates.*
 
 ## [Unreleased]
 
-## [2.13.0 (21300)] - 2026-09-22
+## [2.13.2 (21302)] - 2026-12-16
+
+### Changed:
+- Required for the Zcash network upgrade of December 2026 (NU8). The upgrade starts at block 3,685,000, around 17 December 2026. ZChat now uses an updated Zcash library that knows the new rules, so your payments and on-chain messages are accepted after the upgrade. After it, ZChat 2.13.1 and older can't send ZEC or on-chain messages. Your ZEC stays on the blockchain. Don't uninstall ZChat: uninstalling deletes your chats.
+- Payments into the old Sapling pool from your other funds are refused. From this upgrade the Zcash network no longer accepts them, so ZChat stops such a payment before anything is sent and says Not sent, nothing was paid. If the address starts with zs1 or can only receive into Sapling, ask your contact for a current address. If only the change would go back into Sapling, try a smaller amount. ZChat already refuses these payments before the upgrade starts.
+- Automatic setup steps say when they are refused. If ZChat can't send an automatic step for a contact or a group for this Sapling reason, a short notice names the contact, says the step was not sent and nothing was paid, and why.
+
+## [2.13.1 (21301)] - 2026-11-18
+
+### Added:
+- Messages and calls after a restart. If background sync is on, ZChat listens for Tunnel and Open messages and calls again after you restart your phone, without you opening it first.
+- A notification when an update is required. If your version can no longer send, ZChat tells you with a notification, not only with the bar inside the app. The notice goes away once the network accepts your version again.
+- Hang up on the lock screen. During a call, the call card on the lock screen has a Hang up button. It does not show your contact's name there.
+- Venice and NEAR Intents by name. The AI tab shows the Built in Venice badge, and Swap names NEAR Intents, the service that carries out swaps.
+
+### Changed:
+- Coming from 2.12.4 or older? Zcash upgraded its network this year, and older versions can't send on it. Keep ZChat open while it catches up; until then your balance may look incomplete. Don't uninstall ZChat: uninstalling deletes your chats.
+- Pictures sent with Send File lose their hidden data. A JPEG, PNG or WebP picture sent with Send File loses its location, camera and other hidden data, as photos sent with Send Image do. Picture formats ZChat can't clean (HEIC, AVIF, TIFF, JPEG XL, PSD) are not sent with Send File; send them with Send Image. A file whose content is not the GIF, PDF, ZIP or M4A it claims to be is not sent, and a .txt file must be UTF-8 text. ZChat then says Not sent and why. A large camera JPEG sent with Send File arrives without its Ultra HDR layer and its Motion Photo video.
+- The free AI trial comes with 2.13.1. A new AI account opened with this version can get the free trial while that day's trial budget lasts. ZChat 2.13.0 and older no longer get a new free trial; they are asked to update ZChat.
+- Swaps go through ZChat's server. Quotes, deposits and status checks now go to ZChat's server, which passes them to NEAR Intents with ZChat's own partner key, without your IP address, and keeps no record of them. NEAR Intents still sees each swap: the assets, the amounts and the addresses.
+- Installed from an app store? If F-Droid, IzzyOnDroid or another store installed ZChat, the store updates it and the built-in updater stays off. Its update buttons say: Updates come from the app store you installed ZChat from. Copies from GitHub or zsend.xyz keep the updater.
+- Updating from the app. Before the download, ZChat says that Android may ask you to turn on Install unknown apps for ZChat.
+- More in Spanish. The background sync card and the chat notification settings are in Spanish on a Spanish phone.
+- Already in ZChat: swaps between ZEC and other tokens through NEAR Intents (1Click), in the Wallet tab, with a 0.5% ZChat fee shown in the quote before you confirm; and an AI assistant with models hosted by Venice, paid with ZEC. AI prompts are not end-to-end encrypted: they pass through ZChat's server to Venice.
+- Known issues of this version are listed in the release notes on GitHub (github.com/decentrathai/zchat-android/releases).
+
+### Fixed:
+- Photos lose their hidden data. Small photos sent with Send Image used to keep their location and camera data; that data is now removed. Larger photos were already sent without it.
+- Pay and Allow wait 1 second. Price and permission questions keep Pay and Allow off for 1 second after they open, so a quick second tap can't pay a question you have not seen. Pay pays only the price on the screen, for that one message: if ZChat asks again with another price, the earlier tap pays nothing.
+- Cancel in New Chat pays nothing. If you cancel the price of a first message in New Chat, nothing is paid for it later, even after a restart. If ZChat can't save that choice on your phone, it does not ask, pays nothing, keeps your text and tells you.
+- Nothing is paid for a message that was not saved. If ZChat is closed right after you tap Pay on a first message, nothing is paid for a message that was not saved on your phone. If ZChat can't save a message, it stays Failed with Retry and keeps your text or file; nothing is paid, and ZChat tells you.
+- Retry after a mode switch. Retry on a message that stayed Failed when the chat changed mode pays at most once, and pays nothing if you delete that message while it is being sent.
+- Deleting a message no longer pays for it. If you delete a first message while ZChat is still setting up its key exchange, neither the key exchange nor the message is paid.
+- AI sign-in limits. When too many new AI accounts are opened or too many sign-ins are tried, the message no longer says it is because of your network.
+
+## [2.13.0 (21300)] - 2026-11-17
 
 ### Changed:
 - Why you had to update. Zcash upgraded its network twice this year (28 July and 6 November 2026). Older ZChat versions can't send on it or see what arrives on it. This version can.

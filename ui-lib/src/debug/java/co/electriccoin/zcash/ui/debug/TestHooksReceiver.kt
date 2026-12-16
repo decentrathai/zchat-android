@@ -67,7 +67,7 @@ import org.koin.core.context.GlobalContext
  *     make the documented `adb shell am broadcast` trigger impossible on non-rooted devices.
  *
  * Trigger (COMPONENT-TARGETED — implicit `-a`-only broadcasts do not reach manifest-declared
- * receivers on targetSdk 35, so the component must be named explicitly):
+ * receivers on targetSdk 35 and later (36 since ZC-2265), so the component must be named explicitly):
  *   adb shell am broadcast -n <debug-appId>/co.electriccoin.zcash.ui.debug.TestHooksReceiver \
  *       -a xyz.zsend.zchat.debug.INJECT_ACK_PROPOSAL
  * (debug-appId e.g. `xyz.zsend.zchat.testnet.foss.debug` for testnet FOSS debug.)

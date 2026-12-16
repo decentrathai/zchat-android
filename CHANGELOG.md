@@ -6,9 +6,87 @@ and this application adheres to [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+## [ZCHAT 2.13.2] - 2026-12-16
+
+Emergency update for the Zcash network upgrade NU8 (mainnet block 3,685,000, around 17 December 2026), built on 2.13.1.
+Match this entry to the published release notes on release day. versionCode 21302; the APKs carry 213020 (universal),
+213021 (armeabi-v7a) and 213022 (arm64-v8a); the Google Play bundle io.zchat 213024.
+
+### Changed:
+- Zcash Android SDK fork 3.0.0-nu7-zchat.30 (2.13.1's build plus NU8: the new network upgrade's branch and
+  activation height), pinned by SHA-256; test builds may read it from a local Maven folder, release builds refuse that.
+- ZIP 219 (NU8 makes Sapling withdrawal-only): a payment that pays or returns change into Sapling while any input is
+  not Sapling is refused before anything is built, stored or paid, at every height, with "Not sent. Nothing was paid"
+  and the reason (recipient case: ask for a current address; change case: try a smaller amount). Automatic steps
+  (KEX, KEXACK, group key grants, owed KEX) refused this way show a toast naming the contact and the step; nothing is
+  paid. EN + ES.
+
+### Known issues:
+- A wallet holding both current and Sapling funds cannot pay a Sapling-only (zs1) address (refused, nothing paid).
+- An owed KEX refused as a Sapling deposit is not sent again by itself; Retry on the notice or a new Reset sends it.
+- The full list is in the release notes.
+
+## [ZCHAT 2.13.1] - 2026-11-30
+
+Match this entry to the published release notes on release day and drop any line whose gate failed on the frozen
+build. versionCode 21301; the APKs carry 213010 (universal), 213011 (armeabi-v7a) and 213012 (arm64-v8a).
+
+### Added:
+- After a phone restart, the message and call listener starts again when a wallet exists and background sync is on
+  (no need to open ZChat first).
+- A required update also shows one notification from a background check, not only the bar inside the app; the
+  notice is taken back once this version's sync completes on the network again.
+- The ongoing-call card keeps its Hang up button on the lock screen; there it does not show the contact's name.
+- Smaller per-phone APKs (arm64-v8a, armeabi-v7a) beside the universal APK, for app stores and manual downloads.
+- The AI tab shows the official Built in Venice badge; Swap names NEAR Intents with its logo; About carries the
+  trademark notice.
+
+### Changed:
+- Send File (owner W-240): a JPEG, PNG or WebP picture, recognised by its bytes whatever type the picker declared, is
+  sent without its metadata (the same allow-list strip as Send Image: Exif GPS and camera tags, XMP, IPTC, comments,
+  maker data; orientation kept); one that cannot be stripped is not sent. Picture formats the strip does not handle
+  (HEIC/HEIF, AVIF, TIFF/DNG, JPEG XL, PSD) are not sent with Send File, whatever type was declared, and the refusal
+  points to Send Image. GIF, PDF, ZIP and M4A go out unchanged only when their bytes are that type; a .txt file must
+  be UTF-8 text (no NUL; a UTF-8 BOM allowed). Refusals are short toasts that start with "Not sent:". Side effects: a
+  large camera JPEG sent with Send File loses its Ultra HDR gain map and Motion Photo video (bytes after the image
+  end are dropped); text files in UTF-16, Latin-1 or Windows-1252 are refused.
+- The 2.13.1 app claims its free AI trial when it opens an AI account (W-163.3). Once 2.13.1 is published, 2.13.0 and
+  older get no new free trial; the AI server tells them to update ZChat (2.13.0 can still top up).
+- Swap quotes, deposit submits and status checks go through ZChat's server, which forwards them to NEAR Intents (1Click)
+  with ZChat's own partner key, without the user's IP address, and keeps no record of them. The partner key that came
+  with the forked wallet code is gone from the app. The public token list is still fetched from 1Click directly.
+- Installs by F-Droid, IzzyOnDroid or another store keep the built-in updater off; the store updates them. Their
+  update bar, About and chat-list menu say "Updates come from the app store you installed ZChat from." instead of
+  offering a self-update.
+- The update prompt says that Android may ask to turn on Install unknown apps.
+- The background sync card, its channel and the chat notification channel are string resources, in English and Spanish.
+- The swap and pay info texts, What ZCHAT Protects and the store description say what ZChat's server sees of a swap.
+- The store description gives the NU7 wait for received ZEC: 10 confirmations, about 4 to 5 minutes.
+- The AI sign-up and sign-in limit messages no longer say "from this network".
+
+### Fixed:
+- Photos shared with Send Image at or below 500 KB, which went out byte for byte, are now sent without their Exif, XMP
+  and other metadata (strict allow-list strip); larger photos were already re-encoded without it.
+- Every price and handshake-permission question keeps Pay / Allow disabled for 1 second after it opens, and the view
+  model refuses a confirm inside that window; each question has its own id, so a Pay pays only the question on the
+  screen, and a re-ask with a new price is never paid by the earlier tap (also in New Chat and group questions).
+- New Chat asks a first-contact price only when the hold or the withdraw behind it is stored; Cancel then pays
+  nothing, also after a restart. When the store refuses both, it asks nothing, pays nothing, keeps the text and shows
+  the storage notice.
+- A first message's row is stored on disk before its owed key exchange, allowance and owner are written (also for
+  queued and attachment first messages), so a process death right after Pay pays nothing for a message that was not
+  saved. A row the store cannot save stays FAILED with Retry and its text or file, nothing paid, with the storage
+  notice (shown once even while another send runs).
+- A Retry of a message left FAILED by a mode switch keeps the old row until the new one is stored: it pays at most
+  once, a Delete of the old row during the Retry pays nothing and leaves one copy, and a refused Retry leaves one
+  copy.
+- Deleting a fresh first message while its key exchange is being built pays neither the key exchange nor the message;
+  a Delete that is cut off no longer leaves a key exchange owed that a later block would pay.
+
 ## [ZCHAT 2.13.0] - 2026-11-17
 
-Required after the Zcash network upgrade of 28 July 2026 (Ironwood).
+Required after the Zcash network upgrade of 28 July 2026 (Ironwood). Match this entry to the published release notes
+(`RELEASE_NOTES_2130_DRAFT.md`) on release day and drop any line whose gate failed on the frozen build.
 
 ### Why:
 - Since the upgrade, ZChat 2.12.4 and older can't send on the blockchain, can't see Vault (Shielded) messages sent to
@@ -24,9 +102,6 @@ Required after the Zcash network upgrade of 28 July 2026 (Ironwood).
 - A reminder in Shielded chats with friends who haven't updated, with a button to ask them to.
 - Group messages and group actions (invite, add, remove, rotate key, leave) state their on-chain cost and ask first.
 - More of the app in Spanish (chat screens, menus, group screens, many dialogs).
-- A preview with Send and Cancel before a picture is sent, and a full-screen picture viewer with Save and Share.
-- A "Missed call" notification, on its own channel, when nobody answers while ZChat is in the background.
-- Declined chat requests can always be found and restored from the chat-list menu.
 
 ### Changed:
 - Privacy wording in the app now says plainly what relays and servers can see.
@@ -34,19 +109,6 @@ Required after the Zcash network upgrade of 28 July 2026 (Ironwood).
 - Keys for new chats are derived from the recovery phrase; chats begun earlier keep their existing keys.
 - The protocol fee on each on-chain message (one output of 0.00001 ZEC / 1,000 zatoshi, less when the message
   output itself is smaller) now goes to a new fee address.
-- A group invitation waits until you tap Join and joins nothing before that; group messages sent before you join are
-  not delivered to you.
-- If a contact's key exchange waits for your Accept, ZChat does not send Shielded messages, photos, files or replies in
-  that chat, and nothing is paid, until you tap Accept.
-- After you accept a contact's new key, Shielded messages in that chat wait, unpaid, until your own key exchange for
-  the new key has finished (up to an hour).
-- Every amount field follows the same rules: typing closes a "which amount did you mean" question, a key that does not
-  fit is ignored, and a pasted number with separators is refused where ZChat cannot ask.
-- Cost texts say what you pay and when; New Chat and the group screens show the whole cost, including the 0.00001 ZEC
-  ZChat fee.
-- A call that comes in while ZChat is open shows only the call screen's Accept and Decline.
-- The ZChat Team chat, including the old ZChat Team contact, shows no Call buttons, and a call from the ZChat Team
-  never rings.
 
 ### Fixed:
 - Send Payment read "0,5" as 5 ZEC (the comma was dropped); a comma now counts as the decimal point, also in time-lock
@@ -70,20 +132,6 @@ Required after the Zcash network upgrade of 28 July 2026 (Ironwood).
   Spanish too.
 - A kept chat copy is offered only to the wallet it belongs to, and restoring it no longer hides chats written meanwhile.
 - "Still reading this chat's history" no longer promises that the message goes by itself; tap Retry when it finishes.
-- Shielded messages sealed before a key exchange had finished can be opened again, at no cost. A message that still
-  cannot be read says why and no longer offers a paid Re-establish.
-- The "keys out of sync" banner no longer comes back after a chat has recovered or after Re-establish was paid.
-- A wallet that cannot pay for a Shielded message is told so before any price question, and nothing is paid.
-- A first message no longer pays for its key exchange and then fails because the change left is too small.
-- A funded wallet is no longer told it has 0 ZEC when you send just after ZChat starts.
-- A finished send shows its exact fee, and no send is called successful before the network has confirmed it.
-- Received amounts of 0.00005 ZEC or less are marked "Too small to spend" and explained.
-- The balance fits the screen without hiding digits; Wallet, Receive, call and group screens are clearer and fit at
-  large font sizes.
-- Call log and call buttons are in Spanish, and fifteen Spanish lines were rewritten to say the same as English about
-  cost, waiting and privacy.
-- Voice and video calls ring in Shielded chats; before, they never reached the contact. A friend still on 2.12.4 does
-  not hear calls in a Shielded chat until they update.
 
 ## [ZCHAT 2.12.4] - 2026-07-12
 

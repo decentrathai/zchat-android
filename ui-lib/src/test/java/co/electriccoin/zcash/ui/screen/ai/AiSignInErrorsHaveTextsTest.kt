@@ -126,8 +126,8 @@ class AiSignInErrorsHaveTextsTest {
             mapOf(
                 "ai_signin_wallet_not_ready" to "ZCHAT is still opening your wallet. Tap Retry in a moment.",
                 "ai_signin_server_not_ready" to "ZCHAT's AI service cannot sign this wallet in yet. Try again later.",
-                "ai_signin_too_many" to "Too many AI sign-in attempts from this network. Try again later.",
-                "ai_signup_limit" to "ZCHAT cannot open another new AI account from this network right now. Try again later.",
+                "ai_signin_too_many" to "Too many AI sign-in attempts right now. Try again later.",
+                "ai_signup_limit" to "ZCHAT cannot open another new AI account right now. Try again later.",
                 "ai_signin_refused" to "The AI service did not accept this wallet's sign-in. Try again later.",
                 "ai_signin_elsewhere" to "This wallet's AI account was just opened on another phone. Tap Retry to use it here.",
                 DROPPED to

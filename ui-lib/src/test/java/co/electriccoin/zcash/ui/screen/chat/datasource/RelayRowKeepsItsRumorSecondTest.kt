@@ -154,6 +154,8 @@ class RelayRowKeepsItsRumorSecondTest {
                 "acceptedPriceZatoshi",
                 "acceptedAccountKey",
                 "acceptedMode",
+                // ZC-1274 (W-196): the row's one-transaction plan ("K" / "KZ").
+                "firstContactBundle",
             )
         val FIELD_COUNT_AFTER = FIELDS.size
     }

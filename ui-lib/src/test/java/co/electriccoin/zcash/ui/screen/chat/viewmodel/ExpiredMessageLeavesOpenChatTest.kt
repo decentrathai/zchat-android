@@ -167,6 +167,8 @@ class ExpiredMessageLeavesOpenChatTest {
                     "hideMessages" to { a ->
                         @Suppress("UNCHECKED_CAST")
                         hidden += a[0] as Set<String>
+                        // ZC-2151: a working store reports that the hides were saved.
+                        true
                     },
                     "getExpiredMessageIds" to { _ -> emptySet<String>() },
                     "getOrPutMessageExpiryAnchorMillis" to { a -> a[1] },

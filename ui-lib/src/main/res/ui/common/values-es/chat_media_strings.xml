@@ -31,6 +31,10 @@
     <string name="chat_file_saved_to">Guardado en %1$s/%2$s</string>
     <string name="chat_file_save_failed">No se pudo guardar el archivo. Inténtalo otra vez.</string>
     <string name="chat_file_send_failed">No se pudo enviar el archivo. Inténtalo otra vez.</string>
+    <!-- ZC-2658: una imagen JPEG, PNG o WebP elegida con Archivo cuyos datos ocultos (GPS, cámara, XMP) no se pudieron quitar; no se envió nada -->
+    <string name="chat_file_picture_not_cleaned">No se envió: no se pudo quitar la ubicación y otros datos. Usa Enviar imagen.</string>
+    <!-- ZC-2658 r3: un archivo elegido con Archivo cuyos bytes no son del tipo que declara (un ZIP, PDF, GIF o M4A que no lo es, datos binarios marcados como texto) y que no es una imagen; no se envió nada -->
+    <string name="chat_file_not_its_type">No se envió: este archivo no es del tipo que indica.</string>
 
     <!-- R9-4: el texto de un adjunto cuya subida o envío ha fallado (Reintentar lo envía otra vez) -->
     <string name="chat_photo_failed_label">📷 Foto (fallida)</string>
@@ -48,4 +52,5 @@
     <string name="chat_image_preview_view_once">Ver una vez: la verá una vez y luego desaparece</string>
     <string name="chat_image_preview_send">Enviar</string>
     <string name="chat_image_preview_cancel">Cancelar</string>
+    <string name="chat_share_refused_own_app">ZChat no puede compartir sus propias imágenes consigo mismo. Guarda la imagen primero o envíala desde un chat.</string>
 </resources>

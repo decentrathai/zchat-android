@@ -43,8 +43,16 @@ internal class RelayMessageNotifier(
         synchronized(handled) {
             if (keys.any { handled.containsKey(it) }) return
             // KI-24: also a wrap older than the seen list's floor (its id may have left the list; this memory is
-            // only as old as the process), so a relay replay of an old message never alerts again.
-            if (prefs.hasSeenNostrEvent(chat.eventId, chat.wrapCreatedAtSec)) return
+            // only as old as the process), so a relay replay of an old message never alerts again. ZC-2755: unless
+            // dispatch is handing it over as never handled (its ZC-2746 exemption for a just-bound key); then the
+            // seen list alone decides, as it did in the bridge.
+            val seen =
+                if (NostrChatBridge.isDispatchedAsUnhandled(chat.eventId)) {
+                    prefs.hasSeenNostrEvent(chat.eventId)
+                } else {
+                    prefs.hasSeenNostrEvent(chat.eventId, chat.wrapCreatedAtSec)
+                }
+            if (seen) return
             keys.forEach { handled[it] = true }
         }
         val alert =

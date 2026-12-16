@@ -35,4 +35,6 @@
     <string name="about_quantum_badge_tooltip">New funds use Zcash\'s Ironwood pool</string>
     <!-- QA2 B7 (ZC-1617): the About row that opens the update check; was a literal in AboutView. -->
     <string name="about_check_for_updates">Check for Updates</string>
+    <!-- ZC-2120 (W-174): trademark and no-affiliation notice for the Venice badge and the NEAR Intents logo. -->
+    <string name="about_trademark_notice">Venice and NEAR Intents are trademarks of their respective owners. ZChat is independent and not affiliated with or endorsed by them.</string>
 </resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ZC-2025: borrador del agente para revisión nativa (17 nov). Mismo tono que update_required_strings.xml. -->
+<resources>
+    <string name="update_notification_channel_name">Actualizaciones necesarias</string>
+    <string name="update_notification_title">Actualiza ZChat</string>
+    <string name="update_notification_text">Esta versión no puede enviar en la red de Zcash actualizada. La versión %1$s está lista. Tu saldo está a salvo.</string>
+    <string name="update_notification_action">Actualizar</string>
+</resources>

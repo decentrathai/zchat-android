@@ -75,7 +75,9 @@ data class ConfirmationProgress(
 fun confirmationProgress(networkHeight: Long?, minedHeight: Long?, trusted: Boolean): ConfirmationProgress? {
     if (networkHeight == null || minedHeight == null) return null
     val required = if (trusted) TRUSTED_CONFIRMATIONS else UNTRUSTED_CONFIRMATIONS
-    val confirmations = (networkHeight - minedHeight + 1).coerceIn(0L, required.toLong()).toInt()
+    // ZC-2955: a mined note has at least its own block, so a server tip that lags below the mined height never reads
+    // "0 of 3" (a reorg un-mines the note instead: minedHeight null, no progress).
+    val confirmations = (networkHeight - minedHeight + 1).coerceIn(1L, required.toLong()).toInt()
     return ConfirmationProgress(
         confirmations = confirmations,
         required = required,
@@ -91,11 +93,14 @@ fun confirmationProgress(networkHeight: Long?, minedHeight: Long?, trusted: Bool
  * [isOwnChange] — the note is the wallet's own change (a send's change, a shielding, a ZIP 318
  * crossing): Internal scope, so the SDK needs only [TRUSTED_CONFIRMATIONS].
  * [isTrusted] — the SDK's ZIP 315 trust status for the transaction; also [TRUSTED_CONFIRMATIONS].
+ * [valueZat] — ZC-2955: the value the transaction put into the wallet (its received notes, change included), so the
+ * wait banner can tell which receipt pays a send ([sendWaitProgress]); 0 when not known.
  */
 data class PendingReceipt(
     val minedHeight: Long?,
     val isOwnChange: Boolean,
     val isTrusted: Boolean,
+    val valueZat: Long = 0L,
 ) {
     val isTrustedForSpend: Boolean
         get() = isOwnChange || isTrusted
@@ -123,6 +128,32 @@ fun soonestPendingReceipt(networkHeight: Long?, receipts: Collection<PendingRece
 /** [soonestPendingReceipt] resolved to its [ConfirmationProgress] — what the card and the dialog render. */
 fun soonestConfirmationProgress(networkHeight: Long?, receipts: Collection<PendingReceipt>): ConfirmationProgress? =
     soonestPendingReceipt(networkHeight, receipts)?.progressAt(networkHeight)
+
+/**
+ * ZC-2955 — the progress the wait banner of a send that needs [needZat] shows: the receipts not yet complete, taken in
+ * the order they complete (fewest blocks owed first, ties in list order), are added to [spendableZat] one by one, and the
+ * first whose value makes the total reach [needZat] is the one the send waits for. So our own change ("2 of 3") never
+ * stands in for the deposit that alone pays the send, and the count never falls back to a later receipt while blocks
+ * pass. When nothing pending reaches [needZat] the last receipt to complete is shown (the wait is at least that long);
+ * null when nothing is pending or no tip is known.
+ */
+fun sendWaitProgress(
+    networkHeight: Long?,
+    receipts: Collection<PendingReceipt>,
+    spendableZat: Long,
+    needZat: Long,
+): ConfirmationProgress? {
+    val pending =
+        receipts
+            .mapNotNull { receipt -> receipt.progressAt(networkHeight)?.takeUnless { it.isComplete }?.let { receipt to it } }
+            .sortedBy { (_, progress) -> progress.remainingBlocks }
+    var cover = spendableZat
+    for ((receipt, progress) in pending) {
+        cover += receipt.valueZat
+        if (cover >= needZat) return progress
+    }
+    return pending.lastOrNull()?.second
+}
 
 /** ZC-1341: what one on-chain memo's output carries (CreateChunkedMessageProposalUseCase.DEFAULT_AMOUNT_PER_OUTPUT). */
 private const val MEMO_DUST_ZAT = 1_000L
@@ -162,7 +193,12 @@ fun pendingReceiptFrom(
     if (!ownChange && !incoming) return null
     // ZC-1341: the 1,000 zat a memo delivers can never pay a 17,000 zat step, so its count is not the wait ("9 of 10" at 6).
     if (!ownChange && totalReceivedZat > 0L && totalReceivedZat <= receivedNoteCount * MEMO_DUST_ZAT) return null
-    return PendingReceipt(minedHeight = minedHeight, isOwnChange = ownChange, isTrusted = isTrusted)
+    return PendingReceipt(
+        minedHeight = minedHeight,
+        isOwnChange = ownChange,
+        isTrusted = isTrusted,
+        valueZat = totalReceivedZat.coerceAtLeast(0L),
+    )
 }
 
 /**

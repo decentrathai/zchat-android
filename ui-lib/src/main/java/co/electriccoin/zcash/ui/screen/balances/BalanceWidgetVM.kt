@@ -104,12 +104,15 @@ class BalanceWidgetVM(
 
     /**
      * [WalletAccount.isAllShielded], measured against [spendable]: everything is [spendable], or the only rest is
-     * transparent dust too small to shield. With [WalletAccount.spendableShieldedBalance] it is exactly isAllShielded.
+     * transparent dust too small to shield beside shielded funds (ZC-2985: a transparent-only wallet keeps its button,
+     * which leads to Shield or says the funds are too small to shield). With [WalletAccount.spendableShieldedBalance] it
+     * is exactly isAllShielded.
      */
     private fun WalletAccount.isAllSpendable(spendable: Zatoshi): Boolean =
         totalBalance == spendable ||
             (
                 totalBalance > spendable &&
+                    totalShieldedBalance > Zatoshi(0) &&
                     spendable == totalShieldedBalance &&
                     totalTransparentBalance > Zatoshi(0) &&
                     !isShieldingAvailable

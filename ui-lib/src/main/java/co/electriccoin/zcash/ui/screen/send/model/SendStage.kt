@@ -8,6 +8,7 @@ import co.electriccoin.zcash.ui.common.model.NetworkUpgradeRequiredException
 import co.electriccoin.zcash.ui.common.model.OrchardSealedException
 import co.electriccoin.zcash.ui.common.model.PublicCrossingException
 import co.electriccoin.zcash.ui.common.model.SaplingCrossingException
+import co.electriccoin.zcash.ui.common.model.SaplingDepositException
 
 sealed class SendStage {
     data object Form : SendStage()
@@ -30,6 +31,8 @@ sealed class SendStage {
         const val REASON_IRONWOOD_CONFIRMING = "ironwood_confirming" // $NON-NLS
         const val REASON_PUBLIC_CROSSING = "public_crossing" // $NON-NLS
         const val REASON_SAPLING_CROSSING = "sapling_crossing" // $NON-NLS
+        const val REASON_SAPLING_DEPOSIT = "sapling_deposit" // $NON-NLS
+        const val REASON_SAPLING_DEPOSIT_CHANGE = "sapling_deposit_change" // $NON-NLS
         const val REASON_UPDATE_REQUIRED = "update_required" // $NON-NLS
         const val REASON_GENERIC = "generic" // $NON-NLS
 
@@ -42,6 +45,8 @@ sealed class SendStage {
                 is NetworkUpgradeRequiredException -> REASON_UPDATE_REQUIRED
                 is PublicCrossingException -> REASON_PUBLIC_CROSSING
                 is SaplingCrossingException -> REASON_SAPLING_CROSSING
+                is SaplingDepositException ->
+                    if (e.message == SaplingDepositException.CHANGE_MESSAGE) REASON_SAPLING_DEPOSIT_CHANGE else REASON_SAPLING_DEPOSIT
                 is OrchardSealedException ->
                     if (e.ironwoodPending > Zatoshi(0)) REASON_IRONWOOD_CONFIRMING else REASON_ORCHARD_SEALED
                 is InsufficientFundsException -> REASON_INSUFFICIENT_FUNDS

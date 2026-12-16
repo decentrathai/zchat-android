@@ -28,4 +28,6 @@
     <string name="delete_wallet_failed_payment_running">ZCHAT is sending a payment right now. Nothing was deleted. Wait until it has finished, then reset. If this message stays for more than a few minutes, close ZCHAT, open it again and look at the payment in the Wallet tab first.</string>
     <string name="delete_wallet_failed_payment_open">A payment to an exchange address is not finished, and ZEC from it may still be on its way back to this wallet. A reset now would stop ZCHAT from bringing it back. Nothing was deleted. Look at that payment in the Wallet tab, and reset once the exchange is paid or it shows “Your ZEC is back in your wallet”.</string>
     <string name="delete_wallet_confirmation_payment_note">If a payment is still being sent or returned, wait until it has finished before you reset.</string>
+    <!-- ZC-2558: "another phone", not "lost": with "Keep encrypted app data" this phone keeps them. -->
+    <string name="delete_wallet_ai_not_restored">AI chats and pictures are kept only on this phone and are not restored with the recovery phrase on another phone.</string>
 </resources>

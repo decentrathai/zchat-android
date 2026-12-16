@@ -104,7 +104,12 @@ class AdminKeyChangeAsksToConfirmAgainTest {
         val p = AdminCheck.driftedPhone()
         val old = E2EEncryption.generateKeyPair()
         val new = p.base.link(X_OLD)
-        p.base.infos[GID] = ZMSGGroupProtocol.serializeGroupInfo(p.base.info(GID).copy(creatorPublicKey = old.publicKey))
+        // ZC-691: the old key had been confirmed, so the record carries `c` for it.
+        p.base.infos[GID] =
+            TrustedAdminSource.trustedRecord(
+                ZMSGGroupProtocol.serializeGroupInfo(p.base.info(GID).copy(creatorPublicKey = old.publicKey)),
+                TrustedAdminSource.CONFIRMED,
+            )
         p.base.nostrKeys[X_OLD] = X_NOSTR
         return Orphaned(p, old, new)
     }

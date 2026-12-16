@@ -10,8 +10,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,9 +41,22 @@ fun UpdateRequiredBar(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(8.dp))
         Text(text = stringResource(R.string.update_required_banner_body), color = cc.textSecondary)
         if (BuildConfig.IS_SELF_UPDATE_ENABLED) {
-            TextButton(onClick = { UpdateCheckTrigger.trigger() }) {
-                Text(text = stringResource(R.string.update_required_button), color = cc.secondary)
+            // ZC-2104: a store install updates in its store; the built-in updater is off there (W-167.2).
+            if (rememberUpdateEntry() == UpdateEntry.SELF_UPDATE) {
+                TextButton(onClick = { UpdateCheckTrigger.trigger() }) {
+                    Text(text = stringResource(R.string.update_required_button), color = cc.secondary)
+                }
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(text = stringResource(R.string.update_from_store_line), color = cc.textSecondary)
             }
         }
     }
+}
+
+/** What this install's update entries offer ([UpdateInstallSource.updateEntry]), read once per composition. */
+@Composable
+fun rememberUpdateEntry(): UpdateEntry {
+    val context = LocalContext.current
+    return remember(context) { UpdateInstallSource.updateEntry(context) }
 }

@@ -1,9 +1,12 @@
 package co.electriccoin.zcash.ui.common.usecase
 
+import PaymentRequest
+import cash.z.ecc.android.sdk.ext.convertZecToZatoshi
 import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.common.datasource.AccountDataSource
 import co.electriccoin.zcash.ui.common.datasource.InsufficientFundsException
 import co.electriccoin.zcash.ui.common.datasource.TransactionProposalNotCreatedException
+import co.electriccoin.zcash.ui.common.datasource.Zip321Payment
 import co.electriccoin.zcash.ui.common.model.KeystoneAccount
 import co.electriccoin.zcash.ui.common.model.ScannedMultiPaymentException
 import co.electriccoin.zcash.ui.common.model.ZashiAccount
@@ -13,8 +16,6 @@ import co.electriccoin.zcash.ui.common.usecase.Zip321ParseUriValidationUseCase.Z
 import co.electriccoin.zcash.ui.screen.contact.AddZashiABContactArgs
 import co.electriccoin.zcash.ui.screen.error.ErrorArgs
 import co.electriccoin.zcash.ui.screen.error.NavigateToErrorUseCase
-import co.electriccoin.zcash.ui.screen.insufficientfunds.InsufficientFundsArgs
-import co.electriccoin.zcash.ui.screen.insufficientfunds.InsufficientFundsContext
 import co.electriccoin.zcash.ui.screen.reviewtransaction.ReviewTransactionArgs
 import co.electriccoin.zcash.ui.screen.scan.ScanArgs
 import co.electriccoin.zcash.ui.screen.scan.ScanFlow.ADDRESS_BOOK
@@ -38,26 +39,52 @@ class OnZip321ScannedUseCase(
      */
     internal var paymentCountOf: (Zip321ParseUriValidation.Valid) -> Int = { it.paymentCount }
 
-    suspend operator fun invoke(zip321: Zip321ParseUriValidation.Valid, scanArgs: ScanArgs) {
+    /**
+     * The payment a scanned request asks for (its first; several are refused before this is read), with the
+     * exact zatoshi amount, read as ProposalDataSource reads ZIP 321 payments. A seam for the unit tests only,
+     * for the same reason as [paymentCountOf].
+     */
+    internal var scannedPaymentOf: (Zip321ParseUriValidation.Valid) -> Zip321Payment? = { scan ->
+        // A parsed scan always holds its request; it is null only in a unit-test double allocated without one,
+        // and reading nothing from it then keeps the Java 21 class from loading.
+        val request: PaymentRequest? = scan.payment
+        request?.payments?.firstOrNull()?.let { payment ->
+            Zip321Payment(
+                recipient = payment.recipientAddress.value,
+                amount = payment.nonNegativeAmount.value.convertZecToZatoshi(),
+                memo = payment.memo?.data?.decodeToString() ?: "",
+            )
+        }
+    }
+
+    /**
+     * Handles a scanned payment request. Returns true when the scan left the scanner on screen under a sheet (an
+     * error or refusal sheet): the scan is not done, and the scanner reads again once the sheet is dismissed
+     * (ZC-2266). Returns false when the scan navigated away from the scanner.
+     */
+    suspend operator fun invoke(
+        zip321: Zip321ParseUriValidation.Valid,
+        scanArgs: ScanArgs
+    ): Boolean {
         // One scanned payment at a time (R2-1 b): a request for several is refused whole, with a reason,
         // instead of quietly filling in payment 0 and dropping the rest.
         if (scanArgs.flow in SCANNED_PAYMENT_FLOWS) {
             val payments = paymentCountOf(zip321)
             if (payments > 1) {
                 navigateToErrorUseCase(ErrorArgs.General(ScannedMultiPaymentException(payments)))
-                return
+                return true
             }
         }
         when (scanArgs.flow) {
             ADDRESS_BOOK -> addressBookFlow(zip321)
             SEND ->
                 if (scanArgs.isScanZip321Enabled) {
-                    sendFlow(zip321)
+                    return sendFlow(zip321)
                 } else {
                     sendFlowWithDisabledZip321(zip321)
                 }
 
-            HOMEPAGE -> homepageFlow(zip321)
+            HOMEPAGE -> return homepageFlow(zip321)
             ZCHAT -> {
                 // ZIP321 is disabled for ZCHAT flow, so this shouldn't be reached
                 // Just navigate back if it somehow is
@@ -70,6 +97,7 @@ class OnZip321ScannedUseCase(
                 navigationRouter.back()
             }
         }
+        return false
     }
 
     private fun addressBookFlow(zip321: Zip321ParseUriValidation.Valid) {
@@ -88,7 +116,7 @@ class OnZip321ScannedUseCase(
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun homepageFlow(zip321: Zip321ParseUriValidation.Valid) {
+    private suspend fun homepageFlow(zip321: Zip321ParseUriValidation.Valid): Boolean {
         try {
             val proposal =
                 when (accountDataSource.getSelectedAccount()) {
@@ -119,7 +147,9 @@ class OnZip321ScannedUseCase(
         } catch (_: InsufficientFundsException) {
             zashiProposalRepository.clear()
             keystoneProposalRepository.clear()
-            navigationRouter.replace(InsufficientFundsArgs(InsufficientFundsContext.PAYMENT))
+            // ZC-2266: open Send with the request; the form shows the shortfall where the user can read it.
+            prefillFromScan(zip321)
+            navigationRouter.replace(Send())
         } catch (_: TransactionProposalNotCreatedException) {
             prefillSend.requestFromZip321(zip321.payment)
             navigationRouter.replace(Send())
@@ -129,11 +159,13 @@ class OnZip321ScannedUseCase(
             navigateToErrorUseCase(ErrorArgs.General(e))
             zashiProposalRepository.clear()
             keystoneProposalRepository.clear()
+            return true
         }
+        return false
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun sendFlow(zip321: Zip321ParseUriValidation.Valid) {
+    private suspend fun sendFlow(zip321: Zip321ParseUriValidation.Valid): Boolean {
         try {
             val proposal =
                 when (accountDataSource.getSelectedAccount()) {
@@ -164,7 +196,10 @@ class OnZip321ScannedUseCase(
         } catch (_: InsufficientFundsException) {
             zashiProposalRepository.clear()
             keystoneProposalRepository.clear()
-            navigationRouter.forward(InsufficientFundsArgs(InsufficientFundsContext.PAYMENT))
+            // ZC-2266: back to Send with the request instead of a sheet over the scanner; the form shows
+            // the shortfall where the user can read and change the request. Nothing is proposed or sent.
+            prefillFromScan(zip321)
+            navigationRouter.back()
         } catch (_: TransactionProposalNotCreatedException) {
             prefillSend.requestFromZip321(zip321.payment)
             navigationRouter.back()
@@ -174,7 +209,22 @@ class OnZip321ScannedUseCase(
             navigateToErrorUseCase(ErrorArgs.General(e))
             zashiProposalRepository.clear()
             keystoneProposalRepository.clear()
+            return true
         }
+        return false
+    }
+
+    /** Fills the Send form with the scanned payment: recipient, the exact requested zatoshi, no fee (net). */
+    private fun prefillFromScan(zip321: Zip321ParseUriValidation.Valid) {
+        val payment = scannedPaymentOf(zip321) ?: return
+        prefillSend.request(
+            PrefillSendData.All(
+                amount = payment.amount,
+                address = payment.recipient,
+                fee = null,
+                memos = payment.memo.takeIf { it.isNotEmpty() }?.let { listOf(it) }
+            )
+        )
     }
 
     private fun sendFlowWithDisabledZip321(zip321: Zip321ParseUriValidation.Valid) {

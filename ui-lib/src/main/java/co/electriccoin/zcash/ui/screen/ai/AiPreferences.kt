@@ -22,6 +22,7 @@ import java.util.WeakHashMap
  *   - "ai_user_id": the matching userId
  *   - "ai_link_state": AI-KEY-S, what is known about that account (JSON, written by [AiAccountAccess])
  *   - "ai_parked_keys": AI-KEY-S, access keys kept and never used (JSON list of token, userId and, since round 2, paid)
+ *   - "ai_pending_topups": ZC-2355, top-up sends the network accepted (JSON list of zecTxId, zatoshi, sentAt, userId)
  *
  * Threat model: same as e2ePrefs — AES-256-GCM via Android Keystore. On rooted devices
  * + Keystore-extraction the attacker can read the token and use it; per Phase-1 v1.0
@@ -103,6 +104,58 @@ class AiPreferences(context: Context) {
     fun setImageAspect(aspect: String) {
         prefs.edit().putString(KEY_IMAGE_ASPECT, aspect).apply()
     }
+
+    // ── ZC-2355: AI top-ups this phone sent, shown until the server lists them ──────────────────
+
+    /**
+     * ZC-2355: records an AI top-up send the network accepted ([zecTxId] is its id), so Top-up history shows it at once
+     * as a row that is not credited. The send flow calls it only for a submit that succeeded, never for a failure; the
+     * row carries no USD figure (money-path rule 4: only the server's credited row says what was credited). It is kept
+     * with the AI account it was sent for, follows its wallet with the rest of this store, and leaves the list after
+     * [PENDING_TOPUP_KEEP_MS]. A second record of the same txid replaces the first.
+     */
+    fun recordPendingTopup(
+        zecTxId: String,
+        zatoshi: Long,
+        sentAtMillis: Long,
+    ) {
+        if (zecTxId.isEmpty() || zatoshi <= 0L) return
+        synchronized(ZchatPreferences.walletScopeLock) {
+            val now = System.currentTimeMillis()
+            val kept =
+                pendingTopupEntries(prefs.getString(KEY_PENDING_TOPUPS, null))
+                    .filter { it.optString(PENDING_TXID) != zecTxId && now - it.optLong(PENDING_SENT_AT) < PENDING_TOPUP_KEEP_MS }
+                    .takeLast(PENDING_TOPUP_MAX_ROWS - 1)
+            val row =
+                JSONObject()
+                    .put(PENDING_TXID, zecTxId)
+                    .put(PENDING_ZATOSHI, zatoshi)
+                    .put(PENDING_SENT_AT, sentAtMillis)
+                    .put(PENDING_USER_ID, getUserId().orEmpty())
+            val list = JSONArray().apply { (kept + row).forEach { put(it) } }
+            prefs.edit().putString(KEY_PENDING_TOPUPS, list.toString()).apply()
+        }
+    }
+
+    /** ZC-2355: the recorded top-up sends of the saved AI account, newest first; none of another account. */
+    internal fun pendingTopups(): List<PendingTopup> {
+        val userId = getUserId().orEmpty()
+        val now = System.currentTimeMillis()
+        return pendingTopupEntries(prefs.getString(KEY_PENDING_TOPUPS, null))
+            .filter { it.optString(PENDING_USER_ID) == userId && now - it.optLong(PENDING_SENT_AT) < PENDING_TOPUP_KEEP_MS }
+            .mapNotNull { row ->
+                val txId = row.optString(PENDING_TXID)
+                val zatoshi = row.optLong(PENDING_ZATOSHI, -1L)
+                if (txId.isEmpty() || zatoshi <= 0L) null else PendingTopup(txId, zatoshi, row.optLong(PENDING_SENT_AT))
+            }.sortedByDescending { it.sentAtMillis }
+    }
+
+    /** ZC-2355: one recorded top-up send ([recordPendingTopup]). */
+    internal data class PendingTopup(
+        val zecTxId: String,
+        val zatoshi: Long,
+        val sentAtMillis: Long,
+    )
 
     fun saveCredentials(token: String, userId: String) {
         prefs.edit()
@@ -269,6 +322,22 @@ class AiPreferences(context: Context) {
         private const val KEY_IMAGES = "ai_images"
         private const val KEY_RETENTION_DAYS = "ai_retention_days"
         private const val KEY_IMAGE_ASPECT = "ai_image_aspect"
+        private const val KEY_PENDING_TOPUPS = "ai_pending_topups"
+        private const val PENDING_TXID = "zecTxId"
+        private const val PENDING_ZATOSHI = "zatoshi"
+        private const val PENDING_SENT_AT = "sentAt"
+        private const val PENDING_USER_ID = "userId"
+        private const val PENDING_TOPUP_MAX_ROWS = 20
+
+        /** ZC-2355: how long a recorded top-up send is kept when the server never lists it (30 days). */
+        internal const val PENDING_TOPUP_KEEP_MS = 30L * 24 * 60 * 60 * 1000
+
+        private fun pendingTopupEntries(json: String?): List<JSONObject> =
+            try {
+                JSONArray(json ?: "[]").let { list -> (0 until list.length()).mapNotNull { list.optJSONObject(it) } }
+            } catch (e: JSONException) {
+                emptyList()
+            }
 
         private const val LINK_ACCOUNT_ID = "accountId"
         private const val LINK_VERDICT = "verdict"

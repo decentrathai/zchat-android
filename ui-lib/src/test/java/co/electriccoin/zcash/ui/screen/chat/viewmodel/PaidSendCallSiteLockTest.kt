@@ -106,6 +106,13 @@ class PaidSendCallSiteLockTest {
                     ),
                 "$CHAT#doSendMessage" to
                     Site(1, USER_TAP_WITH_COST, "message send: cost notice; first message to a new contact asks"),
+                // ZC-1274 (W-196): a first contact in one transaction; a Pay on its own exact question, a confirmed Retry's
+                // question, or its waiting row's accepted ceiling.
+                "$CHAT#launchBundleSend" to
+                    Site(1, USER_TAP_WITH_COST, "first contact in one transaction: FIRST_CONTACT_ONE_TRANSACTION question"),
+                // ZC-2284: New Chat's first contact in one transaction; only Pay on its own bundle question reaches it.
+                "$COMPOSE#sendFirstContactBundle" to
+                    Site(1, USER_TAP_WITH_COST, "New Chat first contact in one transaction: FIRST_CONTACT_ONE_TRANSACTION question"),
                 "$CHAT#sendPayment" to Site(1, USER_TAP_WITH_COST, "the user typed the amount"),
                 "$CHAT#sendPaymentRequest" to
                     Site(1, USER_TAP_WITH_COST, "request send: cost notice; a Retry that would go on-chain asks"),

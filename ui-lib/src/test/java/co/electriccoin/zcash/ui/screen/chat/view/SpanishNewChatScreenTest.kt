@@ -82,7 +82,7 @@ class SpanishNewChatScreenTest {
             "new_chat_mode_needs_code" to "Needs code",
             "new_chat_mode_tag_vault" to "On-chain",
             "new_chat_mode_tag_open" to "Free / Nostr",
-            "new_chat_mode_tag_tunnel" to "2–3 payments, then free",
+            "new_chat_mode_tag_tunnel" to "1–3 payments, then free",
             "new_chat_open_needs_code_title" to "Open needs your contact's code",
             "new_chat_scan_code" to "Scan code",
             "new_chat_paste_code" to "Paste code",

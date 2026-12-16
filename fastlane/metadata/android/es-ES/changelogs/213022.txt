@@ -1,0 +1,4 @@
+2.13.2 - actualización obligatoria
+- Funciona tras la actualización de la red de Zcash del 17 de diciembre de 2026 (NU8). Después, la 2.13.1 y anteriores no pueden enviar ZEC ni mensajes en la blockchain.
+- Los pagos al antiguo pool Sapling desde otros fondos se rechazan antes de enviar. No se paga nada. Pide una dirección actual.
+- Problemas conocidos: notas en GitHub.

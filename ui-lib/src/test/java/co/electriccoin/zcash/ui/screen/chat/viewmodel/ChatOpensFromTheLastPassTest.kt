@@ -187,6 +187,7 @@ class ChatOpensFromTheLastPassTest {
                     "e2eKexInFlight",
                     "isMuted",
                     "hasNostrCallChannel",
+                    "isTeamChat",
                     "appLayerE2EPending",
                     "keyNotConfirmed",
                 ),
@@ -203,6 +204,9 @@ class ChatOpensFromTheLastPassTest {
                     "e2eKexInFlight",
                     "isMuted",
                     "hasNostrCallChannel",
+                    // ZC-1885: the Team-chat mark is read live with the call channel (the chat screen falls back to the
+                    // plain address match; startCall refuses an alias of the Team).
+                    "isTeamChat",
                     "appLayerE2EPending",
                     // W-72 (T7aK): the pre-update mark's label, masked with the other E2E marks (CachedSnapshotMask).
                     "keyNotConfirmed",
@@ -483,6 +487,8 @@ class ChatOpensFromTheLastPassTest {
                 e2eKeyExchangeComplete = true,
                 isMuted = true,
                 hasNostrCallChannel = true,
+                // ZC-1897: set, so the mask check below proves the cached snapshot drops it (false by default).
+                isTeamChat = true,
                 appLayerE2EPending = true,
                 keyNotConfirmed = true,
             )

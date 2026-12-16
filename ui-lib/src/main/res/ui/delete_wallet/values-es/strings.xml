@@ -28,4 +28,6 @@
     <string name="delete_wallet_failed_payment_running">ZCHAT está enviando un pago en este momento. No se eliminó nada. Espera a que termine y restablece entonces. Si este mensaje sigue apareciendo después de unos minutos, cierra ZCHAT, ábrelo de nuevo y mira primero el pago en la pestaña Billetera.</string>
     <string name="delete_wallet_failed_payment_open">Un pago a una dirección de exchange no ha terminado, y puede que ZEC de ese pago todavía esté volviendo a esta billetera. Restablecer ahora impediría que ZCHAT lo devuelva. No se eliminó nada. Mira ese pago en la pestaña Billetera y restablece cuando el exchange esté pagado o aparezca «Tus ZEC volvieron a tu billetera».</string>
     <string name="delete_wallet_confirmation_payment_note">Si un pago todavía se está enviando o devolviendo, espera a que termine antes de restablecer.</string>
+    <!-- ZC-2558: borrador para revisión nativa. -->
+    <string name="delete_wallet_ai_not_restored">Los chats de IA y las imágenes creadas con IA se guardan solo en este teléfono y no se restauran con la frase de recuperación en otro teléfono.</string>
 </resources>

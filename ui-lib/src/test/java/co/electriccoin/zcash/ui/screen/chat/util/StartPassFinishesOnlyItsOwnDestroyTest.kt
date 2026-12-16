@@ -174,7 +174,6 @@ class StartPassFinishesOnlyItsOwnDestroyTest {
             Cut("W7 (background work and traces)") { it.dieAt += "stopService" },
             Cut("W7 (the notifications)") { it.dieAt += "notifications.cancelAll" },
             Cut("W8 (the chat stores in memory)") { it.dieAt += "clearAll" },
-            Cut("W9 (Flexa)") { it.dieAt += "flexa.disconnect" },
             Cut("W10 (the uninstall request)") { it.dieAt += "startActivity" },
             Cut("W11 (the final pass)") { phone -> phone.onUninstallRequest = { phone.dieAt += "proc.list" } },
         )

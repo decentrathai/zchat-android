@@ -4,27 +4,32 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cash.z.ecc.android.sdk.model.Zatoshi
 import cash.z.ecc.sdk.ANDROID_STATE_FLOW_TIMEOUT
-import cash.z.ecc.sdk.extension.typicalFee
 import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.common.datasource.AccountDataSource
 import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.repository.isPending
+import co.electriccoin.zcash.ui.common.usecase.GetShieldProposalFeeUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetTransactionsUseCase
 import co.electriccoin.zcash.ui.common.usecase.ListTransactionData
 import co.electriccoin.zcash.ui.common.usecase.ShieldFundsUseCase
 import co.electriccoin.zcash.ui.design.component.ButtonState
 import co.electriccoin.zcash.ui.design.util.StringResource
-import co.electriccoin.zcash.ui.design.util.TickerLocation.HIDDEN
 import co.electriccoin.zcash.ui.design.util.imageRes
 import co.electriccoin.zcash.ui.design.util.loadingImageRes
 import co.electriccoin.zcash.ui.design.util.stringRes
 import co.electriccoin.zcash.ui.screen.chat.model.confirmingExplanation
 import co.electriccoin.zcash.ui.util.CURRENCY_TICKER
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.WhileSubscribed
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 
 class SpendableBalanceVM(
@@ -32,13 +37,29 @@ class SpendableBalanceVM(
     getTransactions: GetTransactionsUseCase,
     private val navigationRouter: NavigationRouter,
     private val shieldFunds: ShieldFundsUseCase,
+    // ZC-2997: the shielding proposal's own fee; null (tests that build no proposal) keeps the estimate.
+    getShieldProposalFee: GetShieldProposalFeeUseCase? = null,
 ) : ViewModel() {
+    /** ZC-2997: the fee the SDK's shielding proposal charges; null before one is built or when none can be. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val proposalFee: Flow<Zatoshi?> =
+        if (getShieldProposalFee == null) {
+            flowOf(null)
+        } else {
+            accountDataSource.selectedAccount
+                .distinctUntilChangedBy { account -> account?.let { it.sdkAccount to it.totalTransparentBalance } }
+                .mapLatest { account ->
+                    account?.takeIf { it.totalTransparentBalance > Zatoshi(0) }?.let { getShieldProposalFee(it) }
+                }.onStart { emit(null) }
+        }
+
     val state =
         combine(
             accountDataSource.selectedAccount,
-            getTransactions.observe()
-        ) { account, transactions ->
-            createState(account, transactions)
+            getTransactions.observe(),
+            proposalFee,
+        ) { account, transactions, proposalFee ->
+            createState(account, transactions, proposalFee)
         }.filterNotNull()
             .stateIn(
                 scope = viewModelScope,
@@ -49,26 +70,34 @@ class SpendableBalanceVM(
                             accountDataSource.allAccounts.value
                                 .orEmpty()
                                 .firstOrNull { it.isSelected },
-                        transactions = null
+                        transactions = null,
+                        proposalFee = null
                     )
             )
 
-    private fun createState(account: WalletAccount?, transactions: List<ListTransactionData>?): SpendableBalanceState? {
+    private fun createState(
+        account: WalletAccount?,
+        transactions: List<ListTransactionData>?,
+        proposalFee: Zatoshi?,
+    ): SpendableBalanceState? {
         if (account == null) return null
+        // ZC-2997: the proposal's fee once one is built; the ZIP 317 estimate only before that.
+        val fee = proposalFee ?: account.shieldingFee
         return SpendableBalanceState(
             title = stringRes(R.string.balance_action_title),
-            message = createMessage(account, transactions, hideAmounts = false),
-            hiddenMessage = createMessage(account, transactions, hideAmounts = true),
+            message = createMessage(account, transactions, fee, hideAmounts = false),
+            hiddenMessage = createMessage(account, transactions, fee, hideAmounts = true),
             positive = createPositiveButton(account),
             onBack = ::onBack,
             rows = createInfoRows(account, transactions),
-            shieldButton = createShieldButtonState(account)
+            shieldButton = createShieldButtonState(account, fee)
         )
     }
 
     private fun createMessage(
         account: WalletAccount,
         transactions: List<ListTransactionData>?,
+        fee: Zatoshi,
         hideAmounts: Boolean,
     ): StringResource {
         val pending =
@@ -82,19 +111,17 @@ class SpendableBalanceVM(
                     transactions.orEmpty().any { it.transaction.isPending } ->
                     stringRes(R.string.balance_action_pending)
 
+                // ZC-2985: the only value not spendable is transparent; the shield text below says what to do with it.
+                account.totalShieldedBalance == account.spendableShieldedBalance &&
+                    account.totalTransparentBalance > Zatoshi(0) -> null
+
                 account.totalBalance > account.spendableShieldedBalance ->
                     stringRes(R.string.balance_action_syncing)
 
                 else -> null
             }
 
-        val shielding =
-            stringRes(
-                R.string.balance_action_shield_message,
-                CURRENCY_TICKER,
-                stringRes(Zatoshi.typicalFee, HIDDEN),
-                CURRENCY_TICKER
-            ).takeIf { account.isShieldingAvailable }
+        val shielding = createShieldingMessage(account, fee, hideAmounts)
 
         val message =
             if (pending != null && shielding != null) {
@@ -109,6 +136,36 @@ class SpendableBalanceVM(
         return createHeldExplanation(account, hideAmounts)?.let {
             if (withPeer.isEmpty()) it else withPeer + stringRes("\n\n") + it
         } ?: withPeer
+    }
+
+    /**
+     * W-276 (ZC-2985, ZC-2986): above its shielding fee the transparent amount is offered Shield, quoting the ZIP 317 fee
+     * ([fee]: the SDK proposal's fee, or [WalletAccount.shieldingFee] as the estimate before a proposal exists, ZC-2997)
+     * and what reaches the shielded balance; at or below the fee it is too small to shield. Null with nothing transparent, and for dust beside shielded funds that
+     * [WalletAccount.isAllShielded] already counts as all shielded.
+     */
+    private fun createShieldingMessage(
+        account: WalletAccount,
+        fee: Zatoshi,
+        hideAmounts: Boolean
+    ): StringResource? {
+        val transparent = account.totalTransparentBalance
+        if (transparent <= Zatoshi(0)) return null
+        if (!account.isShieldingAvailable && account.isAllShielded) return null
+        return if (transparent > fee) {
+            stringRes(
+                R.string.balance_action_shield_message,
+                CURRENCY_TICKER,
+                stringRes(fee),
+                if (hideAmounts) HIDDEN_AMOUNT else stringRes(transparent - fee)
+            )
+        } else {
+            stringRes(
+                R.string.balance_action_transparent_too_small,
+                if (hideAmounts) HIDDEN_AMOUNT else stringRes(transparent),
+                stringRes(fee)
+            )
+        }
     }
 
     /**
@@ -249,15 +306,19 @@ class SpendableBalanceVM(
         )
     }
 
-    private fun createShieldButtonState(account: WalletAccount): SpendableBalanceShieldButtonState? =
+    private fun createShieldButtonState(
+        account: WalletAccount,
+        fee: Zatoshi
+    ): SpendableBalanceShieldButtonState? =
         SpendableBalanceShieldButtonState(
             amount = account.transparent.balance,
-            onShieldClick = ::onShieldClick
-        ).takeIf { account.isShieldingAvailable }
+            onShieldClick = { onShieldClick(fee) }
+        ).takeIf { account.totalTransparentBalance > fee }
 
     private fun onBack() = navigationRouter.back()
 
-    private fun onShieldClick() = shieldFunds(closeCurrentScreen = true)
+    // ZC-2997: the use case refuses a proposal charging more than the fee this sheet showed.
+    private fun onShieldClick(shownFee: Zatoshi) = shieldFunds(closeCurrentScreen = true, shownFee = shownFee)
 
     private companion object {
         /** Marks where a figure goes in plain-text copy; never shown (see withHiddenAmounts). */

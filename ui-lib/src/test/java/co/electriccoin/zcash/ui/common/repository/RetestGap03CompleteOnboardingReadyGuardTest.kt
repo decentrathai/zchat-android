@@ -228,9 +228,6 @@ class RetestGap03CompleteOnboardingReadyGuardTest {
 
     private class FakeConfigurationRepository : ConfigurationRepository {
         override val configurationFlow: StateFlow<Configuration?> = MutableStateFlow(null)
-        override val isFlexaAvailable: StateFlow<Boolean?> = MutableStateFlow(false)
-
-        override suspend fun isFlexaAvailable(): Boolean = false
     }
 
     /** `observe()` is read eagerly at repo construction; everything else is unused here. */

@@ -33,8 +33,6 @@ import co.electriccoin.zcash.ui.screen.home.currency.EnableCurrencyConversionMes
 import co.electriccoin.zcash.ui.screen.home.disconnected.WalletDisconnectedInfo
 import co.electriccoin.zcash.ui.screen.home.disconnected.WalletDisconnectedMessageState
 import co.electriccoin.zcash.ui.screen.home.error.WalletErrorMessageState
-import co.electriccoin.zcash.ui.screen.home.reporting.CrashReportMessageState
-import co.electriccoin.zcash.ui.screen.home.reporting.CrashReportOptIn
 import co.electriccoin.zcash.ui.screen.home.initiating.WalletInitiatingMessageState
 import co.electriccoin.zcash.ui.screen.home.restoring.WalletRestoringInfo
 import co.electriccoin.zcash.ui.screen.home.restoring.WalletRestoringMessageState
@@ -130,18 +128,27 @@ class HomeVM(
                     icon = R.drawable.ic_home_send,
                     onClick = ::onSendButtonClick,
                 ),
+            // ZC-2998 (W-206): the Google Play build shows no NEAR Pay and no Swap tile.
             thirdButton =
-                BigIconButtonState(
-                    text = stringRes(R.string.home_button_pay),
-                    icon = R.drawable.ic_home_pay,
-                    onClick = ::onPayButtonClick,
-                ),
+                if (navigateToNearPay.isAvailable()) {
+                    BigIconButtonState(
+                        text = stringRes(R.string.home_button_pay),
+                        icon = R.drawable.ic_home_pay,
+                        onClick = ::onPayButtonClick,
+                    )
+                } else {
+                    null
+                },
             fourthButton =
-                BigIconButtonState(
-                    text = stringRes(R.string.home_button_swap),
-                    icon = R.drawable.ic_home_swap,
-                    onClick = ::onSwapButtonClick,
-                ),
+                if (navigateToSwap.isAvailable()) {
+                    BigIconButtonState(
+                        text = stringRes(R.string.home_button_swap),
+                        icon = R.drawable.ic_home_swap,
+                        onClick = ::onSwapButtonClick,
+                    )
+                } else {
+                    null
+                },
             message = messageState
         )
 
@@ -213,18 +220,10 @@ class HomeVM(
                     onClick = ::onWalletUpdatingMessageClick
                 )
 
-            HomeMessageData.CrashReport ->
-                CrashReportMessageState(
-                    onClick = ::onCrashReportMessageClick,
-                    onButtonClick = ::onCrashReportMessageClick
-                )
-
             is HomeMessageData.TexRecovery -> createTexRecoveryMessageState(data.status)
 
             null -> null
         }
-
-    private fun onCrashReportMessageClick() = navigationRouter.forward(CrashReportOptIn)
 
     /** F3: the TEX bar. Its tap opens the payment's detail (which says it in full); a finished recovery is then read. */
     private fun createTexRecoveryMessageState(status: TexStatus): TexRecoveryMessageState? {

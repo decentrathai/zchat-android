@@ -50,20 +50,36 @@ sealed class SendMessageState {
      * R6-4 — [groupJoins] is how many of them are our "I joined" reply (GROUP_ACCEPT) to a group we were
      * added to. Until that reply is sent the group's creator keeps us Invited and sends us no group
      * message, so the question says so instead of only talking about secure chats.
+     *
+     * ZC-2617 (money-path rule 2): [questionId] names this one question; the dialog's Allow passes it back
+     * (ChatViewModel.grantHandshakeSpendConsent(questionId)), and an Allow inside the guard window after it opened
+     * ([openedAtMs]) grants nothing.
+     *
+     * ZC-2620: both are part of equality. A question raised again with equal figures but a new id is a new state, so a
+     * StateFlow or Compose collector that missed the state in between still delivers it and the screen's Allow names the
+     * question that is open. ChatViewModel keeps the open instance (same id, same open time) while it is still asking.
      */
     data class NeedsHandshakeSpendConsent(
         val pendingPeers: Int,
         val estimatedCost: Zatoshi,
         val groupJoins: Int = 0,
+        // ZC-2617: set by ChatViewModel as the question opens (0 = none).
+        val questionId: Long = 0L,
+        // ZC-2617: when it opened, on ChatViewModel's guard clock.
+        val openedAtMs: Long = 0L,
     ) : SendMessageState()
 
     /**
      * R2-2 (b) — a tap is about to pay for on-chain transactions it does not obviously pay for (a Shielded
      * control, a reaction, a re-KEX, the first message's key exchange, a status broadcast). Nothing is paid
      * until ChatViewModel.confirmPaidAction; ChatViewModel.dismissPaidAction drops it.
+     *
+     * ZC-2579 (money-path rule 1): [questionId] names this one question; the dialog's Pay passes it back
+     * (ChatViewModel.confirmPaidAction(questionId)), so a Pay meant for a question another one replaced pays nothing.
      */
     data class NeedsPaidActionConfirmation(
         val confirmation: PaidActionConfirmation,
+        val questionId: Long = 0L,
     ) : SendMessageState()
 
     /**

@@ -219,6 +219,16 @@ private fun ConfirmIntentStep(state: EnhancedDestroyState, dangerRed: Color) {
             color = ZashiColors.Text.textSecondary
         )
 
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // ZC-2558: the recovery phrase does not bring the AI chats and pictures back.
+        Text(
+            modifier = Modifier.fillMaxWidth(),
+            text = stringResource(R.string.destroy_ai_not_restored),
+            style = ZashiTypography.textSm,
+            color = ZashiColors.Text.textSecondary
+        )
+
         Spacer(modifier = Modifier.height(16.dp))
 
         Card(

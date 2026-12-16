@@ -80,13 +80,15 @@ class ConfirmationProgressTest {
     }
 
     @Test
-    fun confirmations_are_clamped_to_zero_and_required() {
-        // A stale tip (behind the mined height, e.g. right after a reorg) must not go negative.
+    fun stale_tip_counts_the_note_own_block_and_confirmations_never_exceed_required() {
+        // A stale tip (a lagging server, behind the mined height) must not go negative, and a note the
+        // wallet holds as mined has at least its own block: 1 confirmation, never "0 of N". A real reorg
+        // un-mines the note (mined height null), so this never overstates progress.
         val stale = confirmationProgress(networkHeight = mined - 5, minedHeight = mined, trusted = false)
-        assertEquals(0, stale?.confirmations)
-        assertEquals(10, stale?.remainingBlocks)
+        assertEquals(1, stale?.confirmations)
+        assertEquals(9, stale?.remainingBlocks)
         assertFalse(stale!!.isComplete)
-        assertEquals(900L, stale.etaSeconds)
+        assertEquals(9 * SECONDS_PER_BLOCK, stale.etaSeconds)
 
         // A tip far past the note must not overshoot the requirement.
         val old = confirmationProgress(networkHeight = mined + 500, minedHeight = mined, trusted = false)

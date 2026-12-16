@@ -136,9 +136,12 @@ class AdoptedTunnelNeverPaysOurZbootTest {
         }
 
     @Test
-    fun `control - the same chat put in Tunnel by the user pays its ZBOOT on a chat open under the standing consent`() =
+    fun `control - the same chat put in Tunnel by the user with its ZBOOT quoted pays it on a chat open`() =
         runBlocking {
             val phone = phone(ConversationMode.TUNNEL)
+            // ZC-2856/ZC-2860 (Fable decision (c)): a pin is no price; the user's switch question quoted our ZBOOT, so its
+            // allowance stands.
+            phone.store.setZbootQuoted(PEER, true)
             val vm = phone.viewModel()
 
             openChat(vm, phone)

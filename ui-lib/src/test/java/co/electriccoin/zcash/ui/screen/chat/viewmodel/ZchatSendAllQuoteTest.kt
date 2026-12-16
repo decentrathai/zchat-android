@@ -288,6 +288,8 @@ class ZchatSendAllQuoteTest {
                 // Round 8 P4: nothing stored means no conversation yet, so the next message is the INIT (as the
                 // real store answers). "false" said the peer already had a chat, which New Chat now hands over.
                 method.name == "needsConversationInit" -> true
+                // ZC-2653 (ZC-2580/2350): a store that keeps the first-contact hold, so New Chat may ask and reach Pay.
+                method.name == "setFirstContactDeclined" -> true
                 else -> nothingStored(method.returnType)
             }
         } as ZchatPreferences

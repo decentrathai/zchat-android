@@ -22,6 +22,7 @@ import co.electriccoin.zcash.ui.common.model.SendMaxShape
 import co.electriccoin.zcash.ui.common.model.SendMaxUnavailable
 import co.electriccoin.zcash.ui.common.model.ShortfallReason
 import co.electriccoin.zcash.ui.common.model.SubmitResult
+import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.model.ZashiAccount
 import co.electriccoin.zcash.ui.common.model.Zip317
 import co.electriccoin.zcash.ui.common.model.orchardSealedRefusal
@@ -556,6 +557,11 @@ class CreateChunkedMessageProposalUseCase(
         // (KexAnswerPriceChangedException names what it would cost).
         kexAnswerPrice: KexAnswerPrice? = null,
     ): SubmitResult? {
+        // ZC-1274 (SPEC draft 3 2.2, 2.7): a first contact in one transaction (FirstContactSetupMemos in this call's context).
+        val setupMemos =
+            kotlin.coroutines.coroutineContext[FirstContactSetupMemos]
+                ?.memos
+                .orEmpty()
         // ZC-102 GUARD — protect the in-flight Keystone hardware-signing session from background
         // auto-sends. A directSubmit + skipNavigation send is the frictionless background path
         // (read receipts, KEX acks, group control memos — fired by INBOUND traffic with no user
@@ -611,7 +617,7 @@ class CreateChunkedMessageProposalUseCase(
         var submitStarted = false
         try {
             // Generate the memo chunks
-            val memos =
+            val messageMemos =
                 if (rawMemo) {
                     // Use message as-is (for reactions, receipts, reply memos that are pre-formatted)
                     listOf(message)
@@ -633,6 +639,7 @@ class CreateChunkedMessageProposalUseCase(
                     // Fallback to v3 hash-based replies (deprecated)
                     ZMSGProtocol.createChunkedReplyMessages(senderAddress, message)
                 }
+            val memos = messageMemos + setupMemos
             // CENTRAL PRE-SUBMIT MEMO-SIZE GUARD (#195). Every on-chain memo MUST fit Zcash's 512-byte
             // field. The chunked paths above already size each chunk to fit, but the rawMemo path
             // (KEX/ZBOOT/GROUP_*/reactions/receipts) passes its memo through UNCHUNKED — an over-long
@@ -690,6 +697,16 @@ class CreateChunkedMessageProposalUseCase(
                 )
             ) {
                 Twig.warn { "SR-A: the proposal is not the quoted transaction; nothing signed, stored or sent" }
+                throw SendQuoteChangedException()
+            }
+
+            // ZC-1274 (2.7), same place: a first contact in one transaction keeps the contact's outputs (every payment
+            // index but the fee's, each exactly once) and every change in Ironwood; anything else is not signed.
+            if (setupMemos.isNotEmpty() &&
+                !co.electriccoin.zcash.ui.screen.chat.model.FirstContactBundle
+                    .outputsHeldToIronwood(proposal.proposal.toByteArray(), memos.size)
+            ) {
+                Twig.warn { "ZC-1274: the one-transaction first contact's outputs are not all Ironwood; nothing signed, stored or sent" }
                 throw SendQuoteChangedException()
             }
 
@@ -941,12 +958,21 @@ class CreateChunkedMessageProposalUseCase(
      * Unchecked and shows their own text). A leg Short only because Ironwood is still confirming
      * ([ShortfallReason.classify] says StillConfirming, with the SDK's "need" or the leg's minimum) is
      * [FirstMessagePlan.WaitForFunds]; otherwise [FirstMessagePlanFunding.decide]. Any other failure throws.
+     *
+     * ZC-2782: with [relayIdentityLeg] the plan also holds our relay identity (ZBOOT) after both, the request the KEX
+     * probe already priced ([FirstMessagePlanFunding.decideWithRelayIdentity]); the confirming check counts its leg too.
+     *
+     * ZC-2793: with [kexLeg] false (our key exchange already went out) and [relayIdentityLeg], the plan is the message,
+     * then our relay identity: the same probes, the KEX request standing for the relay leg ([messageThenRelayIdentity]).
      */
     suspend fun probeFirstMessagePlan(
         destinationAddress: String,
         messageMemos: Int,
         amountPerOutput: Zatoshi,
+        relayIdentityLeg: Boolean = false,
+        kexLeg: Boolean = true,
     ): FirstMessagePlan {
+        require(kexLeg || relayIdentityLeg) { "a first-message plan without a key exchange or a relay identity" }
         if (!KeystoneAvailability.CHAT_SIGNING && accountDataSource.getSelectedAccount() is KeystoneAccount) {
             throw KeystoneChatSendRefusedException()
         }
@@ -971,6 +997,9 @@ class CreateChunkedMessageProposalUseCase(
         val kex = zashiProposalRepository.probeZip321Plan(account = account, zip321Uri = kexUri)
         val message = zashiProposalRepository.probeZip321Plan(account = account, zip321Uri = messageUri)
         val messageAlone = minimumRequiredSpendable(memos, amountPerOutput)
+        if (!kexLeg) {
+            return messageThenRelayIdentity(account, destinationAddress, message = message, relay = kex, messageAlone)
+        }
         val shorts =
             listOfNotNull(
                 (kex as? PlanProbe.Short)?.let { it.need ?: minimumRequiredSpendable(1, DEFAULT_AMOUNT_PER_OUTPUT) },
@@ -980,12 +1009,104 @@ class CreateChunkedMessageProposalUseCase(
         // short one alone.
         val kexNeed = (kex as? PlanProbe.Short)?.need ?: minimumRequiredSpendable(1, DEFAULT_AMOUNT_PER_OUTPUT)
         val messageNeed = (message as? PlanProbe.Short)?.need ?: messageAlone
-        if (shorts.isNotEmpty() &&
-            ShortfallReason.classify(account, kexNeed + messageNeed) is ShortfallReason.StillConfirming
+        val relayAlone = minimumRequiredSpendable(1, DEFAULT_AMOUNT_PER_OUTPUT)
+        val relayNeed = if (relayIdentityLeg) relayAlone else Zatoshi(0)
+        val stillConfirming =
+            ShortfallReason.classify(account, kexNeed + messageNeed + relayNeed) is ShortfallReason.StillConfirming
+        if (shorts.isNotEmpty() && stillConfirming) return FirstMessagePlan.WaitForFunds
+        val plan = decideBuiltLegs(account, destinationAddress, kex, message, messageAlone, relayAlone, relayIdentityLeg)
+        // ZC-2962: legs the notes cannot pay now (both on one note, the KEX's change below the message's minimum) while
+        // the confirming Ironwood, with what is spendable, covers every leg: a wait, not "add ZEC". Nothing confirming
+        // stays NotFundable.
+        return if (plan == FirstMessagePlan.NotFundable && stillConfirming) FirstMessagePlan.WaitForFunds else plan
+    }
+
+    /** [probeFirstMessagePlan]'s rule over the two probes once no leg is short only for confirming Ironwood. */
+    @Suppress("LongParameterList")
+    private suspend fun decideBuiltLegs(
+        account: WalletAccount,
+        destinationAddress: String,
+        kex: PlanProbe,
+        message: PlanProbe,
+        messageAlone: Zatoshi,
+        relayAlone: Zatoshi,
+        relayIdentityLeg: Boolean,
+    ): FirstMessagePlan {
+        val twoLegs = FirstMessagePlanFunding.decide(kex = kex, message = message, messageAlone = messageAlone)
+        if (!relayIdentityLeg) return twoLegs
+        val withRelay =
+            FirstMessagePlanFunding.decideWithRelayIdentity(
+                kex = kex,
+                message = message,
+                messageAlone = messageAlone,
+                relayAlone = relayAlone,
+            )
+        if (withRelay != FirstMessagePlan.NotFundable || twoLegs != FirstMessagePlan.Fundable) return withRelay
+        val kexBuilt = kex as? PlanProbe.Built ?: return FirstMessagePlan.NotFundable
+        val messageBuilt = message as? PlanProbe.Built ?: return FirstMessagePlan.NotFundable
+        return relayLegFromUntouchedNotes(account, destinationAddress, kexBuilt, messageBuilt, relayAlone)
+    }
+
+    /**
+     * ZC-2793 — our key exchange already went out and our relay identity (ZBOOT) is still due: can the wallet pay the
+     * [message], then the relay leg ([relay], the request the KEX probe prices)? The rules of [probeFirstMessagePlan]
+     * with the message as the first leg: still-confirming Ironwood covering both legs is a wait;
+     * [FirstMessagePlanFunding.decide] (disjoint notes, or the message's change pays the relay leg); otherwise the
+     * notes the message does not spend ([relayLegFromUntouchedNotes]). Everything else is NotFundable (fail closed).
+     */
+    private suspend fun messageThenRelayIdentity(
+        account: WalletAccount,
+        destinationAddress: String,
+        message: PlanProbe,
+        relay: PlanProbe,
+        messageAlone: Zatoshi,
+    ): FirstMessagePlan {
+        val relayAlone = minimumRequiredSpendable(1, DEFAULT_AMOUNT_PER_OUTPUT)
+        val messageNeed = (message as? PlanProbe.Short)?.need ?: messageAlone
+        val relayNeed = (relay as? PlanProbe.Short)?.need ?: relayAlone
+        if ((message is PlanProbe.Short || relay is PlanProbe.Short) &&
+            ShortfallReason.classify(account, messageNeed + relayNeed) is ShortfallReason.StillConfirming
         ) {
             return FirstMessagePlan.WaitForFunds
         }
-        return FirstMessagePlanFunding.decide(kex = kex, message = message, messageAlone = messageAlone)
+        val twoLegs = FirstMessagePlanFunding.decide(kex = message, message = relay, messageAlone = relayAlone)
+        if (twoLegs != FirstMessagePlan.NotFundable) return twoLegs
+        val messageBuilt = message as? PlanProbe.Built ?: return FirstMessagePlan.NotFundable
+        if (!FirstMessagePlanFunding.paidFromIronwoodAlone(messageBuilt)) return FirstMessagePlan.NotFundable
+        return relayLegFromUntouchedNotes(account, destinationAddress, messageBuilt, messageBuilt, relayAlone)
+    }
+
+    /**
+     * ZC-2787 — the relay leg (ZBOOT) of a first contact whose two legs are Fundable but whose change cannot pay it: can
+     * the notes neither leg spends pay it? Probed as the relay request with the value of the notes both legs spend
+     * ([FirstMessagePlanFunding.notesSpentByBoth]) added to its peer output, so the wallet must pay those notes over
+     * again before the relay leg: Built only when the other notes hold the relay leg, its fee (the same outputs, fewer
+     * inputs, so no larger) and a change that is zero or above dust. Nothing is stored or submitted. ZC-2789: the probe
+     * counts only by [FirstMessagePlanFunding.relayLegFromUntouchedNotes] (one transaction, the legs' notes among its
+     * inputs, every other note Ironwood with txid and index); anything else is NotFundable (fail closed).
+     */
+    private suspend fun relayLegFromUntouchedNotes(
+        account: WalletAccount,
+        destinationAddress: String,
+        kex: PlanProbe.Built,
+        message: PlanProbe.Built,
+        relayAlone: Zatoshi,
+    ): FirstMessagePlan {
+        val spent = FirstMessagePlanFunding.notesSpentByBoth(kex, message) ?: return FirstMessagePlan.NotFundable
+        val relayBeyondSpentUri =
+            buildZip321Uri(
+                destinationAddress = destinationAddress,
+                memos = listOf(PLAN_PROBE_MEMO),
+                amountPerOutput = DEFAULT_AMOUNT_PER_OUTPUT + Zatoshi(spent),
+                platformFeeAmount = clampPlatformFee(defaultPlatformFee(DEFAULT_AMOUNT_PER_OUTPUT)),
+            )
+        val relay = zashiProposalRepository.probeZip321Plan(account = account, zip321Uri = relayBeyondSpentUri)
+        return FirstMessagePlanFunding.relayLegFromUntouchedNotes(
+            kex = kex,
+            message = message,
+            relay = relay,
+            relayAlone = relayAlone,
+        )
     }
 
     /**

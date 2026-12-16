@@ -16,7 +16,6 @@ import co.electriccoin.zcash.ui.common.provider.PersistableWalletProvider
 import co.electriccoin.zcash.ui.common.repository.BiometricRepository
 import co.electriccoin.zcash.ui.common.repository.BiometricsCancelledException
 import co.electriccoin.zcash.ui.common.repository.BiometricsFailureException
-import co.electriccoin.zcash.ui.common.repository.FlexaRepository
 import co.electriccoin.zcash.ui.common.repository.HomeMessageCacheRepository
 import co.electriccoin.zcash.ui.common.repository.TransactionRepository
 import co.electriccoin.zcash.ui.common.serialization.addressbook.AddressBookKey
@@ -237,7 +236,6 @@ internal class ResetDriver(
         required(bare, "addressBookKeyStorageProvider", contactsKeys())
         required(bare, "metadataKeyStorageProvider", notesKeyStore())
         required(bare, "encryptedPreferenceProvider", holder(EncryptedPreferenceProvider(phone.context), encryptedSettings))
-        required(bare, "flexaRepository", flexa())
         required(bare, "context", context)
         required(
             bare,
@@ -354,12 +352,6 @@ internal class ResetDriver(
             }
         }
 
-    private fun flexa(): FlexaRepository =
-        standIn { name, _ ->
-            if (name == "disconnect") phone.step(STEP_FLEXA)
-            Unit
-        }
-
     /** The set-aside files: each write and delete is a step of the phone. */
     inner class LoggingBundles : SetAsideBundles {
         override fun write(
@@ -442,7 +434,6 @@ internal class ResetDriver(
         const val STEP_KEYS_CONTACTS = "keys.contacts"
         const val STEP_KEYS_NOTES = "keys.notes"
         const val STEP_ACCOUNTS = "accounts.asked"
-        const val STEP_FLEXA = "flexa.disconnect"
         const val STEP_ALARM_ARM = "alarm.arm"
         const val STEP_JOB_ENQUEUE = "job.enqueue"
         const val STEP_WAKE_CANCEL = "wake.cancel"

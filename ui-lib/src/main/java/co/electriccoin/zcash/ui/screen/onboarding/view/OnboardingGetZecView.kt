@@ -44,7 +44,8 @@ fun OnboardingGetZecView(
     onSkip: () -> Unit,
     onRequestFromFriend: () -> Unit = onContinue,
     onCentralizedExchange: () -> Unit = onContinue,
-    onInAppSwap: () -> Unit = onContinue,
+    // ZC-2282 (W-206): null = no In-App Swap option (the Google Play build).
+    onInAppSwap: (() -> Unit)? = onContinue,
 ) {
     Scaffold(
         containerColor = NightwireColors.BgBase
@@ -110,14 +111,16 @@ fun OnboardingGetZecView(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (onInAppSwap != null) {
+                Spacer(modifier = Modifier.height(16.dp))
 
-            GetZecOption(
-                icon = { Icon(Icons.Default.Wallet, null, tint = NightwireColors.AccentPrimary, modifier = Modifier.size(28.dp)) },
-                title = stringResource(R.string.onboarding_getzec_swap_title),
-                description = stringResource(R.string.onboarding_getzec_swap_desc),
-                onClick = onInAppSwap
-            )
+                GetZecOption(
+                    icon = { Icon(Icons.Default.Wallet, null, tint = NightwireColors.AccentPrimary, modifier = Modifier.size(28.dp)) },
+                    title = stringResource(R.string.onboarding_getzec_swap_title),
+                    description = stringResource(R.string.onboarding_getzec_swap_desc),
+                    onClick = onInAppSwap
+                )
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 

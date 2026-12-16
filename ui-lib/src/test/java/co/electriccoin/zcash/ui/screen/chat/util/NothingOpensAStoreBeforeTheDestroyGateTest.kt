@@ -67,7 +67,7 @@ class NothingOpensAStoreBeforeTheDestroyGateTest {
         assertTrue("fixture: the manifests were found: ${manifests().size}", manifests().size >= 10)
         assertEquals(
             "a provider runs before the app's start, so before the start pass: a new one must be looked at and listed here",
-            setOf(SHARE, MAIN_PROCESS_NAME, CRASH_PROCESS_NAME, FAULT_SEAMS, FIREBASE),
+            setOf(SHARE, MAIN_PROCESS_NAME, CRASH_PROCESS_NAME, FAULT_SEAMS),
             found.map { it.name }.toSet()
         )
         assertEquals(
@@ -88,13 +88,8 @@ class NothingOpensAStoreBeforeTheDestroyGateTest {
             "the crash process's name provider is the crash library's",
             found.filter { it.name == CRASH_PROCESS_NAME }.all { it.manifest.startsWith("crash-android-lib/src/") }
         )
-        val firebase = found.filter { it.name == FIREBASE }
-        assertTrue("fixture: the store flavors name Firebase's init provider", firebase.isNotEmpty())
-        assertTrue(
-            "Firebase's init provider is named only to REMOVE it, and only by the crash library's store flavors: $firebase",
-            firebase.all { it.removed && Regex("""crash-android-lib/src/zcash\w+Store\w+/AndroidManifest\.xml""").matches(it.manifest) }
-        )
-        assertTrue("no other provider is removed or re-declared", found.filter { it.removed }.all { it.name == FIREBASE })
+        // ZC-2207 (W-187): no flavor links Firebase, so no manifest names its init provider, even to remove it.
+        assertTrue("no provider is removed or re-declared", found.none { it.removed })
     }
 
     @Test
@@ -199,6 +194,5 @@ class NothingOpensAStoreBeforeTheDestroyGateTest {
         const val MAIN_PROCESS_NAME = ".process.internal.DefaultProcessContentProvider"
         const val CRASH_PROCESS_NAME = ".internal.local.CrashProcessNameContentProvider"
         const val FAULT_SEAMS = "co.electriccoin.zcash.ui.debug.FaultSeamsLoader"
-        const val FIREBASE = "com.google.firebase.provider.FirebaseInitProvider"
     }
 }

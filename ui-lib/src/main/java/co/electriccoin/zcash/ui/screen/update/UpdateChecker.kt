@@ -54,7 +54,6 @@ import co.electriccoin.zcash.spackle.versionCodeCompat
 import co.electriccoin.zcash.ui.BuildConfig
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.common.model.NetworkUpgradeGuard
-import co.electriccoin.zcash.ui.common.model.VersionInfo
 import co.electriccoin.zcash.ui.common.provider.GetVersionInfoProvider
 import co.electriccoin.zcash.ui.design.component.AppAlertDialog
 import co.electriccoin.zcash.ui.design.theme.ZcashTheme
@@ -71,9 +70,11 @@ import io.ktor.utils.io.core.remaining
 import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -83,6 +84,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "UpdateChecker"
 private const val PREFS_NAME = "zchat_update_check"
@@ -139,9 +141,16 @@ object UpdateCheckTrigger {
     )
     val events: SharedFlow<Unit> = _events.asSharedFlow()
 
+    // ZC-2025: a tap on the update notification can come before the overlay listens (cold start); it is kept until
+    // the overlay subscribes instead of being dropped.
+    private val pending = AtomicBoolean(false)
+
     fun trigger() {
-        _events.tryEmit(Unit)
+        if (_events.subscriptionCount.value == 0) pending.set(true) else _events.tryEmit(Unit)
     }
+
+    /** [events], starting with a request kept while nobody listened. */
+    internal val eventsWithPending: Flow<Unit> = events.onSubscription { if (pending.getAndSet(false)) emit(Unit) }
 }
 
 private fun isDismissedRecently(context: Context, remoteVersionCode: Int? = null): Boolean {
@@ -161,7 +170,8 @@ private fun recordDismissal(context: Context, versionCode: Int) {
         .apply()
 }
 
-private suspend fun fetchLatestVersion(): AppVersionResponse? = fetchVersionDocument(VERSION_URL)
+/** The bare version request: no query, no header, no identifier (W-159); also used by [RequiredUpdateWorker]. */
+internal suspend fun fetchLatestVersion(): AppVersionResponse? = fetchVersionDocument(VERSION_URL)
 
 /**
  * Fetches and decodes the update server's version document from [url]; null on any failure.
@@ -283,14 +293,9 @@ private fun installApk(context: Context, apkFile: File) {
     context.startActivity(intent)
 }
 
-private fun getFileProviderAuthority(context: Context): String {
-    val versionInfo = VersionInfo.new(context)
-    val base = "xyz.zsend.zchat"
-    val network = if (versionInfo.network == cash.z.ecc.android.sdk.model.ZcashNetwork.Testnet) ".testnet" else ""
-    val foss = if (versionInfo.distribution == co.electriccoin.zcash.ui.common.model.DistributionDimension.FOSS) ".foss" else ""
-    val debug = if (versionInfo.isDebuggable) ".debug" else ""
-    return "$base$network$foss$debug.provider"
-}
+// ZC-2224: every build declares its share FileProvider as its own application id + ".provider" (app/src/*/
+// AndroidManifest.xml), so the authority follows context.packageName instead of a hard-coded base package.
+private fun getFileProviderAuthority(context: Context): String = "${context.packageName}.provider"
 
 @Suppress("LongMethod")
 @Composable
@@ -301,6 +306,10 @@ fun UpdateCheckOverlay() {
     if (!BuildConfig.IS_SELF_UPDATE_ENABLED) return
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    // W-167.2: a store client installed ZChat, so that store delivers the updates; the updater stays off.
+    val selfUpdateAllowed = remember(context) { UpdateInstallSource.isSelfUpdateAllowed(context) }
+    if (!selfUpdateAllowed) return
+
     val getVersionInfo: GetVersionInfoProvider = koinInject()
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Hidden) }
@@ -329,7 +338,7 @@ fun UpdateCheckOverlay() {
     // can't cancel the in-flight fetch — fixes the prior self-cancel bug where
     // writing to the trigger key inside the effect aborted fetchLatestVersion.
     LaunchedEffect(Unit) {
-        UpdateCheckTrigger.events.collect {
+        UpdateCheckTrigger.eventsWithPending.collect {
             state = UpdateState.Checking
             val remote = fetchLatestVersion()
             if (remote == null) {
@@ -432,6 +441,14 @@ fun UpdateCheckOverlay() {
                                 ),
                             color = NightwireColors.TextSecondary,
                             fontSize = 14.sp
+                        )
+
+                        // ZC-2026: Android's own "Install unknown apps" step comes after the download.
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.update_dialog_install_unknown_apps_hint),
+                            color = NightwireColors.TextSecondary,
+                            fontSize = 13.sp
                         )
 
                         if (hasChangelog) {

@@ -61,18 +61,6 @@ class PickerAndToggleA11yNitsTest {
     }
 
     @Test
-    fun `the crash reporting options are one selectable group`() {
-        val src = mainSource("screen/crashreporting/view/CrashReportingOptInView.kt")
-        val options = src.substringAfter("fun CrashReportingOptInOptions(").substringBefore("\n}\n")
-        val firstOption = options.indexOf("Option(")
-        assertTrue(firstOption >= 0, "CrashReportingOptInOptions draws no Option")
-        assertTrue(
-            ".selectableGroup()" in options.substring(0, firstOption),
-            "the two Crash reporting options are not inside a Modifier.selectableGroup() (TalkBack cannot say \"1 of 2\")",
-        )
-    }
-
-    @Test
     fun `the Spanish swap toggle label says monto, as the rest of the app does`() {
         val label = assertNotNull(es["swap_amount_currency_toggle_content_description"], "values-es has no label")
         assertEquals("Cambiar la moneda del monto", label)

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.NativeKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.testTag
@@ -147,11 +149,42 @@ internal fun SwapView(state: SwapState, onSideEffect: (amountFocusRequester: Foc
                     state = state.primaryButton
                 )
             }
+            Spacer(16.dp)
+            SwapProviderNote()
         }
 
         SideEffect {
             onSideEffect(amountFocusRequester)
         }
+    }
+}
+
+/**
+ * ZC-2120 (W-174 addendum): names the swap's technology provider, as the 1ClickSwap API Terms allow (3.5): the
+ * official NEAR Intents logo in the colourway that fits the background, and the plain line "Swaps via NEAR Intents
+ * (1Click API)". Identification only: no link, no partnership or endorsement wording, nothing that says ZChat runs
+ * the 1Click service (4.7(a)). The Swap and Pay screens share it (ZC-2359, W-221).
+ */
+@Composable
+fun SwapProviderNote() {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter =
+                painterResource(
+                    NearIntentsMark.logoForBackgroundLuminance(ZashiColors.Surfaces.bgPrimary.luminance())
+                ),
+            contentDescription = stringResource(R.string.swap_provider_logo_cd),
+            modifier = Modifier.height(16.dp)
+        )
+        Spacer(6.dp)
+        Text(
+            text = stringResource(R.string.swap_provider_note),
+            style = ZashiTypography.textXs,
+            color = ZashiColors.Text.textSecondary
+        )
     }
 }
 

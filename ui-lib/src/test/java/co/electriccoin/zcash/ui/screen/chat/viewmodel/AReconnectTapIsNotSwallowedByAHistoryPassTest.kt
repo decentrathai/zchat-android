@@ -2,6 +2,8 @@ package co.electriccoin.zcash.ui.screen.chat.viewmodel
 
 import co.electriccoin.zcash.ui.nostr.NostrChatBridge
 import co.electriccoin.zcash.ui.screen.chat.crypto.SeedDerivedE2EKeyProvider
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
+import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitIdle
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitTrue
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +14,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 
@@ -60,6 +63,14 @@ class AReconnectTapIsNotSwallowedByAHistoryPassTest {
             val current = ZbootSetup.currentIdentity(vm)
 
             vm.reSendOurIdentity(PEER)
+            awaitIdle(vm)
+            // ZC-2873 (owner W-262): the tap's on-chain ZBOOT is asked with its price first, even under the standing consent.
+            assertEquals("the Reconnect tap built a ZBOOT before its priced question", 0, chat.seam.zbootProposals.get())
+            val asked = HandshakeHarness.sendMessageState(vm)
+            val question = (asked as? SendMessageState.NeedsPaidActionConfirmation)?.confirmation
+            assertEquals("the Reconnect tap opened no priced question (state $asked)", PaidAction.RELAY_IDENTITY_RESEND, question?.action)
+            assertEquals("the Reconnect tap's question quotes one on-chain message", 1, question!!.onChainMessages)
+            vm.confirmPaidAction()
             awaitTrue { chat.heights.isWaiting() }
             assertEquals("fixture: the tap's ZBOOT did not meet the still-confirming funds first", 1, chat.seam.zbootProposals.get())
 
@@ -74,6 +85,10 @@ class AReconnectTapIsNotSwallowedByAHistoryPassTest {
 
             vm.reSendOurIdentity(PEER)
             awaitIdle(vm)
+            assertFalse(
+                "a second tap within the hour asked to pay again (state ${HandshakeHarness.sendMessageState(vm)})",
+                HandshakeHarness.sendMessageState(vm) is SendMessageState.NeedsPaidActionConfirmation,
+            )
             chat.tick(vm)
             awaitIdle(vm)
             assertEquals("a second tap within the hour paid again", 1, chat.seam.submittedOf("ZBOOT"))

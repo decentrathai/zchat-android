@@ -173,7 +173,6 @@ class AppStartRunsOnlyInTheMainProcessTest {
 
         val INITS =
             listOf(
-                "flexaRepository.init()",
                 "homeMessageCacheRepository.init()",
                 "walletSnapshotRepository.init()",
                 "applicationStateRepository.init()"

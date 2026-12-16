@@ -23,16 +23,29 @@ private val releaseNotesEsPath = "${project.rootDir}/docs/whatsNew/WHATS_NEW_ES.
 // Injects build information
 // Note timestamp is not currently injected because it effectively disables the cache since it
 // changes with every build
+// ZC-2058 (F-Droid audit must-change 3): the SHA and commit count can be set with -PzchatGitSha=<40 hex> and
+// -PzchatGitCount=<n>, so a store recipe that builds the public tag and our own release build embed the same values
+// (the public repo has squashed history, so its own count differs). Unset: read from git as before.
+val zchatGitShaOverride: String? = providers.gradleProperty("zchatGitSha").orNull?.trim()?.ifEmpty { null }
+val zchatGitCountOverride: String? = providers.gradleProperty("zchatGitCount").orNull?.trim()?.ifEmpty { null }
+
+if (zchatGitShaOverride != null && !Regex("[0-9a-f]{40}").matches(zchatGitShaOverride)) {
+    throw GradleException("zchatGitSha must be a full 40-character lowercase hex commit id")
+}
+if (zchatGitCountOverride != null && (zchatGitCountOverride.toIntOrNull() ?: 0) < 1) {
+    throw GradleException("zchatGitCount must be a whole number of at least 1")
+}
+
 val generateBuildConfigTask = tasks.register("buildConfig") {
     val generatedDir = layout.buildDirectory.dir("generated").get().asFile
 
-    val gitInfo = Git.newInfo(
-        Git.HEAD,
-        rootDir
-    )
+    // Git is read only when a value is not given as a property (a source tarball has no .git).
+    val gitInfo by lazy { Git.newInfo(Git.HEAD, rootDir) }
+    val gitSha = zchatGitShaOverride ?: gitInfo.sha
+    val gitCommitCount = zchatGitCountOverride?.toIntOrNull() ?: gitInfo.commitCount
 
-    inputs.property(gitShaKey, gitInfo.sha)
-    inputs.property(gitCommitCountKey, gitInfo.commitCount)
+    inputs.property(gitShaKey, gitSha)
+    inputs.property(gitCommitCountKey, gitCommitCount)
 
     //val buildTimestamp = newIso8601Timestamp()
     //inputs.property("buildTimestamp", buildTimestamp)

@@ -52,11 +52,6 @@ dependencies {
 
     api(libs.bundles.koin)
 
-    "storeImplementation"(platform(libs.firebase.bom))
-    "storeImplementation"(libs.firebase.crashlytics)
-    "storeImplementation"(libs.firebase.crashlytics.ndk)
-    "storeImplementation"(libs.firebase.installations)
-
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.datetime)
     implementation(projects.spackleAndroidLib)

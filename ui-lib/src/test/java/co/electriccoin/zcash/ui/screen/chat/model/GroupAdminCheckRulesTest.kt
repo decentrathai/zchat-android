@@ -2,6 +2,7 @@ package co.electriccoin.zcash.ui.screen.chat.model
 
 import co.electriccoin.zcash.ui.screen.chat.crypto.E2EEncryption
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
+import co.electriccoin.zcash.ui.screen.chat.viewmodel.TrustedAdminSource
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -55,7 +56,14 @@ class GroupAdminCheckRulesTest {
                 fun s(i: Int) = args!![i] as String
                 if (method.name !in setOf("toString", "hashCode", "equals")) calls += method.name
                 when (method.name) {
-                    "getGroupInfo" -> info?.let { ZMSGGroupProtocol.serializeGroupInfo(it) }
+                    // ZC-691: a stored creator key in these rules is a confirmed one, with its source `c`.
+                    "getGroupInfo" ->
+                        info?.let {
+                            TrustedAdminSource.trustedRecord(
+                                ZMSGGroupProtocol.serializeGroupInfo(it),
+                                TrustedAdminSource.CONFIRMED,
+                            )
+                        }
                     "getGroupInviteNeedsJoin" -> needsJoin
                     "isGroupSelfCreated" -> selfCreated
                     "isSelfAddress" -> s(0) == SELF

@@ -4,6 +4,8 @@ import co.electriccoin.zcash.ui.nostr.NostrChatBridge
 import co.electriccoin.zcash.ui.screen.chat.crypto.E2EEncryption
 import co.electriccoin.zcash.ui.screen.chat.crypto.SeedDerivedE2EKeyProvider
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
+import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitIdle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -228,10 +230,12 @@ class AMinedCurrentRelayIdentityIsNeverPaidAgainTest {
 
             vm.reSendOurIdentity(PEER)
             awaitIdle(vm)
+            payTheTapQuestion(vm, "Reconnect") { chat.seam.submittedOf("ZBOOT") }
             assertEquals("Reconnect must re-send our identity: the user asked for it", 1, chat.seam.submittedOf("ZBOOT"))
 
             vm.reSendOurIdentity(PEER)
             awaitIdle(vm)
+            assertNoQuestion(vm, "Reconnect inside the hour")
             olderThenCurrentPass(vm, chat, current)
             chat.tick(vm)
             awaitIdle(vm)
@@ -255,14 +259,43 @@ class AMinedCurrentRelayIdentityIsNeverPaidAgainTest {
 
             vm.ensureNostrBootstrapSent(PEER, force = true)
             awaitIdle(vm)
+            payTheTapQuestion(vm, "Call") { chat.seam.submittedOf("ZBOOT") }
             assertEquals("our current identity was never delivered and must be paid", 1, chat.seam.submittedOf("ZBOOT"))
             assertTrue("the paid identity must be the delivered one", chat.store.getSentNostrBootPubkey(PEER) == current)
 
             vm.ensureNostrBootstrapSent(PEER, force = true)
             awaitIdle(vm)
+            assertNoQuestion(vm, "a second Call tap")
             assertEquals("a second Call tap paid the same identity again", 1, chat.seam.submitted.size)
             ZbootSetup.kill(vm)
         }
+
+    /**
+     * ZC-2873 (owner W-262): a Call or Reconnect tap whose ZBOOT can only go on-chain asks its price first, even under the
+     * standing consent. Asserts nothing was paid ([paid]) before the question, that it quotes one on-chain message, and
+     * answers it with Pay.
+     */
+    private suspend fun payTheTapQuestion(
+        vm: ChatViewModel,
+        tap: String,
+        paid: () -> Int,
+    ) {
+        assertEquals("the $tap tap paid a ZBOOT before its priced question", 0, paid())
+        val state = HandshakeHarness.sendMessageState(vm)
+        val question = (state as? SendMessageState.NeedsPaidActionConfirmation)?.confirmation
+        assertEquals("the $tap tap opened no priced question (state $state)", PaidAction.RELAY_IDENTITY_RESEND, question?.action)
+        assertEquals("the $tap question quotes one on-chain message", 1, question!!.onChainMessages)
+        vm.confirmPaidAction()
+        awaitIdle(vm)
+    }
+
+    private fun assertNoQuestion(
+        vm: ChatViewModel,
+        what: String,
+    ) {
+        val state = HandshakeHarness.sendMessageState(vm)
+        assertFalse("$what asked to pay the same identity again (state $state)", state is SendMessageState.NeedsPaidActionConfirmation)
+    }
 
     /** One complete pass over an EARLIER and then our CURRENT mined ZBOOT to [PEER]; the block feed is set again after it. */
     private suspend fun olderThenCurrentPass(

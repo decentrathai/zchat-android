@@ -39,4 +39,14 @@
     <string name="group_admin_saved_key_changed">ZChat guardó la clave que comparaste, pero la clave de esta persona cambió mientras se guardaba, y ZChat no pudo deshacerlo. Vuelve a revisar al administrador de este grupo.</string>
     <string name="group_admin_catchup_list">La lista de miembros del administrador todavía no llegó a este teléfono. Alguien a quien el administrador quitó antes puede seguir leyendo lo que escribes aquí. Pide al administrador que abra este grupo en ZChat 2.13 o posterior.</string>
     <string name="group_admin_catchup_key">Este teléfono no puede leer los mensajes más recientes de aquí, y el ZChat del administrador es anterior a la 2.13, así que no puede volver a enviar la clave cuando se la piden. Pide al administrador que actualice ZChat o que cambie otra vez la clave del grupo.</string>
+    <!-- ZC-691 (KI-408, spec draft 4 section 3): borradores para la revisión de un hablante nativo -->
+    <string name="group_admin_settles_after_verify">Cuando lo marques como verificado, este grupo se resuelve solo: ZChat aplica los cambios pendientes del administrador hasta donde los tiene este teléfono y le pide la lista de miembros con una consulta gratuita por los relays. Esto no cuesta nada.</string>
+    <!-- %1$s = nombre del contacto -->
+    <string name="group_admin_settles_by_answer">También se resuelve cuando %1$s, con ZChat 2.13 o posterior, responde a un mensaje Shielded corto tuyo con un mensaje Shielded. Una respuesta citada o por los relays no cuenta. Cada uno paga lo que cuesta un mensaje Shielded; ZChat te muestra tu precio antes.</string>
+    <!-- %1$s = nombre del contacto -->
+    <string name="group_admin_old_version">El ZChat de %1$s es anterior a 2.13 y no puede responder así. Pídele que actualice a 2.13 o posterior, o compara el número de seguridad fuera de este chat.</string>
+    <string name="group_admin_waiting_key">Si mientras tanto el administrador cambia la clave del grupo, este teléfono no podrá leer los mensajes nuevos aquí hasta que se confirme al administrador.</string>
+    <!-- %1$s = nombre del contacto -->
+    <string name="group_admin_reinvite_waits">Hay una invitación para volver a este grupo, pero este teléfono no puede confirmar que venga del administrador del grupo. Compara tu número de seguridad con %1$s fuera de este chat y márcalo como verificado; entonces se ofrecerá «Unirme».</string>
+    <string name="group_admin_reinvite_no_route">Hay una invitación para volver a este grupo, pero este teléfono no puede confirmar quién es el administrador de este grupo. Pide al administrador que cree un grupo nuevo.</string>
 </resources>

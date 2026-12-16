@@ -14,6 +14,7 @@ import co.electriccoin.zcash.ui.screen.chat.crypto.E2EEncryption
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
 import co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
 import co.electriccoin.zcash.ui.screen.chat.model.ConversationMode
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
 import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
 import co.electriccoin.zcash.ui.screen.chat.model.ZMSGProtocol
@@ -243,6 +244,17 @@ class AnOpenChatNeverSpendsZecTest {
             val vm = w.openVm()
 
             vm.reSendOurIdentity(w.peer)
+            awaitIdle(vm)
+            // ZC-2878 (owner W-262): the tap's own key exchange is asked with its price first, even under the standing consent.
+            assertEquals("the Tunnel Reconnect tap paid its key exchange before its priced question", 0, w.seam.proposals.get())
+            val question = HandshakeHarness.sendMessageState(vm) as? SendMessageState.NeedsPaidActionConfirmation
+            assertEquals(
+                "the Tunnel Reconnect tap opened no key-exchange price question (state ${HandshakeHarness.sendMessageState(vm)})",
+                PaidAction.KEY_EXCHANGE_ON_TAP,
+                question?.confirmation?.action,
+            )
+            assertEquals("the question quotes one on-chain message", 1, question!!.confirmation.onChainMessages)
+            vm.confirmPaidAction()
             awaitIdle(vm)
 
             assertEquals("fixture: the Tunnel chat's key exchange was not paid", 1, w.seam.proposals.get())

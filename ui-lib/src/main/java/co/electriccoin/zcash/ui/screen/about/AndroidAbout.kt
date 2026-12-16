@@ -13,6 +13,8 @@ import co.electriccoin.zcash.ui.screen.ExternalUrl
 import co.electriccoin.zcash.ui.screen.about.view.About
 import co.electriccoin.zcash.ui.screen.support.model.ConfigInfo
 import co.electriccoin.zcash.ui.screen.update.UpdateCheckTrigger
+import co.electriccoin.zcash.ui.screen.update.UpdateEntry
+import co.electriccoin.zcash.ui.screen.update.rememberUpdateEntry
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
 
@@ -34,7 +36,8 @@ internal fun AboutScreen() {
         onCheckForUpdates = {
             UpdateCheckTrigger.trigger()
             navigationRouter.back()
-        }
+        },
+        selfUpdateAllowed = rememberUpdateEntry() == UpdateEntry.SELF_UPDATE
     )
 }
 

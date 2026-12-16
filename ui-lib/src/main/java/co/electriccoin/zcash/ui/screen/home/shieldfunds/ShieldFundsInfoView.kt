@@ -17,8 +17,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cash.z.ecc.android.sdk.model.Zatoshi
-import cash.z.ecc.sdk.extension.typicalFee
 import co.electriccoin.zcash.ui.R
+import co.electriccoin.zcash.ui.common.model.zip317ShieldingFee
 import co.electriccoin.zcash.ui.design.component.ButtonState
 import co.electriccoin.zcash.ui.design.component.CheckboxState
 import co.electriccoin.zcash.ui.design.component.Spacer
@@ -79,7 +79,7 @@ private fun Content(state: ShieldFundsInfoState) {
         Text(
             stringRes(
                 R.string.home_info_transparent_message,
-                stringRes(Zatoshi.typicalFee, HIDDEN),
+                stringRes(state.shieldingFee, HIDDEN),
                 CURRENCY_TICKER
             ).getValue(),
             color = ZashiColors.Text.textTertiary,
@@ -159,6 +159,7 @@ private fun Preview() =
                             onClick = {}
                         ),
                     transparentAmount = Zatoshi(0),
+                    shieldingFee = zip317ShieldingFee(1),
                     checkbox =
                         CheckboxState(
                             title = stringRes(R.string.home_info_transparent_checkbox),

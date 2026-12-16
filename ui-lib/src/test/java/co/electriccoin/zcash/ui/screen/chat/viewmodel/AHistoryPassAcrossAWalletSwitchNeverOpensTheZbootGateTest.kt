@@ -3,6 +3,8 @@ package co.electriccoin.zcash.ui.screen.chat.viewmodel
 import co.electriccoin.zcash.ui.nostr.NostrChatBridge
 import co.electriccoin.zcash.ui.screen.chat.crypto.SeedDerivedE2EKeyProvider
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
+import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitIdle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -109,11 +111,24 @@ class AHistoryPassAcrossAWalletSwitchNeverOpensTheZbootGateTest {
 
             vm.ensureNostrBootstrapSent(PEER, force = true)
             awaitIdle(vm)
+            // ZC-2873 (owner W-262): the Call tap's on-chain ZBOOT is asked with its price first, even under the standing
+            // consent; the open gate lets that question come, and Pay pays it once.
+            assertEquals("the Call tap paid a ZBOOT before its priced question", 0, chat.seam.submittedOf("ZBOOT"))
+            val asked = HandshakeHarness.sendMessageState(vm)
+            val question = (asked as? SendMessageState.NeedsPaidActionConfirmation)?.confirmation
+            assertEquals("the Call tap opened no priced question (state $asked)", PaidAction.RELAY_IDENTITY_RESEND, question?.action)
+            assertEquals("the Call tap's question quotes one on-chain message", 1, question!!.onChainMessages)
+            vm.confirmPaidAction()
+            awaitIdle(vm)
             assertEquals("our current identity was never delivered and must be paid", 1, chat.seam.submittedOf("ZBOOT"))
 
             vm.ensureNostrBootstrapSent(PEER, force = true)
             awaitIdle(vm)
             assertEquals(1, chat.seam.submitted.size)
+            assertFalse(
+                "a second Call tap asked to pay the same identity again (state ${HandshakeHarness.sendMessageState(vm)})",
+                HandshakeHarness.sendMessageState(vm) is SendMessageState.NeedsPaidActionConfirmation,
+            )
             ZbootSetup.kill(vm)
         }
 

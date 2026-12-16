@@ -85,6 +85,8 @@ class KeptReinviteHandOverGoesOnAfterAGroupThatThrowsTest {
                 1,
                 AnnounceDriver.newGroupKey(),
             )
+            // ZC-691: the second group's admin is confirmed too, so its record carries `c`.
+            p.base.infos[GID_B] = TrustedAdminSource.trustedRecord(p.base.infos.getValue(GID_B), TrustedAdminSource.CONFIRMED)
             for (groupId in listOf(GID, GID_B)) {
                 val memo = AnnounceDriver.gi(X_OLD, p.base.sessionWith(Y), AnnounceDriver.newGroupKey(), 3, groupId)
                 val entry =

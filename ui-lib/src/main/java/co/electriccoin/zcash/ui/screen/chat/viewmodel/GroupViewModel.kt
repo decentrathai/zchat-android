@@ -66,6 +66,7 @@ import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
 import co.electriccoin.zcash.ui.screen.chat.model.PaidActionConfirmation
 import co.electriccoin.zcash.ui.screen.chat.model.PeerName
 import co.electriccoin.zcash.ui.screen.chat.model.RebuiltGroupKey
+import co.electriccoin.zcash.ui.screen.chat.model.ReinviteWaitLine
 import co.electriccoin.zcash.ui.screen.chat.model.groupMessageOnChainCost
 import co.electriccoin.zcash.ui.screen.chat.model.paidActionConfirmation
 import co.electriccoin.zcash.ui.screen.chat.model.ZMSGGroupProtocol
@@ -357,6 +358,19 @@ class GroupViewModel(
     companion object {
         private const val TAG = "GroupViewModel"
 
+        private const val NANOS_PER_MILLI = 1_000_000L
+
+        /**
+         * ZC-2600, ZC-2614 — how long after a group price question opened a Pay for it is refused (the question stays
+         * open). The chat screen's window: the one shared price dialog holds its Pay for it.
+         */
+        internal const val PAID_QUESTION_REPLACE_GUARD_MS = ChatViewModel.PAID_QUESTION_REPLACE_GUARD_MS
+
+        /** ZC-2600 — the source of [PaidQuestion.questionId] (0 is never an id). */
+        private val PAID_QUESTION_IDS =
+            java.util.concurrent.atomic
+                .AtomicLong()
+
         /** GR-OPEN G1 — the stored mark of a held group message ("held": "removal"), as ChatViewModel writes it. */
         private const val HELD_REMOVAL = "removal"
         // Default amount per group message output (1000 zatoshi = 0.00001 ZEC)
@@ -488,6 +502,34 @@ class GroupViewModel(
     // typed text frozen (never saved as a draft) with no explanation on screen.
     @Volatile private var pendingPaidActionDeclined: (() -> Unit)? = null
 
+    /** ZC-2600 — a group price question on screen and its id; the dialog's Pay names the id ([confirmPaidAction]). */
+    data class PaidQuestion(
+        val confirmation: PaidActionConfirmation,
+        val questionId: Long,
+    )
+
+    private val _paidQuestion = MutableStateFlow<PaidQuestion?>(null)
+
+    /** ZC-2600 — [paidActionConfirmation] with its question's id, set together; what the group price dialog shows. */
+    val paidQuestion: StateFlow<PaidQuestion?> = _paidQuestion.asStateFlow()
+
+    /** ZC-2600 — the id of the question [pendingPaidAction] answers; 0 when nothing waits. */
+    @Volatile private var pendingPaidQuestionId: Long = 0L
+
+    /** ZC-2600 — the id of the open group question (0 when none). */
+    val paidQuestionId: Long get() = pendingPaidQuestionId
+
+    /**
+     * ZC-2614 — when the waiting question opened ([paidQuestionNowMs]); null when nothing waits. A Pay naming it inside
+     * [PAID_QUESTION_REPLACE_GUARD_MS] after that is refused and the question stays open.
+     */
+    @Volatile private var pendingPaidOpenedAtMs: Long? = null
+
+    // ZC-2600: the clock the replacement guard reads; null = the monotonic clock. Only tests set it.
+    @Volatile private var paidQuestionClock: (() -> Long)? = null
+
+    private fun paidQuestionNowMs(): Long = paidQuestionClock?.invoke() ?: (System.nanoTime() / NANOS_PER_MILLI)
+
     // Round 8 P5 (PHONE_TRIAGE F5a) — a removal or rotation that would strand key holders with no secure session asks
     // first, before its cost is quoted: who they are, and the tap it runs once the admin says "Remove anyway".
     private val _rekeyUnkeyableConfirmation = MutableStateFlow<RekeyUnkeyableConfirmation?>(null)
@@ -525,26 +567,63 @@ class GroupViewModel(
             pay()
             return
         }
+        // ZC-2600: a question that replaces an open one reads as Cancel for the one it replaced (its decline runs once,
+        // after this question is in place), and a Pay naming the replaced one pays nothing.
+        val replacedDecline = if (pendingPaidAction != null) pendingPaidActionDeclined else null
+        // ZC-2614: every question is guarded from the moment it opens (a replacement, a re-ask after a Pay, the first).
+        val questionId = PAID_QUESTION_IDS.incrementAndGet()
+        val confirmation = paidActionConfirmation(action, onChain)
+        pendingPaidOpenedAtMs = paidQuestionNowMs()
         pendingPaidAction = pay
         pendingPaidActionDeclined = onDeclined
-        _paidActionConfirmation.value = paidActionConfirmation(action, onChain)
+        pendingPaidQuestionId = questionId
+        _paidActionConfirmation.value = confirmation
+        _paidQuestion.value = PaidQuestion(confirmation, questionId)
+        if (replacedDecline != null && replacedDecline !== onDeclined) replacedDecline()
     }
 
-    /** R2-2 (b) — the user accepted the quoted cost: run the waiting group control once. */
-    fun confirmPaidAction() {
+    /** ZC-2600 — a Pay that names no question answers the one waiting now. The group dialog names its question. */
+    @androidx.annotation.VisibleForTesting
+    fun confirmPaidAction() = confirmPaidQuestion(pendingPaidQuestionId, guarded = false)
+
+    /**
+     * R2-2 (b) — the user accepted the quoted cost: run the waiting group control once. ZC-2600 (money-path rule 1):
+     * only when [questionId] is the question that waits, and not inside [PAID_QUESTION_REPLACE_GUARD_MS]
+     * after it opened (ZC-2614); otherwise nothing is paid and the open question stays.
+     */
+    fun confirmPaidAction(questionId: Long) = confirmPaidQuestion(questionId, guarded = true)
+
+    private fun confirmPaidQuestion(
+        questionId: Long,
+        guarded: Boolean,
+    ) {
         val pay = pendingPaidAction ?: return
+        if (questionId == 0L || questionId != pendingPaidQuestionId) {
+            Log.w(TAG, "ZC-2600: a Pay for a group question no longer open: nothing paid")
+            return
+        }
+        val sinceOpened = pendingPaidOpenedAtMs?.let { paidQuestionNowMs() - it }
+        if (guarded && sinceOpened != null && sinceOpened < PAID_QUESTION_REPLACE_GUARD_MS) {
+            Log.w(TAG, "ZC-2614: a Pay inside the guard window after its group question opened: nothing paid, it stays")
+            return
+        }
+        clearPaidQuestion()
+        pay()
+    }
+
+    private fun clearPaidQuestion() {
         pendingPaidAction = null
         pendingPaidActionDeclined = null
+        pendingPaidQuestionId = 0L
+        pendingPaidOpenedAtMs = null
         _paidActionConfirmation.value = null
-        pay()
+        _paidQuestion.value = null
     }
 
     /** R2-2 (b) — the user declined: nothing is sent and nothing changes. */
     fun dismissPaidAction() {
         val declined = pendingPaidActionDeclined
-        pendingPaidAction = null
-        pendingPaidActionDeclined = null
-        _paidActionConfirmation.value = null
+        clearPaidQuestion()
         // R5-1: after the state is cleared, so a screen that reacts to the event sees no stale quote.
         declined?.invoke()
     }
@@ -3588,7 +3667,9 @@ class GroupViewModel(
                     zchatPreferences.getGroupMembers(groupId)?.let { ZMSGGroupProtocol.deserializeGroupMembers(it) }.orEmpty()
                 if (!hasMembersToIntroduce(roster)) return
                 announcer.requestPass(viewModelScope, groupId, resendR = true) { refreshGroupDetail(groupId) }
-            } else if (announceState(groupId).rosterQueryAtMs == 0L && relaysReady()) {
+            } else if (announceState(groupId).rosterQueryAtMs == 0L && relaysReady() && !adminNotConfirmed(groupId)) {
+                // ZC-691 (spec draft 4, 2.5): no roster query while the group needs confirmation: it would go to the chat
+                // that holds a key this phone does not obey.
                 // ZC-022 (KI-25 R3): the query goes to the admin's contact (the chat that holds the creator's key), else
                 // to the stored creator address as before. Relay only.
                 val adminTarget = adminTarget(info)
@@ -5753,9 +5834,27 @@ class GroupViewModel(
     fun groupAdminOpenElsewhere(groupId: String): Boolean =
         runCatching { GroupAdminCheck.openGroupAdminElsewhere(zchatPreferences, savedContactAddresses(), groupId) }.getOrDefault(false)
 
-    /** ZC-022 (KI-25 R4a) — this phone cannot match [groupId]'s admin to a key, so no key request is made. */
-    private fun adminNotConfirmed(groupId: String): Boolean =
-        groupAdminKeyState(groupId).let { it == AdminKeyState.UNKNOWN || it == AdminKeyState.ORPHANED }
+    /**
+     * ZC-691 (spec draft 4, 2.4 and 3) — the line a group this phone is no longer in shows while a re-invite waits for
+     * its admin's proof ([GroupAdminCheck.reinviteWaitLine]), with the name of the chat at the admin's address; null for
+     * every other group. Reads only.
+     */
+    fun groupReinviteWait(groupId: String): Pair<ReinviteWaitLine, String>? =
+        runCatching {
+            val line = GroupAdminCheck.reinviteWaitLine(zchatPreferences, groupId) ?: return@runCatching null
+            val info = zchatPreferences.getGroupInfo(groupId)?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) }
+            val address = info?.creatorAddress ?: return@runCatching null
+            val book = nameBook()
+            val name = PeerName.name(address, book.nicknames, book.contacts, ::nameKey)?.takeIf { it.isNotBlank() }
+            line to (name ?: PeerName.shortAddress(address))
+        }.getOrNull()
+
+    /**
+     * ZC-022 (KI-25 R4a) — this phone cannot match [groupId]'s admin to a key, so no key request is made. ZC-691: the
+     * one rule of the card ([GroupAdminCheck.needsConfirmation]), so a group whose stored key is not proven quotes and
+     * pays no key request whose answer the gate would refuse.
+     */
+    private fun adminNotConfirmed(groupId: String): Boolean = GroupAdminCheck.needsConfirmation(groupAdminKeyState(groupId))
 
     /**
      * ZC-022 (KI-25 R6, R9) — the one line [groupId]'s chat shows about its admin ([GroupAdminCheck.notice]): the check
@@ -5815,7 +5914,7 @@ class GroupViewModel(
                 GroupAdminCheck.recordedCandidate(zchatPreferences, saved, info, invited)?.let { (address, source) ->
                     val book = nameBook()
                     val name = PeerName.name(address, book.nicknames, book.contacts, ::nameKey)
-                    GroupAdminCheck.candidate(zchatPreferences, address, name, source)
+                    GroupAdminCheck.candidate(zchatPreferences, address, name, source, info)
                 }
             _groupAdminCandidateChecked.value = groupId
         }

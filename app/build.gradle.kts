@@ -1,5 +1,5 @@
 import com.android.build.api.variant.BuildConfigField
-import com.android.build.api.variant.ResValue
+import com.android.build.api.variant.FilterConfiguration
 import model.BuildType
 import model.DistributionDimension
 import model.NetworkDimension
@@ -15,27 +15,40 @@ plugins {
     id("publish.secant.publish-conventions")
 }
 
-val hasFirebaseApiKeys = run {
-    val srcDir = File(project.projectDir, "src")
-    val releaseApiKey = File(File(srcDir, "release"), "google-services.json")
-    val debugApiKey = File(File(srcDir, "debug"), "google-services.json")
-
-    val result = releaseApiKey.exists() && debugApiKey.exists()
-
-    if (!result) {
-        project.logger.info("Firebase API keys not found. Crashlytics will not be enabled. To enable " +
-            "Firebase, add the API keys for ${releaseApiKey.path} and ${debugApiKey.path}.")
-    }
-
-    result
-}
-
-if (hasFirebaseApiKeys) {
-    apply(plugin = "com.google.gms.google-services")
-    apply(plugin = "com.google.firebase.crashlytics")
-}
-
 val packageName = project.property("ZCASH_RELEASE_PACKAGE_NAME").toString()
+
+// ZC-2203 (owner W-186): only the Google Play build, zcashmainnetStoreRelease, is published as io.zchat. Its
+// ShareFileProvider authority (app/src/zcashmainnetStoreRelease/AndroidManifest.xml) follows that package.
+val zchatPlayPackageName = project.property("ZCHAT_PLAY_PACKAGE_NAME").toString()
+
+// ZC-2058 (F-Droid audit B2, owner W-167.4): release builds also produce one APK per phone ABI for IzzyOnDroid and
+// F-Droid. ZC-2078 (decided 17 Nov 2026): every APK uses one x10 versionCode scheme, so no install can be stranded on
+// a code a later APK of another kind could not update (F-Droid's "VercodeOperation: 10 * %c + n"):
+//   universal APK    = ZCASH_VERSION_CODE * 10 + 0   (e.g. 213010 for 2.13.1; website, GitHub, in-app updater)
+//   armeabi-v7a APK  = ZCASH_VERSION_CODE * 10 + 1   (e.g. 213011)
+//   arm64-v8a APK    = ZCASH_VERSION_CODE * 10 + 2   (e.g. 213012)
+// ZCASH_VERSION_CODE stays the plain base (21301 for 2.13.1). 2.13.0 (21300) was the last release on the old scheme;
+// every x10 code is above it and above 2.12.4's 21204, so both still get the update prompt. The /app/version document
+// and the release checks must carry the x10 code of the APK they name. Splits are on only when a release task is
+// requested (debug APKs stay one universal file); -PZCHAT_ABI_SPLITS=true/false overrides. ZC-2218: a requested
+// bundle task (bundle..., or the bundle-derived package...UniversalApk) keeps them off: an app bundle carries every
+// ABI itself, and with splits on its PreBundle step failed ("Sequence contains more than one matching element").
+val zchatUniversalVersionDigit = 0
+val zchatAbiVersionDigits = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2)
+// ZC-2265: the Google Play build (zcashmainnetStoreRelease, package io.zchat) takes its own digit in the x10 scheme.
+// Play's first io.zchat upload used 213010 and Play never accepts a code twice. ZC-2281: 213013 is used on Play too,
+// so the digit is 4 (213014 for 2.13.1). io.zchat is a separate package from xyz.zsend.zchat.foss, so the foss APKs
+// keep 0 / 1 / 2 and no update path changes.
+val zchatPlayVariantName = "zcashmainnetStoreRelease"
+val zchatPlayVersionDigit = 4
+val zchatRequestedTasks: List<String> = gradle.startParameter.taskNames
+val zchatAbiSplitsEnabled: Boolean =
+    project.findProperty("ZCHAT_ABI_SPLITS")?.toString()?.toBoolean()
+        ?: (
+            zchatRequestedTasks.any { it.contains("Release", ignoreCase = true) } &&
+                zchatRequestedTasks.none { it.contains("bundle", ignoreCase = true) } &&
+                zchatRequestedTasks.none { it.contains("UniversalApk", ignoreCase = true) }
+        )
 
 val testnetNetworkName = "Testnet"
 
@@ -76,6 +89,15 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = zchatAbiSplitsEnabled
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 
@@ -149,6 +171,12 @@ android {
             isShrinkResources = project.property("IS_MINIFY_ENABLED").toString().toBoolean()
             ndk.debugSymbolLevel = project.property("NDK_DEBUG_SYMBOL_LEVEL").toString()
 
+            // ZC-407 / ZC-2058: no META-INF/version-control-info.textproto in release APKs. A worktree build wrote
+            // NO_VALID_GIT_FOUND while a store's clone writes the revision, so the two APKs could never match.
+            vcsInfo {
+                include = false
+            }
+
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-project.txt"
@@ -211,7 +239,14 @@ android {
         val variantName = this.name
         outputs.all {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            output.outputFileName = "zchat-v${versionName}-${variantName}.apk"
+            // ZC-2058: the universal APK keeps its name; a per-ABI APK adds its ABI.
+            val abi = output.getFilter("ABI")
+            output.outputFileName =
+                if (abi == null) {
+                    "zchat-v${versionName}-${variantName}.apk"
+                } else {
+                    "zchat-v${versionName}-${variantName}-$abi.apk"
+                }
         }
     }
 
@@ -263,6 +298,10 @@ dependencies {
 
 androidComponents {
     onVariants { variant ->
+        if (variant.name == "zcashmainnetStoreRelease") {
+            variant.applicationId.set(zchatPlayPackageName)
+        }
+
         for (output in variant.outputs) {
             // Configure strict mode in runtime
             variant.buildConfigFields.put(
@@ -274,17 +313,17 @@ androidComponents {
                 )
             )
 
-            variant.resValues.put(
-                // Key matches the one in crash-android-lib/src/res/values/bools.xml
-                variant.makeResValueKey("bool", "co_electriccoin_zcash_crash_is_firebase_enabled"),
-                ResValue(value = hasFirebaseApiKeys.toString())
-            )
-
             val defaultVersionName = project.property("ZCASH_VERSION_NAME").toString()
             output.versionName.set(defaultVersionName)
-            // versionCode is NOT overridden here: every variant keeps defaultConfig's ZCASH_VERSION_CODE,
-            // so the same version always builds with the same versionCode. It used to be the git commit
-            // count, which differs between checkouts and produced codes such as 181 unrelated to the version.
+            // versionCode comes only from ZCASH_VERSION_CODE, so the same version always builds with the same codes.
+            // It used to be the git commit count, which differs between checkouts and produced codes such as 181
+            // unrelated to the version. ZC-2078: every output gets ZCASH_VERSION_CODE * 10 + its digit (universal 0,
+            // per-ABI digits at zchatAbiVersionDigits; scheme at zchatUniversalVersionDigit).
+            val abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+            val base = project.property("ZCASH_VERSION_CODE").toString().toInt()
+            val fossDigit = if (abi == null) zchatUniversalVersionDigit else zchatAbiVersionDigits.getValue(abi)
+            val digit = if (variant.name == zchatPlayVariantName) zchatPlayVersionDigit else fossDigit
+            output.versionCode.set(base * 10 + digit)
         }
 
         variant.packaging.resources.excludes.addAll(listOf(

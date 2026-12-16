@@ -48,7 +48,7 @@ import kotlin.test.fail
  */
 class ZashiTextFieldProposalsTest {
     private val en: Locale = Locale.US
-    private val es: Locale = Locale("es", "ES")
+    private val es: Locale = Locale.forLanguageTag("es-ES") // ZC-2265: Locale(String, String) is deprecated in API 36
 
     /** The class the fix creates, called by reflection. */
     private class Proposals {

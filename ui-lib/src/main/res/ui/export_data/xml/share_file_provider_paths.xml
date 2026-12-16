@@ -16,6 +16,10 @@
     <root-path
         name="no_backup_store_release"
         path="/data/data/xyz.zsend.zchat/no_backup"/>
+    <!-- ZC-2203: the Google Play build is io.zchat (W-186) -->
+    <root-path
+        name="no_backup_play_release"
+        path="/data/data/io.zchat/no_backup"/>
     <root-path
         name="no_backup_store_debug"
         path="/data/data/xyz.zsend.zchat.debug/no_backup"/>

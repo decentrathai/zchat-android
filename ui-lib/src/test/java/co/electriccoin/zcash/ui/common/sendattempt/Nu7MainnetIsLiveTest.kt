@@ -35,7 +35,8 @@ class Nu7MainnetIsLiveTest {
     fun `the SDK on the classpath is our NU7 build of the official SDK`() {
         val onClasspath =
             Class.forName("cash.z.ecc.android.sdk.BuildConfig").getField("LIBRARY_VERSION").get(null) as String
-        assertEquals("3.0.0-nu7-zchat.3", onClasspath)
+        // ZC-4068 (NU8 hotfix on 2.13.1): build 30 is .3 plus NU8 only (branch 0x42E13092 at mainnet 3,685,000).
+        assertEquals("3.0.0-nu7-zchat.30", onClasspath)
     }
 
     @Test

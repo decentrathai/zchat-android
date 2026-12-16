@@ -30,6 +30,8 @@
     <string name="chat_header_mode_shielded">Shielded</string>
     <string name="chat_header_mode_tunnel">Tunnel</string>
     <string name="chat_header_mode_open">Open</string>
+    <!-- ZC-2805: the chip word of a held Tunnel first contact (display only; one line, 11 sp, at most 9 characters). -->
+    <string name="chat_header_mode_tunnel_pending">Tunnel…</string>
     <string name="chat_header_muted">Muted</string>
     <!-- The leading "·" and space separate this word from the header text before it: keep them in every translation. -->
     <string name="chat_header_offline">· Offline</string>

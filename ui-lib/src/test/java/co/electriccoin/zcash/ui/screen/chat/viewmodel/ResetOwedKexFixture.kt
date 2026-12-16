@@ -73,6 +73,9 @@ internal class ResetOwedChat(
     mode: ConversationMode = ConversationMode.VAULT,
     failFirstZbootWithStillConfirming: Boolean = false,
     rejectFirstZbootBeforeStore: Boolean = false,
+    failEveryKexWith: (() -> Throwable)? = null,
+    failEveryZbootWith: (() -> Throwable)? = null,
+    failEveryKexSubmitWith: String? = null,
 ) {
     val reset = ResetFixture(peer, mode)
     val heights = HeightFeed()
@@ -82,6 +85,9 @@ internal class ResetOwedChat(
             failFirstKexWithStillConfirming,
             failFirstZbootWithStillConfirming = failFirstZbootWithStillConfirming,
             rejectFirstZbootBeforeStore = rejectFirstZbootBeforeStore,
+            failEveryKexWith = failEveryKexWith,
+            failEveryZbootWith = failEveryZbootWith,
+            failEveryKexSubmitWith = failEveryKexSubmitWith,
         )
 
     @Volatile var consent: Boolean = consent
@@ -392,6 +398,11 @@ internal class SendStateRecorder(
  * ZC-534: [failFirstZbootWithStillConfirming] does the same to the first ZBOOT proposal (the ZBOOT right behind a KEX
  * meets the locked note), and [rejectFirstZbootBeforeStore] refuses the first ZBOOT proposal for good before anything is
  * built or stored (a proven nothing-sent that does not wait). [zbootProposals] counts every ZBOOT proposal asked for.
+ *
+ * ZC-4069 (NU8 hotfix): [failEveryKexWith] refuses every KEX proposal with the error it makes (a lasting refusal, such as
+ * the ZIP 219 Sapling deposit refusal), before anything is built or stored. [failEveryZbootWith] does the same for every
+ * ZBOOT proposal. [failEveryKexSubmitWith] answers every KEX submit as the repository does for a create step proven to
+ * have stored nothing (SubmitResult.Failure with no ids and code 0, its description the error's message).
  */
 internal class ResetKexSeam(
     private val peer: String,
@@ -399,6 +410,9 @@ internal class ResetKexSeam(
     private val recording: Zc101RecordingProposalDataSource = Zc101RecordingProposalDataSource(),
     private val failFirstZbootWithStillConfirming: Boolean = false,
     private val rejectFirstZbootBeforeStore: Boolean = false,
+    private val failEveryKexWith: (() -> Throwable)? = null,
+    private val failEveryZbootWith: (() -> Throwable)? = null,
+    private val failEveryKexSubmitWith: String? = null,
 ) : ProposalDataSource by recording {
     val kexProposals = AtomicInteger(0)
     val zbootProposals = AtomicInteger(0)
@@ -432,6 +446,7 @@ internal class ResetKexSeam(
                 kexMemos += memo
                 val n = kexProposals.incrementAndGet()
                 if (n == 1 && failFirstKexWithStillConfirming) throw HandshakeHarness.stillConfirming()
+                failEveryKexWith?.let { throw it() }
                 kexAnswered.incrementAndGet()
             }
             "ZBOOT" -> {
@@ -440,6 +455,7 @@ internal class ResetKexSeam(
                 if (n == 1 && rejectFirstZbootBeforeStore) {
                     throw IllegalStateException("synthetic: the ZBOOT proposal was refused before anything was built or stored")
                 }
+                failEveryZbootWith?.let { throw it() }
                 zbootAnswered.incrementAndGet()
             }
             else -> otherAnswered.incrementAndGet()
@@ -459,6 +475,9 @@ internal class ResetKexSeam(
         proposal: Proposal,
         usk: UnifiedSpendingKey,
     ): SubmitResult {
+        if (kinds[proposal] == "KEX") {
+            failEveryKexSubmitWith?.let { return SubmitResult.Failure(txIds = emptyList(), code = 0, description = it) }
+        }
         submitted += kinds[proposal] ?: "UNKNOWN"
         return SubmitResult.Success(txIds = listOf("synthetic-zc285-txid-${submitted.size}"))
     }

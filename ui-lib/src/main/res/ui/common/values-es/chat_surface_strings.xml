@@ -21,6 +21,8 @@
     <string name="chat_header_mode_shielded">Shielded</string>
     <string name="chat_header_mode_tunnel">Tunnel</string>
     <string name="chat_header_mode_open">Open</string>
+    <!-- ZC-2805: borrador del agente para la revisión; palabra corta del chip (máximo 9 caracteres). -->
+    <string name="chat_header_mode_tunnel_pending">Tunnel…</string>
     <string name="chat_header_muted">Silenciado</string>
     <!-- El "·" inicial y el espacio separan esta palabra del texto anterior de la cabecera: se conservan. -->
     <string name="chat_header_offline">· Sin conexión</string>

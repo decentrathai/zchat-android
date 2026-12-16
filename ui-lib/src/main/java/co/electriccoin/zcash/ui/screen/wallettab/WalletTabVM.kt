@@ -86,6 +86,12 @@ class WalletTabVM(
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(ANDROID_STATE_FLOW_TIMEOUT), null)
 
+    /**
+     * ZC-2282 (W-206): false in the Google Play build, which draws no Swap button. ZC-2336: the build flag is known at
+     * once, so the first frame already has the answer (no Swap button popping in on foss); read on first use.
+     */
+    val isSwapAvailable: StateFlow<Boolean> by lazy { MutableStateFlow(navigateToSwap.isAvailable()) }
+
     /** Opens the account list; choosing an account there selects it and comes back here. */
     fun onAccountChip() = navigationRouter.forward(AccountList)
 

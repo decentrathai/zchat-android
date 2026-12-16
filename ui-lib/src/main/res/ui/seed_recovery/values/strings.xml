@@ -34,4 +34,6 @@
     <string name="seed_recovery_unreadable">Your recovery phrase can\'t be read right now. Your phone\'s security system did not answer; nothing was changed. Go back and try again later, or restart your phone. Do not uninstall ZCHAT or clear its data.</string>
     <string name="seed_recovery_no_screen_lock">Your phone has no screen lock, so ZCHAT can\'t check that it\'s you before showing these words. Anyone holding your unlocked phone can see them. Set a screen lock in your phone\'s Settings to protect them.</string>
     <string name="seed_recovery_auth_failed">ZCHAT couldn\'t confirm it\'s you, so your recovery phrase stays hidden. Tap \"Reveal security details\" to try again.</string>
+    <!-- ZC-2558: AI chats are not part of the wallet backup. -->
+    <string name="wallet_backup_ai_not_restored">AI chats and pictures are kept only on this phone and are not restored with the recovery phrase.</string>
 </resources>

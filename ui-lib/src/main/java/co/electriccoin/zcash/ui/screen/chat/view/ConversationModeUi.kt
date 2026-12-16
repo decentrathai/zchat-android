@@ -66,15 +66,15 @@ internal const val MODE_INTRO_SHIELDED_BODY =
 /**
  * The Tunnel row of [ConversationModeIntroDialog]; a JVM test pins it.
  *
- * ZC-632: the count is what a switch to Tunnel can make on-chain in a chat with no finished handshake (the mode
- * change, our key exchange, and our relay identity when it cannot go over the relays: two or three; ChatViewModel's
- * mode-switch plan; QA2 Q2-29 / ZC-983 says both and that the price is shown first), and 0.00017 ZEC is the least one
+ * ZC-632, ZC-2730: the count is what a switch to Tunnel can make on-chain with no finished handshake (our key exchange,
+ * and our relay identity when it cannot go over the relays: up to two, the mode change goes on-chain only once the
+ * handshake is done; ChatViewModel mode-switch plan; Q2-29 / ZC-983: price shown first), and 0.00017 ZEC is the least one
  * such transaction costs (onChainSendMinimumCost). NewChatTunnelTextsCountEveryOnChainPaymentTest takes both from the
  * code. ZC-1482: the dialog shows chat_mode_intro_tunnel_body, whose English is exactly this.
  */
 internal const val MODE_INTRO_TUNNEL_BODY =
     "Tunnel: a secure handshake, then free messages through the same Nostr relays as Open. If you never " +
-        "finished a handshake with this contact, switching to Tunnel costs two or three on-chain payments, each at " +
+        "finished a handshake with this contact, switching to Tunnel costs up to two on-chain payments, each at " +
         "least 0.00017 ZEC; the exact number is shown before you pay, and both of you need ZChat 2.13 or newer."
 
 /**
@@ -383,8 +383,8 @@ internal fun modeBlurbRes(mode: ConversationMode): Int =
 internal fun modeBlurb(mode: ConversationMode): Pair<String, String> =
     when (mode) {
         ConversationMode.VAULT -> "Every message on-chain, at least 0.00017 ZEC each. The most private mode." to "vault"
-        // QA2 Q2-29 (ZC-983): the code's count, 2–3, as New Chat says. Q2-51 (ZC-1593): what costs no ZEC.
-        ConversationMode.TUNNEL -> "2–3 on-chain payments, then free messages + voice through Nostr relays." to "tunnel"
+        // QA2 Q2-29 (ZC-983), ZC-2730: the code's count for a switch, up to 2. Q2-51 (ZC-1593): what costs no ZEC.
+        ConversationMode.TUNNEL -> "Up to 2 on-chain payments, then free messages + voice through Nostr relays." to "tunnel"
         ConversationMode.OPEN ->
             "Free through Nostr relays from message #1 — texts and calls cost no ZEC. Needs the contact's chat " +
                 "key." to "open"

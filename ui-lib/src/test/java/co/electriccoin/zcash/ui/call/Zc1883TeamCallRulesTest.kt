@@ -1,11 +1,13 @@
 package co.electriccoin.zcash.ui.call
 
+import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
 import co.electriccoin.zcash.ui.screen.chat.model.ChatCallAffordance
 import co.electriccoin.zcash.ui.screen.chat.model.ConversationMode
 import co.electriccoin.zcash.ui.screen.onboarding.ZchatTeamConstants
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 import java.security.MessageDigest
 
 /**
@@ -13,7 +15,8 @@ import java.security.MessageDigest
  * - [ZchatTeamConstants.matchesTeamAddress]: the Team address match (blank build value never matches; case and
  *   surrounding spaces do not matter; another address does not match);
  * - [TeamCallBlock.isTeamSender]: the receive gate's Team test (the peer, its resolved alias, or, when a Team relay key
- *   is configured, the sender's key);
+ *   is configured, the sender's key). ZC-1897: driven through the live gate (peer, sender key, store); the resolved
+ *   alias is the store's `alias:` entry for the peer (the pure three-string overload had no caller and is gone);
  * - [ChatCallAffordance]: one rule for the chat's Call buttons and its "calls locked" banner, both off on the Team chat.
  */
 class Zc1883TeamCallRulesTest {
@@ -33,6 +36,45 @@ class Zc1883TeamCallRulesTest {
 
     private val oldTeamSha = sha256(OLD_TEAM)
 
+    /** A store whose only alias is [peer] -> [resolvedPeer] (none when they are the same). */
+    private fun aliasStore(
+        peer: String,
+        resolvedPeer: String,
+    ): ZchatPreferences {
+        val aliases = if (resolvedPeer == peer) emptyMap() else mapOf(peer to resolvedPeer)
+        return Proxy.newProxyInstance(
+            ZchatPreferences::class.java.classLoader,
+            arrayOf(ZchatPreferences::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "resolvePeerAddress" -> (args!![0] as String).let { aliases[it] ?: it }
+                "getPeerAddressAliases" -> aliases
+                "toString" -> "Zc1883AliasPrefs"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args!![0]
+                else -> throw UnsupportedOperationException("unexpected ZchatPreferences call: ${method.name}")
+            }
+        } as ZchatPreferences
+    }
+
+    /** The live receive gate for [peer], whose stored alias is [resolvedPeer], sending with [senderPubkeyHex]. */
+    private fun isTeamSender(
+        peer: String,
+        resolvedPeer: String,
+        senderPubkeyHex: String,
+        teamAddress: String,
+        teamPubkeyHex: String,
+        oldTeamSha256: String = ZchatTeamConstants.OLD_TEAM_ADDRESS_SHA256,
+    ): Boolean =
+        TeamCallBlock.isTeamSender(
+            peer = peer,
+            senderPubkeyHex = senderPubkeyHex,
+            prefs = aliasStore(peer, resolvedPeer),
+            teamAddress = teamAddress,
+            teamPubkeyHex = teamPubkeyHex,
+            oldTeamSha256 = oldTeamSha256,
+        )
+
     @Test
     fun `old Team contact - matched by the hash of its trimmed lower-case address, never by blank or another address`() {
         assertTrue(ZchatTeamConstants.isOldTeamAddress(OLD_TEAM, oldTeamSha))
@@ -47,10 +89,10 @@ class Zc1883TeamCallRulesTest {
     @Test
     fun `old Team contact - no ring, no Call buttons, no calls-locked banner`() {
         assertTrue(
-            TeamCallBlock.isTeamSender(OLD_TEAM, OLD_TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = "", oldTeamSha256 = oldTeamSha),
+            isTeamSender(OLD_TEAM, OLD_TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = "", oldTeamSha256 = oldTeamSha),
         )
         assertTrue(
-            TeamCallBlock.isTeamSender(OTHER, OLD_TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = "", oldTeamSha256 = oldTeamSha),
+            isTeamSender(OTHER, OLD_TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = "", oldTeamSha256 = oldTeamSha),
         )
         val isTeamChat = ZchatTeamConstants.isTeamAddress(OLD_TEAM, teamAddress = TEAM, oldTeamSha256 = oldTeamSha)
         for (mode in ConversationMode.entries) {
@@ -79,20 +121,20 @@ class Zc1883TeamCallRulesTest {
 
     @Test
     fun `receive gate - the Team by peer, by resolved alias, or by its configured relay key`() {
-        assertTrue(TeamCallBlock.isTeamSender(TEAM, TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = ""))
-        assertTrue(TeamCallBlock.isTeamSender(OTHER, TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = ""))
-        assertTrue(TeamCallBlock.isTeamSender(OTHER, OTHER, TEAM_KEY, teamAddress = TEAM, teamPubkeyHex = TEAM_KEY))
+        assertTrue(isTeamSender(TEAM, TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = ""))
+        assertTrue(isTeamSender(OTHER, TEAM, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = ""))
+        assertTrue(isTeamSender(OTHER, OTHER, TEAM_KEY, teamAddress = TEAM, teamPubkeyHex = TEAM_KEY))
         assertTrue(
-            TeamCallBlock.isTeamSender(OTHER, OTHER, TEAM_KEY.uppercase(), teamAddress = TEAM, teamPubkeyHex = TEAM_KEY),
+            isTeamSender(OTHER, OTHER, TEAM_KEY.uppercase(), teamAddress = TEAM, teamPubkeyHex = TEAM_KEY),
         )
     }
 
     @Test
     fun `receive gate - a normal contact is not the Team, and an unset Team key matches no sender`() {
-        assertFalse(TeamCallBlock.isTeamSender(OTHER, OTHER, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = TEAM_KEY))
-        assertFalse(TeamCallBlock.isTeamSender(OTHER, OTHER, TEAM_KEY, teamAddress = TEAM, teamPubkeyHex = ""))
-        assertFalse(TeamCallBlock.isTeamSender(OTHER, OTHER, "", teamAddress = TEAM, teamPubkeyHex = "not-a-key"))
-        assertFalse(TeamCallBlock.isTeamSender(OTHER, OTHER, OTHER_KEY, teamAddress = "", teamPubkeyHex = ""))
+        assertFalse(isTeamSender(OTHER, OTHER, OTHER_KEY, teamAddress = TEAM, teamPubkeyHex = TEAM_KEY))
+        assertFalse(isTeamSender(OTHER, OTHER, TEAM_KEY, teamAddress = TEAM, teamPubkeyHex = ""))
+        assertFalse(isTeamSender(OTHER, OTHER, "", teamAddress = TEAM, teamPubkeyHex = "not-a-key"))
+        assertFalse(isTeamSender(OTHER, OTHER, OTHER_KEY, teamAddress = "", teamPubkeyHex = ""))
     }
 
     @Test

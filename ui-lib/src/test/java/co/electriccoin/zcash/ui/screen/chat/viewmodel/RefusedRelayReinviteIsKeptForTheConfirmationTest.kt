@@ -403,7 +403,14 @@ class RefusedRelayReinviteIsKeptForTheConfirmationTest {
             // and no number is recorded for the group.
             assertTrue(
                 p.prefs.saveGroupInfosDurably(
-                    mapOf(GID to ZMSGGroupProtocol.serializeGroupInfo(p.base.info(GID).copy(creatorPublicKey = p.admin.publicKey))),
+                    // ZC-691: the confirmation's write carries the source `c` with the key.
+                    mapOf(
+                        GID to
+                            TrustedAdminSource.trustedRecord(
+                                ZMSGGroupProtocol.serializeGroupInfo(p.base.info(GID).copy(creatorPublicKey = p.admin.publicKey)),
+                                TrustedAdminSource.CONFIRMED,
+                            ),
+                    ),
                 ),
             )
             AdminCheck.forgetConfirmedPasses()
@@ -468,7 +475,14 @@ class RefusedRelayReinviteIsKeptForTheConfirmationTest {
             // After the confirmation's write: the slot holds the confirmed chat's invite of a higher key epoch.
             assertTrue(
                 p.prefs.saveGroupInfosDurably(
-                    mapOf(GID to ZMSGGroupProtocol.serializeGroupInfo(p.base.info(GID).copy(creatorPublicKey = p.admin.publicKey))),
+                    // ZC-691: the confirmation's write carries the source `c` with the key.
+                    mapOf(
+                        GID to
+                            TrustedAdminSource.trustedRecord(
+                                ZMSGGroupProtocol.serializeGroupInfo(p.base.info(GID).copy(creatorPublicKey = p.admin.publicKey)),
+                                TrustedAdminSource.CONFIRMED,
+                            ),
+                    ),
                 ),
             )
             val higherPayload = ZMSGGroupProtocol.parsePayload(invite(p, 5))!!

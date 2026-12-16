@@ -52,7 +52,7 @@ class Qa2ChatScreenWiringTest {
     // ---- Q2-22 day separator ----
 
     private val itemsBlock by lazy {
-        between(detail, "items(displayMessages.size, key = { displayMessages[it].id }) { index ->", "// Welcome ZEC suggestion")
+        between(detail, "items(displayMessages.size, key = { displayKeys[it] }) { index ->", "// Welcome ZEC suggestion")
     }
 
     private val separatorFunction by lazy {
@@ -125,7 +125,12 @@ class Qa2ChatScreenWiringTest {
 
     @Test
     fun q2_28_the_lock_tints_the_mode_chip_with_the_lock_state() {
-        val chip = between(detail, "imageVector = modeChipIcon(conversationMode),", "if (chipExtraSecurity != QuantumShieldStatus.NONE)")
+        val chip =
+            between(
+                detail,
+                "imageVector = modeChipIcon(conversationMode, tunnelPendingAccept),",
+                "if (chipExtraSecurity != QuantumShieldStatus.NONE)"
+            )
         assertTrue(
             "lockState" in chip || "colors.success" !in chip,
             "the chip is drawn green whatever the lock says (QA: the chip colour disagrees with the amber lock)",

@@ -2,11 +2,8 @@ package co.electriccoin.zcash.ui.keystone
 
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.common.model.WalletRestoringState
-import co.electriccoin.zcash.ui.common.repository.ConfigurationRepository
 import co.electriccoin.zcash.ui.common.repository.WalletRepository
-import co.electriccoin.zcash.ui.common.usecase.GetFlexaStatusUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetKeystoneStatusUseCase
-import co.electriccoin.zcash.ui.common.usecase.GetSelectedWalletAccountUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetWalletAccountsUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetWalletRestoringStateUseCase
 import co.electriccoin.zcash.ui.common.usecase.SelectWalletAccountUseCase
@@ -65,8 +62,6 @@ class KeystoneConnectEntryPointsClosedTest {
             val vm =
                 IntegrationsVM(
                     getWalletRestoringState = GetWalletRestoringStateUseCase(walletRepository()),
-                    getSelectedWalletAccount = GetSelectedWalletAccountUseCase(accounts),
-                    getFlexaStatus = GetFlexaStatusUseCase(configurationRepository(), accounts),
                     getKeystoneStatus = GetKeystoneStatusUseCase(accounts),
                     navigationRouter = RouteRecordingNavigationRouter(),
                 )
@@ -148,23 +143,6 @@ class KeystoneConnectEntryPointsClosedTest {
                 else -> error("not used in this test: ${method.name}")
             }
         } as WalletRepository
-    }
-
-    private fun configurationRepository(): ConfigurationRepository {
-        val flexa: StateFlow<Boolean?> = MutableStateFlow(false)
-        return Proxy.newProxyInstance(
-            ConfigurationRepository::class.java.classLoader,
-            arrayOf(ConfigurationRepository::class.java),
-        ) { p, method, args ->
-            when (method.name) {
-                // The property getter takes no argument; the suspend function of the same name takes a continuation.
-                "isFlexaAvailable" -> if (args.isNullOrEmpty()) flexa else false
-                "hashCode" -> System.identityHashCode(p)
-                "equals" -> p === args?.get(0)
-                "toString" -> "K0ConfigurationRepository"
-                else -> error("not used in this test: ${method.name}")
-            }
-        } as ConfigurationRepository
     }
 
     private companion object {

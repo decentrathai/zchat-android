@@ -11,7 +11,6 @@ import cash.z.ecc.android.sdk.WalletCoordinator
 import co.electriccoin.zcash.preference.EncryptedPreferenceProvider
 import co.electriccoin.zcash.preference.StandardPreferenceProvider
 import co.electriccoin.zcash.ui.common.provider.SynchronizerProvider
-import co.electriccoin.zcash.ui.common.repository.FlexaRepository
 import co.electriccoin.zcash.ui.screen.chat.datasource.ContactBookImpl
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferencesImpl
@@ -54,7 +53,6 @@ class DestroyManager(
     private val synchronizerProvider: SynchronizerProvider,
     private val standardPreferenceProvider: StandardPreferenceProvider,
     private val encryptedPreferenceProvider: EncryptedPreferenceProvider,
-    private val flexaRepository: FlexaRepository,
     // DESTROY-ADV-W (ZC-722): the chat contact book the copy reads, and the kept list it writes. Built without them
     // (or without its constructor) the manager keeps nothing.
     private val contactBook: ContactBook? = null,
@@ -72,8 +70,8 @@ class DestroyManager(
         private const val LIMIT_TRACES_MS = 2_000L
         private const val LIMIT_CHAT_STORES_MS = 5_000L
 
-        // W6 to W9 together: the settings, background work and traces, the chat stores, the synchronizer's close
-        // (closeFlow().first() can suspend for ever when the synchronizer is wedged mid-sync) and Flexa.
+        // W6 to W9 together: the settings, background work and traces, the chat stores and the synchronizer's close
+        // (closeFlow().first() can suspend for ever when the synchronizer is wedged mid-sync).
         private const val LIMIT_MEMORY_STEPS_MS = 10_000L
         private const val LIMIT_UNINSTALL_MS = 2_000L
         private const val LIMIT_TASKS_MS = 1_000L
@@ -243,7 +241,7 @@ class DestroyManager(
      *  W1 the record of the wipe, W2 the delete of the recovery-phrase store, and only then everything that can wait:
      *  W3 the phone-security keys, W4 the app's other processes, W5 every other file by listing, W6 the wallet out
      *  of memory, W7 background work, notifications and the clipboard, W8 the chat stores in memory, W9 the
-     *  synchronizer's close and Flexa; W10 the uninstall request; W11 the final pass; W12 the end of the process.
+     *  synchronizer's close; W10 the uninstall request; W11 the final pass; W12 the end of the process.
      *
      * It runs once per object: a second call returns at once. It runs from its first line to its last on a thread of
      * its own (not a shared pool that blocked work could have filled) under [NonCancellable], whatever happens to
@@ -397,12 +395,10 @@ class DestroyManager(
             }
         // W8: empties the chat stores in memory, so a late writer writes nothing of value back.
         left -= step("zchat-destroy-W8-chat-stores", LIMIT_CHAT_STORES_MS, left) { zchatPreferences.clearAll() }
-        // W9: the close of the synchronizer that ran at the start, and Flexa.
-        left -=
-            step("zchat-destroy-W9-synchronizer", left, left) {
-                runBlocking { (running as? SdkSynchronizer)?.closeFlow()?.first() }
-            }
-        step("zchat-destroy-W9-flexa", left, left) { runBlocking { flexaRepository.disconnect() } }
+        // W9: the close of the synchronizer that ran at the start (ZC-2200: the Flexa step after it went with Flexa).
+        step("zchat-destroy-W9-synchronizer", left, left) {
+            runBlocking { (running as? SdkSynchronizer)?.closeFlow()?.first() }
+        }
         Log.w(TAG, "The wipe ran to its end")
     }
 

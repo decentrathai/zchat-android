@@ -39,4 +39,8 @@
     <string name="onboarding_getzec_skip">Skip for Now</string>
     <string name="onboarding_identity_create_failed">ZCHAT could not create your wallet. Nothing was saved and nothing was deleted. Try again.</string>
     <string name="onboarding_identity_create_retry">Try again</string>
+    <!-- ZC-2334: body of the onboarding "What is ZEC?" dialog (foss build, where Swap is available). -->
+    <string name="onboarding_what_is_zec_body">ZEC is the currency of the Zcash blockchain — the technology that powers ZCHAT.\n\nYou can chat for FREE through Nostr relays, which can\'t read your messages — no ZEC required. ZEC is only needed for Shielded messages, which travel inside Zcash transactions (the most private mode) and cost at least 0.00017 ZEC each.\n\nTo add ZEC, a friend can send you some, or you can buy a small amount on a crypto exchange or swap in-app.</string>
+    <!-- ZC-2334 (W-206): the same body without the in-app swap clause (Google Play build, where Swap is hidden). -->
+    <string name="onboarding_what_is_zec_body_no_swap">ZEC is the currency of the Zcash blockchain — the technology that powers ZCHAT.\n\nYou can chat for FREE through Nostr relays, which can\'t read your messages — no ZEC required. ZEC is only needed for Shielded messages, which travel inside Zcash transactions (the most private mode) and cost at least 0.00017 ZEC each.\n\nTo add ZEC, a friend can send you some, or you can buy a small amount on a crypto exchange.</string>
 </resources>

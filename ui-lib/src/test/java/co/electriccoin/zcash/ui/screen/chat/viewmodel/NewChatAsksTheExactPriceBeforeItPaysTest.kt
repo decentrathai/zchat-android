@@ -13,6 +13,7 @@ import co.electriccoin.zcash.ui.common.datasource.Zip321TransactionProposal
 import co.electriccoin.zcash.ui.common.model.FeeProbe
 import co.electriccoin.zcash.ui.common.model.NetworkUpgradeGuard
 import co.electriccoin.zcash.ui.common.model.NetworkUpgradeTestApi
+import co.electriccoin.zcash.ui.common.model.PlanProbe
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.SynchronizerError
 import co.electriccoin.zcash.ui.common.model.WalletAccount
@@ -126,7 +127,7 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
 
             assertEquals(0, proposals.submitted.size, "the tap on Send paid: a transaction was submitted with no question")
             assertEquals(0, proposals.proposed.size, "a proposal was built before the user was asked")
-            assertEquals(emptyList(), store.writes.toList(), "the tap wrote to the chat store before the user was asked")
+            assertOnlyTheFirstContactHoldWasWritten("the tap wrote to the chat store before the user was asked")
             NewChatPriceQuestion.require(vm)
             val form = vm.ready()
             assertFalse(form.isSending, "the form says Sending while the question is open")
@@ -178,7 +179,7 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
     // ------------------------------------------------------------------ (c)
 
     @Test
-    fun `Cancel builds, writes and pays nothing, keeps the form and a new tap asks again`() =
+    fun `Cancel builds and pays nothing, writes only the W-205 hold, keeps the form and a new tap asks again`() =
         runBlocking {
             val vm = typed()
             tap(vm)
@@ -190,10 +191,18 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
             assertNull(NewChatPriceQuestion.open(vm), "the question stayed open after Cancel")
             assertEquals(0, proposals.proposed.size, "a cancelled send built a proposal")
             assertEquals(0, proposals.submitted.size, "a cancelled send was submitted")
+            // ZC-2360 (W-205, W-212): the one write a Cancel makes is the hold on this contact's automatic key exchange;
+            // walletScopeGeneration is the hold's read of the wallet scope, which this proxy logs as a non-read name.
             assertEquals(
-                emptyList(),
-                store.writes.toList(),
-                "a cancelled send left something in the chat store (a conversation id, a mode, a row, a mark or a draft)",
+                listOf("setFirstContactDeclined"),
+                store.writes.filterNot { it == "walletScopeGeneration" },
+                "a cancelled send left something in the chat store other than the W-205 hold " +
+                    "(a conversation id, a mode, a row, a mark or a draft), or no hold",
+            )
+            assertEquals(
+                listOf(PEER_ADDRESS to true),
+                store.firstContactHolds.toList(),
+                "the Cancel did not hold the key exchange of the cancelled contact, and only it",
             )
             assertEquals(emptyList(), navigationRouter.commands.toList(), "a cancelled send opened a chat")
             val form = vm.ready()
@@ -274,7 +283,7 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
 
             assertEquals(0, proposals.proposed.size, "a text that was not priced was proposed")
             assertEquals(0, proposals.submitted.size, "a text that was not priced was paid for")
-            assertEquals(emptyList(), store.writes.toList())
+            assertOnlyTheFirstContactHoldWasWritten("a Pay on a text that was not priced wrote to the chat store")
             assertTrue(vm.state.value is ZchatComposeState.Ready)
         }
 
@@ -292,7 +301,7 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
 
             assertEquals(0, proposals.submitted.size, "a Tunnel first message was paid on the tap")
             assertEquals(0, proposals.proposed.size)
-            assertEquals(emptyList(), store.writes.toList())
+            assertOnlyTheFirstContactHoldWasWritten("the Tunnel tap wrote to the chat store before the user was asked")
             val asked = NewChatPriceQuestion.require(vm)
             assertEquals("NEW_CHAT_FIRST_MESSAGE_TUNNEL", asked.action.name)
             assertTrue(asked.exact)
@@ -392,7 +401,7 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
             NewChatPriceQuestion.require(vm)
             assertEquals(0, proposals.submitted.size, "the tap paid: the question was not answered")
             assertEquals(0, proposals.proposed.size)
-            assertEquals(emptyList(), store.writes.toList(), "the tap wrote to the chat store before the user was asked")
+            assertOnlyTheFirstContactHoldWasWritten("the tap wrote to the chat store before the user was asked")
 
             NewChatPriceQuestion.pay(vm)
             settle(vm)
@@ -526,6 +535,25 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
         )
     }
 
+    /**
+     * ZC-2653 (ZC-2350, ZC-2580 chat-screen contract): the tap that opens the first-contact question writes the durable
+     * first-contact hold first, and nothing else: no row, mark, mode, conversation id, draft, KEX or ZBOOT.
+     * walletScopeGeneration is the hold's read of the wallet scope, which this proxy logs as a non-read name.
+     */
+    private fun assertOnlyTheFirstContactHoldWasWritten(message: String) {
+        assertEquals(
+            listOf("setFirstContactDeclined"),
+            store.writes.filterNot { it == "walletScopeGeneration" },
+            "$message: the question opened with a store write other than the first-contact hold " +
+                "(a conversation id, a mode, a row, a mark or a draft), or without the hold",
+        )
+        assertEquals(
+            listOf(PEER_ADDRESS to true),
+            store.firstContactHolds.toList(),
+            "$message: the question opened without holding the key exchange of this contact, and only it",
+        )
+    }
+
     /** The network fee of the one transaction that was submitted. */
     private fun feePaid(): Long {
         val submitted = proposals.submitted.single()
@@ -629,6 +657,9 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
     private class LoggedStore {
         val writes: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+        /** ZC-2360: the (contact, held) pairs of every setFirstContactDeclined. */
+        val firstContactHolds: MutableList<Pair<String, Boolean>> = Collections.synchronizedList(mutableListOf())
+
         @Volatile var storedMode: ConversationMode? = ConversationMode.VAULT
 
         @Volatile var costAcknowledged = true
@@ -660,9 +691,12 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
                             "setAcknowledgedMessageCost" -> costAcknowledged = true
                             "setConversationMode" -> storedMode = args!![1] as ConversationMode
                             "markConversationInitSubmitted" -> initSubmitted = true
+                            "setFirstContactDeclined" -> firstContactHolds += (args!![0] as String) to (args[1] as Boolean)
                         }
                         when (method.name) {
                             "getOrCreateConversationIdForMessage", "getOrCreateConversationId" -> "SYNTH601" to !initSubmitted
+                            // ZC-2588: a hold the store keeps answers true (a refused hold withdraws the setup as well).
+                            "setFirstContactDeclined" -> true
                             else -> nothingStored(method.returnType)
                         }
                     }
@@ -716,6 +750,12 @@ class NewChatAsksTheExactPriceBeforeItPaysTest {
             probeThrows?.let { throw it }
             return probeAnswer ?: zip317ChatPrice(ironwoodNotes, zip321Amounts(zip321Uri))
         }
+
+        // ZC-2780: New Chat's first-contact plan check, over the same notes (not recorded in [probed]).
+        override suspend fun probeZip321Plan(
+            account: WalletAccount,
+            zip321Uri: String,
+        ): PlanProbe = zip317ChatPlan(ironwoodNotes, zip321Uri)
 
         override suspend fun createZip321Proposal(
             account: WalletAccount,

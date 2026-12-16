@@ -243,6 +243,8 @@ class FailedFirstMessageRetriedAsInitComposeTest {
                 "equals" -> proxy === args!![0]
                 "getConversationModeOrNull", "getConversationMode" -> ConversationMode.VAULT
                 "hasAcknowledgedMessageCost" -> true
+                // ZC-2653 (ZC-2580/2350): a store that keeps the first-contact hold, so New Chat may ask and reach Pay.
+                "setFirstContactDeclined" -> true
                 else -> nothingStored(method.returnType)
             }
         } as ZchatPreferences

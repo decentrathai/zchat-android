@@ -44,16 +44,8 @@ buildscript {
                 }
             }
         }
-        // Restrict JitPack to com.github.* coordinates (supply-chain hardening; audit INFO-001).
-        maven("https://jitpack.io") {
-            content { includeGroupByRegex("com\\.github\\..*") }
-        }
-    }
-
-    dependencies {
-        val crashlyticsVersion = project.property("FIREBASE_CRASHLYTICS_BUILD_TOOLS_VERSION")
-        classpath("com.google.firebase:firebase-crashlytics-gradle:$crashlyticsVersion")
-        classpath("com.google.gms:google-services:${project.property("GOOGLE_PLAY_SERVICES_GRADLE_PLUGIN_VERSION")}")
+        // ZC-2058: no JitPack for the build script classpath (nothing here comes from it); the app's Keystone library
+        // still comes from JitPack, restricted to com.github.*, in settings.gradle.kts.
     }
 }
 
@@ -101,6 +93,7 @@ tasks {
 
             "ZCASH_RELEASE_APP_NAME" to "ZCHAT",
             "ZCASH_RELEASE_PACKAGE_NAME" to "xyz.zsend.zchat",
+            "ZCHAT_PLAY_PACKAGE_NAME" to "io.zchat",
             "IS_SECURE_SCREEN_PROTECTION_ACTIVE" to "true",
             "IS_SCREEN_ROTATION_ENABLED" to "false",
 
@@ -120,7 +113,6 @@ tasks {
             "ZCASH_GOOGLE_PLAY_DEPLOY_TRACK" to "internal",
             "ZCASH_GOOGLE_PLAY_DEPLOY_STATUS" to "draft",
 
-            "ZCASH_FLEXA_KEY" to "",
             "ZCASH_CMC_KEY" to "",
             "SDK_INCLUDED_BUILD_PATH" to "",
             "BIP_39_INCLUDED_BUILD_PATH" to ""

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,6 +36,7 @@ import co.electriccoin.zcash.ui.design.util.rememberDesiredFormatLocale
 import co.electriccoin.zcash.ui.screen.chat.model.ChatMessage
 import co.electriccoin.zcash.ui.screen.chat.model.Conversation
 import co.electriccoin.zcash.ui.screen.chat.model.MessageStatus
+import co.electriccoin.zcash.ui.screen.chat.viewmodel.RowIds
 import java.time.ZoneId
 
 /**
@@ -87,8 +87,11 @@ fun CachedChatDetailView(
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(conversation.messages.asReversed(), key = { it.id }) { message ->
-                CachedBubble(message, checking)
+            // ZC-2798: the last guard, one key per row (a repeated id never throws, no row is dropped).
+            val rows = conversation.messages.asReversed()
+            val keys = RowIds.lazyKeys(rows)
+            items(rows.size, key = { keys[it] }) { index ->
+                CachedBubble(rows[index], checking)
             }
         }
     }

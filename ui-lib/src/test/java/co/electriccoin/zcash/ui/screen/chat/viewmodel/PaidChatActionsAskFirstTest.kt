@@ -184,6 +184,9 @@ internal class PaidChatFixture(
     private val ourKeys = ConcurrentHashMap<String, E2EKeyPair>()
     private val peerKeys = ConcurrentHashMap<String, String>()
     private val pending = ConcurrentHashMap<String, ZchatPreferences.PendingMessageData>()
+
+    // ZC-2150: the withdrawn-setup marks, kept like the other stored fields (a restart keeps this fixture).
+    private val setupWithdrawn: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val unexpected: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     init {
@@ -284,6 +287,13 @@ internal class PaidChatFixture(
                 "removePendingMessage" -> {
                     pending.remove(arg(0) as String)
                     null
+                }
+                // ZC-2150, ZC-2151: a working store saves the hide(s) and reports it saved.
+                "hideMessage", "hideMessages" -> true
+                "isAutomaticSetupWithdrawn" -> arg(0) in setupWithdrawn
+                "setAutomaticSetupWithdrawn" -> {
+                    if (arg(1) as Boolean) setupWithdrawn += arg(0) as String else setupWithdrawn -= arg(0) as String
+                    true
                 }
                 "getNostrRotationIndex" -> 0
                 "resolvePeerAddress" -> arg(0)

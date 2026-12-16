@@ -6,6 +6,7 @@ import cash.z.ecc.sdk.ANDROID_STATE_FLOW_TIMEOUT
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.common.model.SwapBlockchain
 import co.electriccoin.zcash.ui.common.repository.SwapRepository
+import co.electriccoin.zcash.ui.common.swap.IsSwapAvailableUseCase
 import co.electriccoin.zcash.ui.common.usecase.FilterSwapBlockchainsUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetSwapAssetsUseCase
 import co.electriccoin.zcash.ui.common.usecase.NavigateToSelectSwapBlockchainUseCase
@@ -32,6 +33,8 @@ class SwapBlockchainPickerVM(
     private val navigateToSelectSwapBlockchain: NavigateToSelectSwapBlockchainUseCase,
     private val filterSwapBlockchains: FilterSwapBlockchainsUseCase,
     private val swapRepository: SwapRepository,
+    // ZC-2333 (W-206): the address book opens this picker too; on the Google Play build its retry starts no NEAR poll.
+    private val isSwapAvailable: IsSwapAvailableUseCase,
 ) : ViewModel() {
     private val searchText = MutableStateFlow("")
 
@@ -116,5 +119,7 @@ class SwapBlockchainPickerVM(
 
     private fun onBack() = viewModelScope.launch { navigateToSelectSwapBlockchain.onSelectionCancelled(args) }
 
-    private fun onRetry() = swapRepository.requestRefreshAssets()
+    private fun onRetry() {
+        if (isSwapAvailable()) swapRepository.requestRefreshAssets()
+    }
 }

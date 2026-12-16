@@ -117,12 +117,14 @@ class HiddenWaitingRowIsNeverResumedTest {
                     "removePendingMessage" -> null
                     "hideMessage" -> {
                         hidden += args!![0] as String
-                        null
+                        // ZC-2150: the hide is durable here, and the store reports it saved.
+                        true
                     }
                     "hideMessages" -> {
                         @Suppress("UNCHECKED_CAST")
                         hidden += args!![0] as Set<String>
-                        null
+                        // ZC-2151: the hides are durable here, and the store reports them saved.
+                        true
                     }
                     "unhideMessage" -> {
                         hidden -= args!![0] as String

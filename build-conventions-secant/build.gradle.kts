@@ -35,6 +35,10 @@ dependencies {
             rootProperties.getProperty("KOVER_VERSION")
     )
     implementation("org.jetbrains:markdown:${rootProperties.getProperty("MARKDOWN_VERSION")}")
+    // ZC-2058: publish/ChangelogEntry.kt (the release notes build-info-lib embeds) uses Gson directly. It used to arrive
+    // only through the Google Play publisher's google-api-client, so the foss-only tree (tools/fdroid) could not compile
+    // it. 2.11.0 is the version the lock file already holds.
+    implementation("com.google.code.gson:gson:2.11.0")
 }
 
 // A slightly gross way to use the root gradle.properties as the single source of truth for version numbers

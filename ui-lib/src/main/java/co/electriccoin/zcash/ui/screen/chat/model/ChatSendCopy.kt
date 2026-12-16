@@ -18,8 +18,42 @@ object ChatSendCopy {
     const val PAYMENT_UNCONFIRMED = "Payment submitted — not confirmed yet, check your transactions"
     const val REACTION_UNCONFIRMED = "Reaction submitted — not confirmed yet"
 
+    // ZC-1274 — a second typed on-chain message while a first contact in one transaction has not settled
+    // (FirstContactBundle.holdFor): nothing is priced, built or paid for it; the typed text stays in the box.
+    const val BUNDLE_HOLD_NOT_GONE_YET =
+        "Your first message to this contact has not gone out yet. Send this one after it; nothing was paid for this one."
+    const val BUNDLE_HOLD_RETRY_OR_DELETE =
+        "Your first message to this contact was not sent. Tap Retry on it or delete it first; nothing was paid for this one."
+    const val BUNDLE_HOLD_STILL_GOING_OUT =
+        "Your first message to this contact is still going out. Send this one once it is through; nothing was paid for this one."
+    const val BUNDLE_HOLD_STILL_BEING_CHECKED =
+        "Your first message to this contact is still being checked, for up to about an hour. Nothing was paid for this one."
+    const val BUNDLE_HOLD_DELETED_STILL_CHECKED =
+        "A message you deleted is still being checked, for up to about an hour; nothing is paid for it again."
+
+    // ZC-1274 — a waiting first contact in one transaction whose plan changed before anything was handed off (the
+    // contact's relay key became known, the funds or the mode changed): it stops for the user's decision.
+    const val FAILED_BUNDLE_PLAN_CHANGED =
+        "Not sent — what this first message needs to go out changed while it waited, and nothing was paid. Tap Retry to see its price now."
+
+    /** ZC-1274 — the text of a [FirstContactHold]. */
+    fun bundleHoldText(hold: FirstContactHold): String =
+        when (hold) {
+            FirstContactHold.NOT_GONE_YET -> BUNDLE_HOLD_NOT_GONE_YET
+            FirstContactHold.RETRY_OR_DELETE -> BUNDLE_HOLD_RETRY_OR_DELETE
+            FirstContactHold.STILL_GOING_OUT -> BUNDLE_HOLD_STILL_GOING_OUT
+            FirstContactHold.STILL_BEING_CHECKED -> BUNDLE_HOLD_STILL_BEING_CHECKED
+            FirstContactHold.DELETED_STILL_CHECKED -> BUNDLE_HOLD_DELETED_STILL_CHECKED
+        }
+
     // P2a — a Retry that is refused.
     const val RETRY_MODE_CHANGED = "Keep the original chat mode and accept its message cost before retrying."
+
+    // ZC-2804 — a row that waited for its funds, stopped because the chat left its mode, whose stored row proves nothing of it
+    // was paid and whose chat is now on the relays with the contact's relay key (ModeStoppedRow). Its Retry is refused there.
+    const val MODE_STOPPED_NOTHING_PAID =
+        "Not sent — nothing was paid. This chat changed mode: send it again as a new message (free over the relays), " +
+            "then delete this row."
     const val RETRY_STORAGE_FAILED =
         "Could not finish recording this retry. Your message is kept; check its status before trying again."
     const val RETRY_ALREADY_CLAIMED = "This message is already being handled in another chat screen."
@@ -52,6 +86,37 @@ object ChatSendCopy {
     // ZC-1338 — Accept was tapped while the funds confirm: nothing paid yet, and the answer goes by itself. ZC-1363: a toast,
     // one sentence under 80 characters; the chat's waiting line (chat_accept_waits_for_funds_banner) says the rest.
     const val KEX_ANSWER_WAITS_FOR_FUNDS = "Nothing paid yet; your Accept goes by itself once your ZEC confirms."
+
+    // ZC-2802 — an Accept tap that sends nothing says why (each text names what stopped it; nothing was armed or paid).
+    const val ACCEPT_REQUEST_NOT_WAITING =
+        "This chat request is no longer waiting for your Accept, so nothing was sent or paid for this tap."
+    const val ACCEPT_REQUEST_KEY_REPLACED =
+        "Your contact's key changed after this request arrived, so nothing was sent or paid. Check the chat before you " +
+            "accept again."
+    const val ACCEPT_ADDRESS_LOADING =
+        "Your wallet address is still loading, so nothing was sent or paid. Tap Accept again in a moment."
+    const val ACCEPT_NO_KEY_PAIR =
+        "This phone no longer has its chat keys for this contact, so no answer can be sent. Nothing was paid."
+
+    // ZC-2803 — Accept tapped while its answer is being sent (the claim of ChatViewModel.payKexAckOnce): one answer only.
+    const val ACCEPT_ANSWER_BEING_SENT = "Your answer to this chat request is already being sent. This tap pays nothing more."
+
+    // ZC-2823 — the request banner's line while that answer is in flight (ChatViewModel.acceptNotices): no tap, no price.
+    const val ACCEPT_ANSWER_BEING_SENT_LINE = "Your answer is being sent."
+
+    // ZC-2823 — the SDK stored the answer and its submit then failed (MAY_HAVE_BEEN_SENT): never "nothing paid".
+    const val ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT =
+        "Your answer may have been sent and is being checked. Wait before you tap Accept again."
+
+    // ZC-2823 — the answer was not built for a reason no other text names, and nothing of it was submitted (proven).
+    const val ACCEPT_NOT_SENT_TRY_AGAIN = "Nothing was sent or paid for this tap. Tap Accept to try again."
+
+    // ZC-2823 — the Accept stopped on an error this phone cannot prove sent nothing: no "nothing paid" claim.
+    const val ACCEPT_ANSWER_UNFINISHED = "Your answer could not be finished. Check the chat before you tap Accept again."
+
+    // ZC-2823 — ANSWERED_BY_OUR_KEX: our own key exchange to the key the user adopted answers this request.
+    const val ACCEPT_ANSWERED_BY_OUR_KEX =
+        "Your own key exchange to this contact answers this request, so this tap sent and paid nothing."
 
     // ZC-1276 — a message whose build passed its time limit before any submit started.
     const val FAILED_BUILD_TOO_LONG =
@@ -110,6 +175,16 @@ object ChatSendCopy {
     const val FIRST_MESSAGE_PLAN_UNFUNDABLE_ROW =
         "Not sent: your wallet can't pay for both transactions of a first message. Nothing was paid. Add ZEC, then " +
             "tap Retry."
+
+    // ZC-2984 (W-276): the same refusal for a wallet whose ZEC is all transparent or Sapling, nothing in Ironwood or
+    // Orchard: adding ZEC would not help, shielding would.
+    const val FIRST_MESSAGE_PLAN_SHIELD_NEEDED =
+        "Not sent: your ZEC is not in Ironwood yet, and ZCHAT sends messages only from Ironwood. Nothing was paid and " +
+            "your text is still in the box. Shield your funds first (it costs a network fee and is public on-chain " +
+            "once), then try again."
+    const val FIRST_MESSAGE_PLAN_SHIELD_NEEDED_ROW =
+        "Not sent: your ZEC is not in Ironwood yet, and ZCHAT sends messages only from Ironwood. Nothing was paid. " +
+            "Shield your funds first (it costs a network fee and is public on-chain once), then tap Retry."
     const val FIRST_MESSAGE_PLAN_UNCHECKED =
         "Not sent: ZChat couldn't check that your wallet can pay for both transactions. Nothing was paid and your " +
             "text is still in the box. Try again in a moment."
@@ -208,6 +283,13 @@ object ChatSendCopy {
     // Round 8 P3 (PHONE_TRIAGE F1) — Pay in a chat that has no real address (keyed "unknown", by a sender hash or by a
     // conversation id). Refused before anything is built; the request bubble shows the same text instead of Pay.
     const val PAYMENT_SENDER_UNKNOWN = "Can't pay: the sender's address is unknown."
+
+    // ZC-2820 — Pay on a request whose id another, different request also holds: paying under that id could mark the
+    // wrong request paid, so neither is paid. Refused before anything is built.
+    const val PAYMENT_REQUEST_AMBIGUOUS = "Can't pay: two requests share this id. Ask the sender to send the request again."
+
+    // ZC-2820 — Retry on a row whose id another, different message also holds: the Retry could send the other one.
+    const val RETRY_AMBIGUOUS_ID = "Can't retry: another message shares this id. Send it again as a new message."
 
     // Round 8 D4 (round 7c C5) — shown once per process instead of the automatic-setup consent question while a Keystone
     // account is selected: the send chokepoint refuses every automatic send on it (ZC-102), so nothing was sent or paid.
@@ -442,6 +524,19 @@ object ChatSendCopy {
         }
 
     /**
+     * ZC-2824 (Fable review of bdcaacf66, P2) — [failureReasonFor] in the chat's mode now ([mode]), chosen each time the row
+     * is shown: [MODE_STOPPED_NOTHING_PAID] names a free new send over the relays, which is true only while the chat is on
+     * them. Once the chat is Shielded again a new message costs and Retry works, so the row shows [RETRY_MODE_CHANGED].
+     */
+    fun failureReasonFor(
+        message: ChatMessage,
+        mode: ConversationMode,
+    ): String? =
+        failureReasonFor(message)?.let { reason ->
+            if (reason == MODE_STOPPED_NOTHING_PAID && !mode.isNostrTransport) RETRY_MODE_CHANGED else reason
+        }
+
+    /**
      * C4 (HONOR check 3b) — the body of the "Delete message?" dialog for [message]. A FAILED outgoing row whose
      * submit never started and that holds no stored transaction id was provably never handed to the SDK: nothing
      * about it is on the Zcash blockchain, so it is not told that its transaction stays there.
@@ -503,12 +598,17 @@ object ChatSendCopy {
             PAYMENT_UNCONFIRMED to R.string.chat_send_payment_unconfirmed,
             REACTION_UNCONFIRMED to R.string.chat_send_reaction_unconfirmed,
             RETRY_MODE_CHANGED to R.string.chat_send_retry_mode_changed,
+            MODE_STOPPED_NOTHING_PAID to R.string.chat_send_mode_stopped_nothing_paid,
             RETRY_STORAGE_FAILED to R.string.chat_send_retry_storage_failed,
             RETRY_ALREADY_CLAIMED to R.string.chat_send_retry_already_claimed,
             PAYMENT_REQUEST_NOT_CONNECTED to R.string.chat_send_payment_request_not_connected,
             QUEUED_WAITING_FOR_BLOCK to R.string.chat_send_waiting_for_block,
             co.electriccoin.zcash.ui.common.model.SaplingCrossingException.SAPLING_CROSSING_MESSAGE to
                 R.string.chat_send_sapling_crossing,
+            co.electriccoin.zcash.ui.common.model.SaplingDepositException.MESSAGE to
+                R.string.chat_send_sapling_deposit,
+            co.electriccoin.zcash.ui.common.model.SaplingDepositException.CHANGE_MESSAGE to
+                R.string.chat_send_sapling_deposit_change,
             co.electriccoin.zcash.ui.screen.chat.usecase.CreateChunkedMessageProposalUseCase.INSUFFICIENT_BALANCE_MESSAGE to
                 R.string.chat_send_insufficient_balance,
             FAILED_UNKNOWN to R.string.chat_send_failed_unknown,
@@ -517,12 +617,31 @@ object ChatSendCopy {
             FAILED_FUNDS_CONFIRMING_SETUP_PAID to R.string.chat_send_failed_funds_confirming_setup_paid,
             FAILED_SHORT_SETUP_PAID to R.string.chat_send_failed_short_setup_paid,
             KEX_ANSWER_WAITS_FOR_FUNDS to R.string.chat_send_kex_answer_waits_for_funds,
+            // ZC-2802, ZC-2803: why an Accept tap sent nothing.
+            ACCEPT_REQUEST_NOT_WAITING to R.string.chat_send_accept_request_not_waiting,
+            ACCEPT_REQUEST_KEY_REPLACED to R.string.chat_send_accept_request_key_replaced,
+            ACCEPT_ADDRESS_LOADING to R.string.chat_send_accept_address_loading,
+            ACCEPT_NO_KEY_PAIR to R.string.chat_send_accept_no_key_pair,
+            ACCEPT_ANSWER_BEING_SENT to R.string.chat_send_accept_answer_being_sent,
+            // ZC-2823: the request banner's Accept line.
+            ACCEPT_ANSWER_BEING_SENT_LINE to R.string.chat_send_accept_answer_being_sent_line,
+            ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT to R.string.chat_send_accept_answer_may_have_been_sent,
+            ACCEPT_NOT_SENT_TRY_AGAIN to R.string.chat_send_accept_not_sent_try_again,
+            ACCEPT_ANSWER_UNFINISHED to R.string.chat_send_accept_answer_unfinished,
+            ACCEPT_ANSWERED_BY_OUR_KEX to R.string.chat_send_accept_answered_by_our_kex,
             FAILED_BUILD_TOO_LONG to R.string.chat_send_failed_build_too_long,
             FAILED_BUILD_TOO_LONG_KEX_PAID to R.string.chat_send_failed_build_too_long_kex_paid,
             FAILED_NO_ACCEPTING_ACCOUNT to R.string.chat_send_failed_no_accepting_account,
             FAILED_OTHER_ACCOUNT_ACCEPTED to R.string.chat_send_failed_other_account_accepted,
             FAILED_WAITED_TOO_LONG to R.string.chat_send_failed_waited_too_long,
             FAILED_ABOVE_ACCEPTED_PRICE to R.string.chat_send_failed_above_accepted_price,
+            // ZC-1274: a first contact in one transaction.
+            BUNDLE_HOLD_NOT_GONE_YET to R.string.chat_send_bundle_hold_not_gone_yet,
+            BUNDLE_HOLD_RETRY_OR_DELETE to R.string.chat_send_bundle_hold_retry_or_delete,
+            BUNDLE_HOLD_STILL_GOING_OUT to R.string.chat_send_bundle_hold_still_going_out,
+            BUNDLE_HOLD_STILL_BEING_CHECKED to R.string.chat_send_bundle_hold_still_being_checked,
+            BUNDLE_HOLD_DELETED_STILL_CHECKED to R.string.chat_send_bundle_hold_deleted_still_checked,
+            FAILED_BUNDLE_PLAN_CHANGED to R.string.chat_send_failed_bundle_plan_changed,
             FAILED_KEX_ABOVE_PRICE to R.string.chat_send_failed_kex_above_price,
             FAILED_NO_RELAY to R.string.chat_send_failed_no_relay,
             FAILED_ONLY_PUBLIC_RELAY to R.string.chat_send_failed_only_public_relay,
@@ -530,6 +649,8 @@ object ChatSendCopy {
             // M2: the refusals of a first message whose two transactions cannot be paid, or could not be checked.
             FIRST_MESSAGE_PLAN_UNFUNDABLE to R.string.chat_first_message_plan_unfundable,
             FIRST_MESSAGE_PLAN_UNFUNDABLE_ROW to R.string.chat_first_message_plan_unfundable_row,
+            FIRST_MESSAGE_PLAN_SHIELD_NEEDED to R.string.chat_first_message_plan_shield_needed,
+            FIRST_MESSAGE_PLAN_SHIELD_NEEDED_ROW to R.string.chat_first_message_plan_shield_needed_row,
             FIRST_MESSAGE_PLAN_UNCHECKED to R.string.chat_first_message_plan_unchecked,
             FIRST_MESSAGE_PLAN_UNCHECKED_ROW to R.string.chat_first_message_plan_unchecked_row,
             FAILED_NOT_CONNECTED to R.string.chat_send_failed_not_connected,
@@ -545,6 +666,9 @@ object ChatSendCopy {
             PAYMENT_PRICE_CHANGED to R.string.chat_payment_price_changed,
             // Round 8 P3: Pay in a chat with no real address (the request bubble shows the same resource).
             PAYMENT_SENDER_UNKNOWN to R.string.chat_request_cannot_pay,
+            // ZC-2820: Pay on a request whose id a different request also holds.
+            PAYMENT_REQUEST_AMBIGUOUS to R.string.chat_request_ambiguous_id,
+            RETRY_AMBIGUOUS_ID to R.string.chat_send_retry_ambiguous_id,
             // C4 (HONOR check 3b): a cancelled or failed PIN / biometric check before a value send.
             co.electriccoin.zcash.ui.screen.chat.util.SPEND_AUTH_NOT_COMPLETED_MESSAGE to
                 R.string.chat_send_spend_auth_not_completed,
@@ -677,6 +801,62 @@ object ChatSendCopy {
     fun kexAnswerShortfall(need: Zatoshi): String =
         "$KEX_ANSWER_SHORTFALL_START${zecDisplay(need, Locale.ROOT)}$KEX_ANSWER_SHORTFALL_END"
 
+    /**
+     * ZC-4069 (GPT r2 item 3; Fable F2/F3 of the final round) — an automatic chat-setup step (a KEX, KEXACK or ZBOOT) to
+     * [name]'s chat was refused as a ZIP 219 Sapling deposit ([depositText]: one of SaplingDepositException's two
+     * sentences). A toast: the money clause first ("setup step not sent, nothing paid"), only this step's, never the
+     * whole operation's "Nothing was paid" (an earlier step may have been paid). The change case gives no amount advice
+     * (the user chose none): it says to wait. English here; the screen shows chat_send_sapling_step_refused(_change) with
+     * the same name ([saplingStepRefusedParts]).
+     */
+    fun saplingStepRefused(
+        name: String,
+        depositText: String,
+    ): String =
+        name +
+            if (depositText == co.electriccoin.zcash.ui.common.model.SaplingDepositException.CHANGE_MESSAGE) {
+                SAPLING_STEP_REFUSED_CHANGE_END
+            } else {
+                SAPLING_STEP_REFUSED_END
+            }
+
+    /** ZC-4069 (Fable nit N4, final round) — [saplingStepRefused] for a group step (a group accept or key grant) to [name]. */
+    fun saplingGroupStepRefused(
+        name: String,
+        depositText: String,
+    ): String =
+        name +
+            if (depositText == co.electriccoin.zcash.ui.common.model.SaplingDepositException.CHANGE_MESSAGE) {
+                SAPLING_GROUP_STEP_REFUSED_CHANGE_END
+            } else {
+                SAPLING_GROUP_STEP_REFUSED_END
+            }
+
+    /** ZC-4069 — what a [saplingStepRefused] or [saplingGroupStepRefused] text says: the name, the change case, a group step. */
+    data class SaplingStepParts(
+        val name: String,
+        val change: Boolean,
+        val group: Boolean,
+    )
+
+    /** ZC-4069 — the parts of a [saplingStepRefused] or [saplingGroupStepRefused] text; null for any other text. */
+    fun saplingStepRefusedParts(text: String): SaplingStepParts? =
+        listOf(
+            Triple(SAPLING_STEP_REFUSED_END, false, false),
+            Triple(SAPLING_STEP_REFUSED_CHANGE_END, true, false),
+            Triple(SAPLING_GROUP_STEP_REFUSED_END, false, true),
+            Triple(SAPLING_GROUP_STEP_REFUSED_CHANGE_END, true, true),
+        ).firstNotNullOfOrNull { (end, change, group) ->
+            text.removeSuffix(end).takeIf { it != text && it.isNotEmpty() }?.let { SaplingStepParts(it, change, group) }
+        }
+
+    /**
+     * ZC-4069 (Fable F2 on 8c0c069bd0) — whether the chat list and group screens show [text] as a toast: the two
+     * Sapling-deposit sentences and the named setup-step notice, raised by those screens' view models too.
+     */
+    fun isListScreenNotice(text: String): Boolean =
+        text in co.electriccoin.zcash.ui.common.model.SaplingDepositException.MESSAGES || saplingStepRefusedParts(text) != null
+
     /** ZC-1230 — the figure inside a [kexAnswerShortfall] text; null for any other text. */
     fun kexAnswerShortfallNeed(text: String): Zatoshi? =
         text
@@ -708,6 +888,46 @@ object ChatSendCopy {
         return zat[0] to zat[1]
     }
 
+    /**
+     * ZC-2802 — Accept stopped at the funds gate: [price] is what the "Allow handshake transactions?" question quotes for
+     * this answer, [spendable] what can pay another person now, and [confirming] whether Ironwood ZEC is still confirming
+     * (else ZEC must be added). It arms nothing and never says the answer goes by itself. English with Locale.ROOT figures,
+     * as chat_send_accept_funds_add / chat_send_accept_funds_confirming; the screen shows the resource with the same
+     * figures in the phone's format ([acceptFundsGateFigures]).
+     */
+    fun acceptFundsGate(
+        price: Zatoshi,
+        spendable: Zatoshi,
+        confirming: Boolean,
+    ): String =
+        ACCEPT_FUNDS_START + zecDisplay(price, Locale.ROOT) + ACCEPT_FUNDS_MID + zecDisplay(spendable, Locale.ROOT) +
+            if (confirming) ACCEPT_FUNDS_END_CONFIRMING else ACCEPT_FUNDS_END_ADD
+
+    /** ZC-2802 — the figures inside an [acceptFundsGate] text: (price, spendable, confirming); null for any other text. */
+    fun acceptFundsGateFigures(text: String): Triple<Zatoshi, Zatoshi, Boolean>? {
+        if (!text.startsWith(ACCEPT_FUNDS_START)) return null
+        val confirming =
+            when {
+                text.endsWith(ACCEPT_FUNDS_END_CONFIRMING) -> true
+                text.endsWith(ACCEPT_FUNDS_END_ADD) -> false
+                else -> return null
+            }
+        val figures =
+            text
+                .removePrefix(ACCEPT_FUNDS_START)
+                .removeSuffix(if (confirming) ACCEPT_FUNDS_END_CONFIRMING else ACCEPT_FUNDS_END_ADD)
+                .split(ACCEPT_FUNDS_MID)
+        if (figures.size != 2) return null
+        val zat = figures.map { zatoshiOf(it) ?: return null }
+        return Triple(zat[0], zat[1], confirming)
+    }
+
+    private const val ACCEPT_FUNDS_START = "Not sent, nothing paid: answering this chat request costs "
+    private const val ACCEPT_FUNDS_MID = " ZEC and "
+    private const val ACCEPT_FUNDS_END_ADD = " ZEC can be spent now. Add ZEC, then tap Accept again."
+    private const val ACCEPT_FUNDS_END_CONFIRMING =
+        " ZEC can be spent now; more ZEC is still confirming. Tap Accept again once your balance covers it."
+
     private fun zatoshiOf(figure: String): Zatoshi? =
         figure
             .replace(",", "")
@@ -719,6 +939,16 @@ object ChatSendCopy {
     private const val MESSAGE_SHORTFALL_END =
         " ZEC. Nothing was paid. Add ZEC and try again. Open chats are free, but only with a contact whose chat key you " +
             "have (⋮ → Conversation mode)."
+
+    // ZC-4069 (Fable F2/F3, final round): about 110 characters with a name, so a toast keeps the money clause.
+    private const val SAPLING_STEP_REFUSED_END =
+        ": setup step not sent, nothing paid. Zcash upgrade blocks paying the old Sapling pool."
+    private const val SAPLING_STEP_REFUSED_CHANGE_END =
+        ": setup step not sent, nothing paid. Zcash upgrade bars it. Try again after your funds confirm."
+    private const val SAPLING_GROUP_STEP_REFUSED_END =
+        ": group step not sent, nothing paid. Zcash upgrade blocks paying the old Sapling pool."
+    private const val SAPLING_GROUP_STEP_REFUSED_CHANGE_END =
+        ": group step not sent, nothing paid. Zcash upgrade bars it. Try again after your funds confirm."
 
     // ZC-1363: a toast, under 80 characters.
     private const val KEX_ANSWER_SHORTFALL_START = "Nothing was paid: it needs "

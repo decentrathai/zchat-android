@@ -38,6 +38,10 @@
     <string name="send_dialog_error_reason_ironwood_confirming">Tus fondos en Ironwood todavía se están confirmando. Espera la confirmación y vuelve a intentarlo.</string>
     <string name="send_dialog_error_reason_public_crossing">Este envío se financiaría desde el pool Orchard sellado, lo que hace público el monto en la cadena. Prueba un monto que tu saldo Ironwood pueda cubrir, o mueve tu saldo antiguo a Ironwood una vez desde la tarjeta «Saldo antiguo» de la pestaña Wallet (ese movimiento hace público su monto).</string>
     <string name="send_dialog_error_reason_sapling_crossing">Este envío se pagaría desde tu saldo Sapling hacia otro pool, lo que hace público el monto en la cadena. No se envió nada. Prueba un monto que tu saldo Ironwood pueda cubrir.</string>
+    <!-- ZC-4069 (NU8, ZIP 219): a payment into the old Sapling pool from other funds was refused; nothing was sent or paid. Agent draft: native review pending -->
+    <string name="send_dialog_error_reason_sapling_deposit">No se envió. No se pagó nada: a partir de la actualización de Zcash de diciembre de 2026, ZChat no puede pagar al antiguo pool Sapling desde tus otros fondos. Pide una dirección actual.</string>
+    <!-- ZC-4069 review round 2: only the change would land in the old Sapling pool (no payment into it); nothing was sent or paid. Agent draft: native review pending -->
+    <string name="send_dialog_error_reason_sapling_deposit_change">No se envió. No se pagó nada: a partir de la actualización de Zcash de diciembre de 2026, ZChat no puede preparar este pago con tus fondos. Prueba con un importe menor o pide una dirección actual.</string>
     <string name="send_dialog_error_reason_generic">Algo salió mal. Inténtalo de nuevo.</string>
 
     <string name="send_abbreviated_address_format" formatted="true"><xliff:g id="first_five" example="zs1g7">%1$s</xliff:g>…<xliff:g id="last_five" example="mvyzg">%2$s</xliff:g></string>

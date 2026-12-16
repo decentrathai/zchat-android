@@ -3,6 +3,8 @@ package co.electriccoin.zcash.ui.screen.chat.viewmodel
 import co.electriccoin.zcash.ui.nostr.NostrChatBridge
 import co.electriccoin.zcash.ui.screen.chat.crypto.E2EEncryption
 import co.electriccoin.zcash.ui.screen.chat.crypto.E2EKeyPair
+import co.electriccoin.zcash.ui.screen.chat.model.GroupAdminCheck
+import co.electriccoin.zcash.ui.screen.chat.model.GroupInfo
 import co.electriccoin.zcash.ui.screen.chat.model.MemberStatus
 import co.electriccoin.zcash.ui.screen.chat.model.ZMSGGroupProtocol
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.AdminCheck.GID
@@ -13,9 +15,12 @@ import co.electriccoin.zcash.ui.screen.chat.viewmodel.AdminCheck.X_OLD
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.AdminCheck.Y
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.json.JSONObject
 import org.junit.After
@@ -42,10 +47,20 @@ import java.time.Instant
  *
  * (a) A 2.12.4 admin writes its current address text into its changes (`GroupViewModel.kt@v2.12.4:1192, 1232-1238`).
  * On a member's phone that holds that admin's key under another text, the group's record holds the key once the admin
- * is confirmed (the record a confirmation leaves is [AdminCheck.pinnedPhone]'s: the creator key, nothing else). At
+ * is confirmed (the record a confirmation leaves is [AdminCheck.pinnedPhone]'s: the creator key, and since ZC-691 its
+ * source `c`, `creator_pub_src` = `c:<first 16 hex of SHA-256(creator_pub)>`, [Src.putSource]). At
  * `00f1a349b` such a phone still drops the 2.12.4 admin's kick and rotation, because the address they name holds no
  * key. (b) and (c) pass before and after the fix and pin the wire: a kick built today is accepted and refused by
  * 2.12.4's gate as before, and today's kick and rotation memos are the frozen builders' memos, byte for byte.
+ *
+ * ZC-691 (KI-408; spec draft 4 sections 4 and 7, "extended both ways"):
+ * - (d) 2.12.4 → 2.13.1: a group record 2.12.4 wrote ([Frozen2124Record], `ZMSGGroupProtocol.kt@v2.12.4:681-692`),
+ *   moved in place by the first start's one look with the key of the finished chat at its creator address, is not
+ *   obeyed by itself: the 2.12.4 admin's kick (the frozen builder above) changes nothing until the admin is proven;
+ *   after the user marks that chat as verified and a history pass ran, the same kick applies. At `1bde12231` the kick
+ *   is applied at once, so (d) fails there.
+ * - (e) 2.13.1 → 2.12.4: a record that carries `creator_pub_src` loads in 2.12.4's reader
+ *   (`ZMSGGroupProtocol.kt@v2.12.4:697-714`) with every field 2.12.4 knows unchanged; it holds at `1bde12231` too (pin).
  *
  * All addresses, keys and ids are synthetic; nothing is sent or paid.
  */
@@ -198,6 +213,8 @@ class AdminControlAcrossVersions2124Test {
     fun `a - a kick and a rotation built by 2_12_4, naming the old address text, are applied by a confirmed phone`() =
         runBlocking {
             val p = AdminCheck.pinnedPhone()
+            // ZC-691: the record a confirmation leaves carries its source `c`.
+            Src.putSource(SourcePhone(p), "c")
             val seam = HandshakeSeam(Y)
             val vm = AdminCheck.chatVm(p, seam)
             val session = p.base.sessionWith(Y)
@@ -291,6 +308,78 @@ class AdminControlAcrossVersions2124Test {
         assertEquals(GOLDEN_KEY_SIGNED, ZMSGGroupProtocol.groupKeySignedData(GID, X_OLD, 2, WRAPPED, "rotation"))
         assertEquals(GOLDEN_KICK_SIGNED, Frozen2124.groupKickSignedData(GID, M, X_OLD, 2, WRAPPED))
         assertEquals(GOLDEN_KEY_SIGNED, Frozen2124.groupKeySignedData(GID, X_OLD, 2, WRAPPED, "rotation"))
+    }
+
+    @Test
+    fun `d - 2_12_4 to 2_13_1 - a moved record obeys its 2_12_4 admin only after the proof`() =
+        runTest {
+            val sp = SourcePhone()
+            val admin = sp.base.link(Src.A)
+            Src.putGroup(sp, Src.A, null)
+            val record2124 =
+                Frozen2124Record.serializeGroupInfo(
+                    GroupInfo(groupId = GID, name = AdminCheck.GROUP_NAME, creatorAddress = Src.A, createdAt = Instant.ofEpochMilli(T)),
+                )
+            val moved = GroupAdminCheck.firstLook(sp.prefs, ZMSGGroupProtocol.deserializeGroupInfo(record2124)!!)
+            assertEquals(
+                "fixture: the look did not take the key of the chat at the creator address",
+                admin.publicKey,
+                moved.creatorPublicKey,
+            )
+            sp.infos[GID] = ZMSGGroupProtocol.serializeGroupInfo(moved)
+            val session = sp.base.sessionWith(Src.A)
+            val kickWrapped = E2EEncryption.encrypt(AnnounceDriver.newGroupKey(), session)
+            val kick =
+                Frozen2124.createGroupKickMessage(
+                    GID,
+                    M,
+                    Src.A,
+                    2,
+                    kickWrapped,
+                    E2EEncryption.sign(admin.privateKey, Frozen2124.groupKickSignedData(GID, M, Src.A, 2, kickWrapped)),
+                )
+            val seam = HandshakeSeam(Src.A)
+            val vm = Src.chatVm(sp, seam)
+            val passes = Src.startPasses(vm, backgroundScope)
+            try {
+                runCurrent()
+                AnnounceDriver.receive(vm, kick, Instant.ofEpochMilli(T + 60_000), AnnounceDriver.txId(6), minedHeight = HEIGHT + 6)
+                assertEquals(
+                    "a moved 2.12.4 record obeyed its admin's kick before the admin was proven",
+                    MemberStatus.ACTIVE,
+                    sp.base.status(GID, M),
+                )
+
+                vm.markE2EVerified(Src.A)
+                runCurrent()
+                AnnounceDriver.receive(vm, kick, Instant.ofEpochMilli(T + 60_000), AnnounceDriver.txId(7), minedHeight = HEIGHT + 7)
+
+                assertEquals("the proven 2.12.4 admin's kick was not applied", MemberStatus.LEFT, sp.base.status(GID, M))
+                assertEquals(0, seam.proposalRequests.get())
+            } finally {
+                passes.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun `e - pin - 2_13_1 to 2_12_4 - a record with its source loads in 2_12_4's reader`() {
+        val info =
+            GroupInfo(
+                groupId = GID,
+                name = AdminCheck.GROUP_NAME,
+                creatorAddress = X_OLD,
+                createdAt = Instant.ofEpochMilli(T),
+                currentEpoch = 2,
+                groupKey = "c3ludGhldGljLWdyb3VwLWtleQ==",
+                isActive = true,
+                creatorPublicKey = "BFsyntheticZc691CreatorKey",
+            )
+        val stored =
+            JSONObject(ZMSGGroupProtocol.serializeGroupInfo(info))
+                .put(Src.SRC_KEY, "c:${Src.hash16(info.creatorPublicKey!!)}")
+                .toString()
+        val read = Frozen2124Record.deserializeGroupInfo(stored) ?: throw AssertionError("2.12.4 cannot read a 2.13.1 record")
+        assertEquals(info.copy(creatorPublicKey = null), read)
     }
 
     // ---------------------------------------------------------------- fixture

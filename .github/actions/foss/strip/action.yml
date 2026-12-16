@@ -6,8 +6,6 @@ runs:
     - name: Stripping
       shell: bash
       run: |
-        rm app/src/debug/google-services.json
-        rm app/src/release/google-services.json
         rm -rf build-conventions-secant/build/
         rm -rf build-conventions-secant/.gradle/
         rm -rf buildSrc/build/

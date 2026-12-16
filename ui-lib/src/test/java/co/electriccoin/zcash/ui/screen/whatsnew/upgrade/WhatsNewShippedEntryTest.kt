@@ -1,8 +1,5 @@
 package co.electriccoin.zcash.ui.screen.whatsnew.upgrade
 
-import co.electriccoin.zcash.build.releaseNotesEn
-import co.electriccoin.zcash.build.releaseNotesEs
-import co.electriccoin.zcash.ui.common.model.Changelog
 import org.junit.Test
 import java.io.File
 import kotlin.test.assertEquals
@@ -18,31 +15,45 @@ import kotlin.test.assertTrue
  *
  * Gates: "and ZEC" in WN4.1 ships only after XV-05 passes on a phone; until then the entry says "Shielded
  * messages you send ...".
+ *
+ * From 2.13.1 the app embeds the 2.13.1 entry (Release2131NotesTest); the 2.13.0 entry stays in the files below it
+ * as the bridge for direct updaters (ZC-2072, ZC-2103), so this test reads it from the Markdown files.
  */
 class WhatsNewShippedEntryTest {
-    private val en by lazy { Changelog.new(releaseNotesEn) }
-    private val es by lazy { Changelog.new(releaseNotesEs) }
+    /** The 2.13.0 entry of WHATS_NEW_[lang].md, heading included, up to the next `## [`. */
+    private class Entry2130(
+        val heading: String,
+        private val body: String,
+    ) {
+        fun text() = body
+    }
 
-    private fun Changelog.text() =
-        listOfNotNull(added, changed, fixed, removed).joinToString("\n") { it.content }
+    private fun entry2130(lang: String): Entry2130 {
+        val lines = File(repoRoot, "docs/whatsNew/WHATS_NEW_$lang.md").readLines()
+        val start = lines.indexOfFirst { it.startsWith("## [2.13.0 (21300)]") }
+        assertTrue(start >= 0, "$lang: no 2.13.0 (21300) entry")
+        val end = lines.drop(start + 1).indexOfFirst { it.startsWith("## [") }.let { if (it < 0) lines.size else start + 1 + it }
+        return Entry2130(lines[start], lines.subList(start + 1, end).joinToString("\n"))
+    }
+
+    private val en by lazy { entry2130("EN") }
+    private val es by lazy { entry2130("ES") }
 
     @Test
-    fun the_app_shows_the_2_13_0_entry_in_both_languages() {
-        assertEquals("2.13.0", en.version)
-        assertEquals("2.13.0", es.version)
-        assertEquals(en.date, es.date)
+    fun the_2_13_0_entry_is_kept_in_both_languages_with_one_date() {
+        assertEquals(en.heading, es.heading)
     }
 
     @Test
-    fun the_entry_is_the_first_after_unreleased_and_matches_the_build_version() {
-        val props = File(repoRoot, "gradle.properties").readLines()
-        assertTrue("ZCASH_VERSION_CODE=21300" in props)
-        assertTrue("ZCASH_VERSION_NAME=2.13.0" in props)
+    fun the_2_13_0_entry_follows_the_2_13_1_entry() {
         for (lang in listOf("EN", "ES")) {
             val lines = File(repoRoot, "docs/whatsNew/WHATS_NEW_$lang.md").readLines()
             val unreleased = lines.indexOf("## [Unreleased]")
-            val next = lines.drop(unreleased + 1).first { it.startsWith("## [") }
-            assertTrue(next.startsWith("## [2.13.0 (21300)] - "), "$lang: $next")
+            val headings = lines.drop(unreleased + 1).filter { it.startsWith("## [") }
+            // ZC-4091 (2.13.2 NU8 hotfix): the 2.13.2 entry is now first; the 2.13.0 entry still follows the 2.13.1 one.
+            val at = headings.indexOfFirst { it.startsWith("## [2.13.1 (21301)] - ") }
+            assertTrue(at >= 0, "$lang: no 2.13.1 (21301) entry")
+            assertTrue(headings[at + 1].startsWith("## [2.13.0 (21300)] - "), "$lang: ${headings[at + 1]}")
         }
     }
 

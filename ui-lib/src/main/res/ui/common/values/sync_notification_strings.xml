@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ZC-2042: the background listener's notification (SyncForegroundService) and its channel, which were hard-coded
+  English. The English is unchanged. Zc2042BackgroundCardTextsAreResourcesTest pins these.
+-->
+<resources>
+    <!-- The card's title. -->
+    <string name="sync_notification_title">ZCHAT Wallet</string>
+    <!-- The card's text when the service starts. -->
+    <string name="sync_notification_starting">Starting sync…</string>
+    <!-- The card's text before any sync status is known. -->
+    <string name="sync_notification_syncing">Syncing…</string>
+    <!-- The card's text while it stays up after a sync, to keep receiving Tunnel and Open messages. -->
+    <string name="sync_notification_listening">Listening for NOSTR messages…</string>
+    <!-- Sync status texts. -->
+    <string name="sync_notification_stopped">Stopped</string>
+    <string name="sync_notification_disconnected">Disconnected — reconnecting…</string>
+    <string name="sync_notification_initializing">Initializing…</string>
+    <!-- %1$d = sync progress in percent (0 to 100). -->
+    <string name="sync_notification_syncing_progress">Syncing wallet… %1$d%%</string>
+    <string name="sync_notification_synced">Wallet synced ✓</string>
+    <!-- The card's button that stops the background service. -->
+    <string name="sync_notification_stop">Stop</string>
+    <!-- The notification channel, as Android's notification settings list it. -->
+    <string name="sync_channel_name">Wallet Sync</string>
+    <string name="sync_channel_description">Shows wallet sync progress</string>
+    <!-- ZC-2094: the chat notification channel, as Android's notification settings list it (the English is unchanged). -->
+    <string name="chat_channel_name">ZCHAT Messages</string>
+    <string name="chat_channel_description">Alerts for new incoming chat messages</string>
+    <!-- ZC-2094: the title of the lock-screen versions and of the summary: the app's name, the same in every language. -->
+    <string name="chat_notification_title">ZCHAT</string>
+    <!-- ZC-2094: what the lock screen shows of a chat notification, and of a contact-request notification. -->
+    <string name="chat_notification_public_message">New message</string>
+    <string name="chat_notification_public_activity">New activity</string>
+    <!-- ZC-2094: the summary of the grouped chat notifications. -->
+    <string name="chat_notification_summary">New messages</string>
+</resources>

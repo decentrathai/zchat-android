@@ -1,1 +1,1 @@
-Zashi: Zcash Wallet
+ZChat: Zcash Messenger & Wallet

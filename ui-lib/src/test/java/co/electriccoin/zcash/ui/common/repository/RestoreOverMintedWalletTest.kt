@@ -346,9 +346,6 @@ class RestoreOverMintedWalletTest {
 
     private class FakeConfigurationRepository : ConfigurationRepository {
         override val configurationFlow: StateFlow<Configuration?> = MutableStateFlow(null)
-        override val isFlexaAvailable: StateFlow<Boolean?> = MutableStateFlow(false)
-
-        override suspend fun isFlexaAvailable(): Boolean = false
     }
 
     private class FakeWalletRestoringStateProvider : WalletRestoringStateProvider {

@@ -31,18 +31,22 @@ import co.electriccoin.zcash.ui.common.model.PROPOSAL_POOL_IRONWOOD
 import co.electriccoin.zcash.ui.common.model.PlanProbe
 import co.electriccoin.zcash.ui.common.model.PublicCrossingException
 import co.electriccoin.zcash.ui.common.model.SaplingCrossingException
+import co.electriccoin.zcash.ui.common.model.SaplingDepositException
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.SwapQuote
 import co.electriccoin.zcash.ui.common.model.SweepShape
 import co.electriccoin.zcash.ui.common.model.UnreadableProposalException
 import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.model.decideOrchardSweep
+import co.electriccoin.zcash.ui.common.model.feeProbeOf
+import co.electriccoin.zcash.ui.common.model.isSaplingBuilderRefusalText
 import co.electriccoin.zcash.ui.common.model.orchardSealedRefusal
 import co.electriccoin.zcash.ui.common.model.orchardSweepShapeRefusal
 import co.electriccoin.zcash.ui.common.model.publicCrossingRefusal
 import co.electriccoin.zcash.ui.common.model.readProposalInputs
 import co.electriccoin.zcash.ui.common.model.readSweepShape
 import co.electriccoin.zcash.ui.common.model.saplingCrossingRefusal
+import co.electriccoin.zcash.ui.common.model.saplingDepositRefusal
 import co.electriccoin.zcash.ui.common.model.scannedRequestMismatch
 import co.electriccoin.zcash.ui.common.model.unreadableProposalRefusal
 import co.electriccoin.zcash.ui.common.provider.PersistableWalletProvider
@@ -275,6 +279,15 @@ private suspend fun settleCreateFailure(
     exclusiveWindow: () -> Boolean,
 ): SubmitResult {
     if (failure.isFoundWhileBuilding()) throw NothingBroadcastException(failure)
+    // ZC-4069: the builder's ZIP 219 refusal is raised while building, before anything is stored: SDK build 30 builds
+    // every step before it stores any (zcash_client_backend 0.25.0 wallet.rs). So it decides "not sent" before the
+    // wallet's own list, as the shortfall above does; a new spend in that list is another send's (GPT r2 item 1, which
+    // reverts round 2's N1). The builder cannot tell recipient from change: the change-case sentence.
+    if (failure.isSaplingDepositRefusal()) {
+        throw NothingBroadcastException(
+            SaplingDepositException(SaplingDepositException.CHANGE_MESSAGE).apply { initCause(failure) },
+        )
+    }
     val maybeSent = SubmitResult.SentUnconfirmed(txIds = emptyList(), description = failure.message)
     if (ownSpends == null || spendsBefore == null) return maybeSent
     val spendsAfter = readOwnSpends(ownSpends) ?: return maybeSent
@@ -425,6 +438,12 @@ private fun Throwable.isFoundWhileBuilding(): Boolean =
         .any { it.isShortfall() }
 
 private const val MAX_CAUSE_DEPTH = 8
+
+/** ZC-4069: the SDK builder's ZIP 219 refusal anywhere in the cause chain, matched on its whole text (its own forms only). */
+private fun Throwable.isSaplingDepositRefusal(): Boolean =
+    generateSequence(this) { it.cause.takeIf { cause -> cause !== it } }
+        .take(MAX_CAUSE_DEPTH)
+        .any { isSaplingBuilderRefusalText(it.message.orEmpty()) }
 
 /** How long the wallet's own list may take to read before the check counts as unable to run. */
 private const val OWN_SPENDS_READ_TIMEOUT_MS = 10_000L
@@ -871,7 +890,9 @@ class ProposalDataSourceImpl(
                 val newProposal =
                     synchronizerProvider.getSynchronizer().proposeShielding(
                         account = account.sdkAccount,
-                        shieldingThreshold = Zatoshi(DEFAULT_SHIELDING_THRESHOLD),
+                        // ZC-2984 (W-276): Shield is offered above the ZIP 317 fee, so the SDK is asked to shield from
+                        // that fee up; a fixed 100,000 left every offered balance below it without a proposal.
+                        shieldingThreshold = account.shieldingFee,
                         // Using empty string for memo to clear the default memo prefix value defined in the SDK
                         memo = "",
                         // Using null will select whichever of the account's trans. receivers has funds to shield
@@ -914,15 +935,8 @@ class ProposalDataSourceImpl(
             NetworkUpgradeGuard.refusal()?.let { throw it }
             try {
                 val proposal = synchronizerProvider.getSynchronizer().proposeSend(account.sdkAccount, send)
-                val shape = readSweepShape(proposal.toByteArray())
-                FeeProbe.Built(
-                    fee = proposal.totalFeeRequired(),
-                    usesOrchardInputs = proposal.usesOrchardInputs(),
-                    transactionCount = proposal.transactionCount(),
-                    change = shape?.change,
-                    // F9: Send all accepts only Ironwood inputs; null (unreadable) is never accepted.
-                    inputPools = shape?.inputPools,
-                )
+                // F9: Send all accepts only Ironwood inputs; null (unreadable) is never accepted. ZC-1274: one mapping.
+                feeProbeOf(proposal)
             } catch (e: TransactionEncoderException.ProposalFromParametersException) {
                 // T1b-3a (F9 diagnostic): the SDK's own reason, amounts only; debug builds only.
                 Twig.debug { "send_all_probe refused: ${sdkRefusalLogText(e)}" }
@@ -938,16 +952,8 @@ class ProposalDataSourceImpl(
                     synchronizerProvider
                         .getSynchronizer()
                         .proposeFulfillingPaymentUri(account = account.sdkAccount, uri = zip321Uri)
-                val shape = readSweepShape(proposal.toByteArray())
-                FeeProbe.Built(
-                    fee = proposal.totalFeeRequired(),
-                    usesOrchardInputs = proposal.usesOrchardInputs(),
-                    transactionCount = proposal.transactionCount(),
-                    // C-8: a Send All that keeps the handshake reserve must leave it as one note.
-                    change = shape?.change,
-                    // F9: Send all accepts only Ironwood inputs; null (unreadable) is never accepted.
-                    inputPools = shape?.inputPools,
-                )
+                // C-8: the change; F9: the inputs; ZC-1274: each payment's index and pool. One mapping (feeProbeOf).
+                feeProbeOf(proposal)
             } catch (e: TransactionEncoderException.ProposalFromUriException) {
                 // T1b-3a (F9 diagnostic): the SDK's own reason, amounts only; debug builds only.
                 Twig.debug { "send_all_probe refused: ${sdkRefusalLogText(e)}" }
@@ -1120,14 +1126,17 @@ class ProposalDataSourceImpl(
      * SDK's pool choice. Shielding is not routed through here — it is the way out of the sealed pool.
      */
     private fun Proposal.refusePublicCrossing(account: WalletAccount): Proposal {
+        val readShape = readSweepShape(toByteArray())
+        // ZC-4069: ZIP 219 (NU8) forbids adding value to the Sapling pool; refused before anything is signed. Review
+        // round 2 (GPT 6.3 item 1): decided first on a readable proposal, so a deposit that is also a public or a
+        // Sapling crossing is refused as the lasting deposit the automatic handshakes stop on.
+        readShape?.let(::saplingDepositRefusal)?.let { throw it }
         publicCrossingRefusal(usesOrchardInputs(), account.unified)?.let { throw it }
         // R2-2 (c): a Sapling-funded payment into another pool publishes its amount too. R3-1: a proposal
         // the wire reader cannot read may be such a payment, so it is refused (fail closed) rather than
         // carrying a Sapling claim nobody could check. The reason it is refused with is one function
         // (unreadableProposalRefusal) so the words the user reads are decided in one place.
-        val shape =
-            readSweepShape(toByteArray())
-                ?: throw TransactionProposalNotCreatedException(unreadableProposalRefusal())
+        val shape = readShape ?: throw TransactionProposalNotCreatedException(unreadableProposalRefusal())
         saplingCrossingRefusal(shape, account.sapling?.balance?.available ?: Zatoshi(0))?.let { throw it }
         return this
     }
@@ -1164,6 +1173,8 @@ class ProposalDataSourceImpl(
             // instead of showing the generic "couldn't be prepared" copy.
             throw e
         } catch (e: SaplingCrossingException) {
+            throw e
+        } catch (e: SaplingDepositException) {
             throw e
         } catch (e: UnreadableProposalException) {
             // R4-6 (11): typed fail-closed refusal with its own user sentence; rethrow AS-IS so it is not
@@ -1298,8 +1309,6 @@ data class ExactOutputSwapTransactionProposal(
     override val proposal: Proposal,
     override val quote: SwapQuote,
 ) : SwapTransactionProposal
-
-private const val DEFAULT_SHIELDING_THRESHOLD = 100000L
 
 /** The rust backend's shortfall figures: "Insufficient balance (have 582002, need 587002 including fee)". */
 private val SHORTFALL_FIGURES = Regex("""have (\d+), need (\d+)""")

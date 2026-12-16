@@ -123,6 +123,7 @@ class UpdateRequiredBarShowsOnceOnBothTabsAndNeverBlocksReadingTest {
                 "screen/send/model/SendStage.kt",
                 "screen/send/view/SendView.kt",
                 "screen/error/ErrorVM.kt",
+                "screen/update/RequiredUpdateWorker.kt",
                 "screen/transactionprogress/TransactionProgressVM.kt",
                 "screen/update/UpdateRequiredBar.kt",
                 "screen/update/UpdateChecker.kt",

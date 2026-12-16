@@ -82,9 +82,12 @@ class DestroyInventoryTest {
     private val table =
         listOf(
             Row("app/src/main/AndroidManifest.xml", "<provider", 1, OWN),
+            // ZC-2801: the start-up sweep of camera_* captures an earlier run left in the cache (W5 deletes the cache by listing).
+            Row("app/src/main/java/co/electriccoin/zcash/app/ZcashApplication.kt", "cacheDir", 1, OWN),
             Row("app/src/zcashmainnetFossDebug/AndroidManifest.xml", "<provider", 1, OWN),
             Row("app/src/zcashmainnetFossRelease/AndroidManifest.xml", "<provider", 1, OWN),
             Row("app/src/zcashmainnetStoreDebug/AndroidManifest.xml", "<provider", 1, OWN),
+            Row("app/src/zcashmainnetStoreRelease/AndroidManifest.xml", "<provider", 1, OWN),
             Row("app/src/zcashtestnetFossDebug/AndroidManifest.xml", "<provider", 1, OWN),
             Row("app/src/zcashtestnetFossRelease/AndroidManifest.xml", "<provider", 1, OWN),
             Row("app/src/zcashtestnetStoreDebug/AndroidManifest.xml", "<provider", 1, OWN),
@@ -97,14 +100,6 @@ class DestroyInventoryTest {
                 2,
                 EXTERNAL
             ),
-            Row("crash-android-lib/src/zcashmainnetStoreDebug/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashmainnetStoreDebug/AndroidManifest.xml", "android:process=", 2, PROCESS),
-            Row("crash-android-lib/src/zcashmainnetStoreRelease/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashmainnetStoreRelease/AndroidManifest.xml", "android:process=", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreDebug/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreDebug/AndroidManifest.xml", "android:process=", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreRelease/AndroidManifest.xml", "<provider", 2, PROCESS),
-            Row("crash-android-lib/src/zcashtestnetStoreRelease/AndroidManifest.xml", "android:process=", 2, PROCESS),
             Row(
                 "preference-impl-android-lib/src/main/java/co/electriccoin/zcash/preference/AndroidPreferenceProvider.kt",
                 "EncryptedSharedPreferences.create(",
@@ -238,6 +233,8 @@ class DestroyInventoryTest {
                 2,
                 CLIPBOARD
             ),
+            // ZC-2801: Take Photo's raw capture, cache/camera_<ms>.jpg (W5 deletes the cache by listing).
+            Row("ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/chat/CameraCaptureFiles.kt", "cacheDir", 6, OWN),
             Row(
                 "ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/chat/datasource/AddressCacheImpl.kt",
                 "getSharedPreferences(",
@@ -436,6 +433,38 @@ class DestroyInventoryTest {
                 2,
                 OWN
             ),
+            // ZC-2025 (orchestrator decision 17 Nov 2026): the background check for a REQUIRED update. Its notification,
+            // its own channel and the action that opens the app go with every other ZChat notice (W7 cancels all and
+            // deletes every channel by listing); its "last notified" stamp is its own preferences file
+            // (RequiredUpdateNotification.STAMP_PREFS_NAME), deleted by listing with the app's own storage (W5); its
+            // periodic job has a unique name and goes with all work (W7). Counts are of the whole text, imports and
+            // comments included: one channel, one notify, one PendingIntent.getActivity, one stamp open, and in the
+            // worker the import and the one use of PeriodicWorkRequestBuilder.
+            Row(
+                "ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/update/RequiredUpdateNotification.kt",
+                ".notify(",
+                1,
+                NOTICES
+            ),
+            Row(
+                "ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/update/RequiredUpdateNotification.kt",
+                "NotificationChannel(",
+                1,
+                NOTICES
+            ),
+            Row(
+                "ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/update/RequiredUpdateNotification.kt",
+                "PendingIntent.get",
+                1,
+                NOTICES
+            ),
+            Row(
+                "ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/update/RequiredUpdateNotification.kt",
+                "getSharedPreferences(",
+                1,
+                OWN
+            ),
+            Row("ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/update/RequiredUpdateWorker.kt", "WorkRequest", 2, JOBS),
             Row(
                 "ui-lib/src/main/java/co/electriccoin/zcash/ui/screen/viewingkeyexport/ViewingKeyExportVM.kt",
                 "setPrimaryClip",
@@ -503,11 +532,10 @@ class DestroyInventoryTest {
             "api.zsend.xyz" to B5_B8_ZCHAT_SERVER,
             "1click.chaindefuser.com" to B9_SWAP,
             "pro-api.coinmarketcap.com" to PRICE_REQUEST,
-            "flexa.network" to PICTURE,
-            "z.cash" to PICTURE,
             "zsend.xyz" to LINK,
             "keyst.one" to LINK,
             "faucet.zecpages.com" to LINK,
+            "venice.ai" to LINK,
             "blurha.sh" to COMMENT,
             "developer.android.com" to COMMENT,
             "firebase.google.com" to COMMENT,
@@ -689,10 +717,11 @@ class DestroyInventoryTest {
 
         const val B3_RELAYS = "B3: relays keep wrapped messages for as long as each relay keeps them"
         const val B4_FILE_HOSTS = "B4: public file hosts keep encrypted photos, files and voice notes"
-        const val B5_B8_ZCHAT_SERVER = "B5, B8: ZChat's server keeps the AI account; it sees call and update requests"
+        const val B5_B8_ZCHAT_SERVER =
+            "B5, B8: ZChat's server keeps the AI account; it sees call, update and swap requests (ZC-2126: swaps are " +
+                "passed to 1Click without the IP and not kept)"
         const val B9_SWAP = "B9: the swap service keeps each swap"
         const val PRICE_REQUEST = "none of 3.2: a price request with ZChat's key; the service sees the IP, nothing of the wallet"
-        const val PICTURE = "none of 3.2: the address of a logo picture handed to the Flexa library"
         const val LINK = "none of 3.2: a link the user opens or shares; the app sends nothing there"
         const val COMMENT = "none of 3.2: named in a comment or as an example; the app sends nothing there"
     }

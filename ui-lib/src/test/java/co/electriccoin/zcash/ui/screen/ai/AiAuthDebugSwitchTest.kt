@@ -40,7 +40,7 @@ class AiAuthDebugSwitchTest {
                 .filter { it.isDirectory }
                 .map { it.name }
         assertEquals(
-            listOf("androidTest", "debug", "foss", "main", "release", "store", "test"),
+            listOf("androidTest", "debug", "foss", "main", "release", "test"),
             sourceSets.sorted(),
         )
     }

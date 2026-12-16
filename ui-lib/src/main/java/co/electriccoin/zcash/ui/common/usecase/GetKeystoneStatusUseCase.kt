@@ -19,3 +19,9 @@ class GetKeystoneStatusUseCase(
                 }
             }.distinctUntilChanged()
 }
+
+enum class Status {
+    UNAVAILABLE,
+    ENABLED,
+    DISABLED
+}

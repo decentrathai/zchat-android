@@ -163,8 +163,9 @@ interface ZchatPreferences :
 
     /**
      * Add a message ID to the hidden set.
+     * ZC-2150: written with commit(), so the hide is on disk when this returns; @return whether it was saved.
      */
-    fun hideMessage(messageId: String)
+    fun hideMessage(messageId: String): Boolean
 
     /**
      * IDs of inbound payment REQUESTS the user has already fulfilled (paid). Durable so the "Pay"
@@ -244,13 +245,24 @@ interface ZchatPreferences :
 
     /**
      * Add multiple message IDs to the hidden set.
+     * ZC-2151: written with commit(), so the hide is on disk when this returns; @return whether it was saved.
      */
-    fun hideMessages(messageIds: Set<String>)
+    fun hideMessages(messageIds: Set<String>): Boolean
 
     /**
      * Remove a message ID from the hidden set (unhide).
      */
     fun unhideMessage(messageId: String)
+
+    /**
+     * ZC-2160 (money-path rule 2): a durable per-row tombstone for an unsent row the user deleted, written first by
+     * every Delete (commit()); no resume, block or setup mark pays a tombstoned row, and nothing lifts it.
+     * @return whether it was saved.
+     */
+    fun markPendingRowDeleted(rowId: String): Boolean = false
+
+    /** ZC-2160: the ids [markPendingRowDeleted] wrote. */
+    fun getDeletedPendingRowIds(): Set<String> = emptySet()
 
     /**
      * R2-5 (c): the messages that EXPIRED under a disappearing-messages timer. Kept apart from the hidden set (a
@@ -532,8 +544,32 @@ interface ZchatPreferences :
         raw: String,
     ): Boolean = false
 
+    /**
+     * ZC-2805 — the ZBOOT [holdAcceptWaitingBoot] keeps beside [peerAddress]'s Accept hold, while that hold stands; else null.
+     * Read only for the display-only Tunnel-pending label (model.TunnelPendingAccept); it binds and decides nothing.
+     */
+    fun getAcceptWaitingBoot(peerAddress: String): String? = null
+
     /** ZC-1346, ZC-1349 — forget every ZBOOT held for [peerAddress]; marks and the hold stay. @return false: not saved. */
     fun forgetHeldBoots(peerAddress: String): Boolean = true
+
+    /**
+     * ZC-1274 (SPEC draft 3 2.4) — keep [raw], a v2/v3 relay ZBOOT that came for [peerAddress] while our key exchange is out
+     * and no contact key is stored ("answerwaitboot:<peer>"), for [getAnswerWaitBoots] and [findPeerByHeldBootNostrPubkey].
+     * It binds nothing. One blob per relay key (a newer epoch replaces), at most three keys; one held under another id than
+     * ours ([underOwnId] false) never evicts one held under our own id. @return false: not kept or not saved.
+     */
+    fun holdAnswerWaitBoot(
+        peerAddress: String,
+        raw: String,
+        underOwnId: Boolean,
+    ): Boolean = false
+
+    /** ZC-1274 — the ZBOOTs [holdAnswerWaitBoot] kept for [peerAddress], oldest first ([clearAnswerWaitBoots] empties the slot). */
+    fun getAnswerWaitBoots(peerAddress: String): List<String> = emptyList()
+
+    /** ZC-1274 — empty [peerAddress]'s [holdAnswerWaitBoot] slot (after its release, a Reset). @return false: not saved. */
+    fun clearAnswerWaitBoots(peerAddress: String): Boolean = true
 
     /**
      * M1 — remember [pubkeyHex] as one of our own relay (NOSTR) keys (any rotation index we derived), so no contact code
@@ -926,6 +962,19 @@ interface ZchatPreferences :
     fun getZbootQuotedAccount(peerAddress: String): String? = null
 
     /**
+     * ZC-2216 — the unsent row the allowance of [isZbootQuoted] was granted for, or null when none is recorded (every
+     * allowance of 2.12.4 and 2.13.0, and every grant not made for one row). Its spend is refused once that row is
+     * deleted. Cleared with the allowance.
+     */
+    fun getZbootQuotedRow(peerAddress: String): String? = null
+
+    /** ZC-2216 — record (or, with null, clear) [getZbootQuotedRow]. @return whether the write reached the disk. */
+    fun setZbootQuotedRow(
+        peerAddress: String,
+        rowId: String?,
+    ): Boolean = false
+
+    /**
      * ZC-1390 — record ([accountKey]) or clear (null) [getZbootQuotedAccount]. @return whether it reached the disk. A store
      * without it (a test store) keeps no account and reports success: its allowance then reads as one with none recorded.
      */
@@ -968,6 +1017,20 @@ interface ZchatPreferences :
     fun setAutomaticSetupWithdrawn(
         peerAddress: String,
         withdrawn: Boolean,
+    ): Boolean = false
+
+    /**
+     * ZC-2316 (W-205) — the user cancelled a first-contact price question to [peerAddress] (the one-transaction question
+     * or the classic first-message one): no automatic key exchange goes to that contact (chat open, block, bootstrap)
+     * until the user sends a message or taps Pay there, which clears it. An absent key (every phone upgraded in place
+     * from 2.12.4 or 2.13.0) reads false: no hold.
+     */
+    fun isFirstContactDeclined(peerAddress: String): Boolean = false
+
+    /** ZC-2316 — record or clear the mark of [isFirstContactDeclined]. @return whether the write reached the disk. */
+    fun setFirstContactDeclined(
+        peerAddress: String,
+        declined: Boolean,
     ): Boolean = false
 
     /** ZC-534 — the contacts whose quoted ZBOOT is marked owed ([isZbootOwed]). */
@@ -1461,6 +1524,14 @@ interface ZchatPreferences :
      */
     fun isPeerAddressAliasTarget(address: String): Boolean = false
 
+    /**
+     * ZC-1884: every learned alias as source (the older representation) -> canonical, read-only. Lets the Team call
+     * block find the address a Team or old-Team address resolves to (the old Team is known only by its hash, so its
+     * alias source must be found by hashing the keys). A store that keeps no aliases has none.
+     * It must agree with [resolvePeerAddress]: TeamCallBlock.onePass answers resolves from this map (ZC-1898).
+     */
+    fun getPeerAddressAliases(): Map<String, String> = emptyMap()
+
     // ==========================================
     // PENDING MESSAGES (Persist across navigation)
     // ==========================================
@@ -1533,6 +1604,9 @@ interface ZchatPreferences :
         val acceptedAccountKey: String? = null,
         // ZC-1306 — the mode the row was accepted in, when not Shielded (New Chat's Tunnel). Null reads as Shielded.
         val acceptedMode: String? = null,
+        // ZC-1274 — a first contact in one transaction: "K" (the message and our KEX) or "KZ" (and our ZBOOT). Null on every
+        // other row and on every row an older build wrote; written only when not null.
+        val firstContactBundle: String? = null,
     ) {
         /** ZC-1271: stands waiting for funds on purpose: accepted, in flight, and no submit of it ever started. */
         fun waitsForFunds(): Boolean =
@@ -1619,6 +1693,7 @@ interface ZchatPreferences :
                     acceptedPriceZatoshi = json.optLongOrNull("acceptedPriceZatoshi"),
                     acceptedAccountKey = json.optStringOrNull("acceptedAccountKey"),
                     acceptedMode = json.optStringOrNull("acceptedMode"),
+                    firstContactBundle = json.optStringOrNull("firstContactBundle"),
                 )
             }
 
@@ -1656,6 +1731,7 @@ interface ZchatPreferences :
                         message.acceptedPriceZatoshi?.let { put("acceptedPriceZatoshi", it) }
                         message.acceptedAccountKey?.let { put("acceptedAccountKey", it) }
                         message.acceptedMode?.let { put("acceptedMode", it) }
+                        message.firstContactBundle?.let { put("firstContactBundle", it) }
                     }.toString()
 
             private fun org.json.JSONObject.optLongOrNull(key: String): Long? = if (has(key) && !isNull(key)) getLong(key) else null
@@ -2740,6 +2816,22 @@ interface ZchatPreferences :
         /** ZC-300 — [getKexOwedReason] of a KEX a confirmed key-change reconnect owes (the × on the key-changed banner). */
         const val KEX_OWED_REASON_RECONNECT = "reconnect"
 
+        /**
+         * ZC-1274 — the prefix of [getKexOwedReason] of a first contact in one transaction: the mark names its row
+         * ([bundleOwedReason]). Nothing but that row pays it; a block or a chat open only clears it once it was delivered.
+         */
+        const val KEX_OWED_REASON_BUNDLE = "bundle"
+
+        /** ZC-1274 — the stored owed reason of the bundle row [rowId]. */
+        fun bundleOwedReason(rowId: String): String = "$KEX_OWED_REASON_BUNDLE:$rowId"
+
+        /** ZC-1274 — the row a bundle owed reason names; null when [reason] is not a bundle's. */
+        fun bundleOwedRow(reason: String?): String? =
+            reason
+                ?.takeIf { it.startsWith("$KEX_OWED_REASON_BUNDLE:") }
+                ?.removePrefix("$KEX_OWED_REASON_BUNDLE:")
+                ?.takeIf { it.isNotEmpty() }
+
         private val groupLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
         /** Round 8 MA1 — the one lock object of [groupId] in this process (see [withGroupLock]). */
@@ -3535,6 +3627,12 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
         // ZC-1346: "acceptheldboot:<peer>" = a ZBOOT held beside the Accept hold, in the same file as the hold.
         private const val ACCEPT_WAITING_BOOT_PREFIX = "acceptheldboot:"
 
+        // ZC-1274 (SPEC draft 3 2.4): "answerwaitboot:<peer>" = relay ZBOOTs that came before the answer, one per line, each
+        // "o" (under our own id) or "t" (another id) then the ZBOOT; at most ANSWER_WAIT_BOOT_MAX relay keys.
+        private const val ANSWER_WAIT_BOOT_PREFIX = "answerwaitboot:"
+        private const val ANSWER_WAIT_BOOT_MAX = 3
+        private val answerWaitBootLock = Any()
+
         // ZC-1349: lines of "<event id> <arrival seconds>", oldest dropped first.
         private const val HELD_CONNECTION_ARRIVALS_KEY = "heldconnarrivals"
         private const val HELD_CONNECTION_ARRIVALS_CAP = 512
@@ -3569,6 +3667,16 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
         private const val KEY_GROUP_ANN_COUNTER_PREFIX = "group_ann_counter:"
         private const val KEY_GP1_CAPABLE = "group_gp1_capable"
         private val GP1_CAPABLE_LOCK = Any()
+
+        // ZC-2164: hideMessage, hideMessages and unhideMessage read, change and write the one hidden list; two at once
+        // lost one change (a deleted row back in sight, or not hidden on disk).
+        private val HIDDEN_MESSAGES_LOCK = Any()
+
+        // ZC-2160: the per-row tombstones of deleted unsent rows (a new key only; no stored format changes). Written
+        // to the pending-message file, not to prefs beside the hide, so a fault of the main file does not take both;
+        // the key a 2014ea9ec build wrote to prefs is still read. A string set, so it is never parsed as a row.
+        private const val KEY_DELETED_PENDING_ROWS = "deleted_pending_row_ids"
+        private val DELETED_PENDING_ROWS_LOCK = Any()
         private const val PEER_IRONWOOD_CAP_PREFIX = "peer_cap_ironwood_"
         private val PEER_IRONWOOD_CAP_LOCK = Any()
         private const val PEER_ZATT_CAP_PREFIX = "peer_cap_zatt1_"
@@ -3739,12 +3847,20 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
         return prefs.getStringSet(KEY_HIDDEN_MESSAGES, emptySet()) ?: emptySet()
     }
 
-    override fun hideMessage(messageId: String) {
-        val current = getHiddenMessageIds().toMutableSet()
-        current.add(messageId)
-        prefs.edit().putStringSet(KEY_HIDDEN_MESSAGES, current).apply()
+    override fun hideMessage(messageId: String): Boolean {
+        // ZC-2164: the read, the change and the commit under one lock with the other hidden-list writers.
+        val saved =
+            synchronized(HIDDEN_MESSAGES_LOCK) {
+                val current = getHiddenMessageIds().toMutableSet()
+                current.add(messageId)
+                // ZC-2150 (money-path rule 2): commit(), not apply(): a Delete's hide is on disk before its
+                // owed-KEX withdraw runs, so a kill right after the delete cannot lose the hide while the withdraw's
+                // commits stand.
+                prefs.edit().putStringSet(KEY_HIDDEN_MESSAGES, current).commit()
+            }
         // ZC-946 part 4 (review 19 Oct, finding 3): the chat list drops a taken row the user hid.
         ZchatPreferences.markPendingRowsChanged()
+        return saved
     }
 
     override fun getPaidRequestIds(): Set<String> {
@@ -3852,18 +3968,41 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
             }
         } ?: org.json.JSONObject()
 
-    override fun hideMessages(messageIds: Set<String>) {
-        val current = getHiddenMessageIds().toMutableSet()
-        current.addAll(messageIds)
-        prefs.edit().putStringSet(KEY_HIDDEN_MESSAGES, current).apply()
+    override fun hideMessages(messageIds: Set<String>): Boolean {
+        // ZC-2164: under the hidden-list writers' lock.
+        val saved =
+            synchronized(HIDDEN_MESSAGES_LOCK) {
+                val current = getHiddenMessageIds().toMutableSet()
+                current.addAll(messageIds)
+                // ZC-2151 (money-path rule 2): commit(), as hideMessage (ZC-2150): Delete chat's hide is on disk before
+                // its owed-KEX withdraw runs.
+                prefs.edit().putStringSet(KEY_HIDDEN_MESSAGES, current).commit()
+            }
         // ZC-946 part 4 (review 19 Oct, finding 3): the chat list drops a taken row the user hid.
         ZchatPreferences.markPendingRowsChanged()
+        return saved
     }
 
+    override fun markPendingRowDeleted(rowId: String): Boolean =
+        synchronized(DELETED_PENDING_ROWS_LOCK) {
+            // Committed also when the id reads as present: a failed commit leaves it in memory, not on disk.
+            val current = pendingMsgPrefs.getStringSet(KEY_DELETED_PENDING_ROWS, emptySet()).orEmpty().toMutableSet()
+            current.add(rowId)
+            pendingMsgPrefs.edit().putStringSet(KEY_DELETED_PENDING_ROWS, current).commit()
+        }
+
+    override fun getDeletedPendingRowIds(): Set<String> =
+        (pendingMsgPrefs.getStringSet(KEY_DELETED_PENDING_ROWS, emptySet()) ?: emptySet()) +
+            (prefs.getStringSet(KEY_DELETED_PENDING_ROWS, emptySet()) ?: emptySet())
+
     override fun unhideMessage(messageId: String) {
-        val current = getHiddenMessageIds().toMutableSet()
-        current.remove(messageId)
-        prefs.edit().putStringSet(KEY_HIDDEN_MESSAGES, current).apply()
+        // ZC-2164: under the hidden-list writers' lock.
+        synchronized(HIDDEN_MESSAGES_LOCK) {
+            val current = getHiddenMessageIds().toMutableSet()
+            current.remove(messageId)
+            // ZC-2151: the same file and key as the hide, so the same synchronous write.
+            prefs.edit().putStringSet(KEY_HIDDEN_MESSAGES, current).commit()
+        }
         // ZC-946 part 4 (review 19 Oct, finding 3): the chat list drops a taken row the user hid.
         ZchatPreferences.markPendingRowsChanged()
     }
@@ -4986,6 +5125,29 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
         } else {
             // ZC-534: an owed mark never outlives its allowance; both go in this one write. ZC-1390: nor its account.
             editor.remove(zbootQuotedKey(peerAddress)).remove(zbootOwedKey(peerAddress)).remove(zbootQuotedAccountKey(peerAddress))
+            // ZC-2216: nor its owner row.
+            editor.remove(zbootQuotedRowKey(peerAddress))
+        }
+        return editor.commit()
+    }
+
+    // ZC-2216: "zbootallowancerow:<peer>" = the unsent row the allowance was granted for. In modePrefs beside the
+    // allowance, so clearAll wipes it with the other handshake markers. New in 2.13.1 (absent = none recorded, as
+    // before).
+    private fun zbootQuotedRowKey(peer: String) = "zbootallowancerow:$peer"
+
+    override fun getZbootQuotedRow(peerAddress: String): String? =
+        modePrefs.getString(zbootQuotedRowKey(peerAddress), null)
+
+    override fun setZbootQuotedRow(
+        peerAddress: String,
+        rowId: String?,
+    ): Boolean {
+        val editor = modePrefs.edit()
+        if (rowId == null) {
+            editor.remove(zbootQuotedRowKey(peerAddress))
+        } else {
+            editor.putString(zbootQuotedRowKey(peerAddress), rowId)
         }
         return editor.commit()
     }
@@ -5045,6 +5207,22 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
     ): Boolean {
         val editor = modePrefs.edit()
         if (withdrawn) editor.putBoolean(setupWithdrawnKey(peerAddress), true) else editor.remove(setupWithdrawnKey(peerAddress))
+        return editor.commit()
+    }
+
+    // ZC-2316 (W-205): in modePrefs beside the handshake markers, so the wallet scope moves it with its wallet and clearAll
+    // wipes it with them. New in 2.13.1 (2.12.4 and 2.13.0 have no such key; absent = no hold).
+    private fun firstContactDeclinedKey(peer: String) = "firstcontactdeclined:$peer"
+
+    override fun isFirstContactDeclined(peerAddress: String): Boolean = modePrefs.getBoolean(firstContactDeclinedKey(peerAddress), false)
+
+    override fun setFirstContactDeclined(
+        peerAddress: String,
+        declined: Boolean,
+    ): Boolean {
+        // commit(): the hold must survive the process end it exists for.
+        val editor = modePrefs.edit()
+        if (declined) editor.putBoolean(firstContactDeclinedKey(peerAddress), true) else editor.remove(firstContactDeclinedKey(peerAddress))
         return editor.commit()
     }
 
@@ -5213,8 +5391,73 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
         raw: String,
     ): Boolean {
         if (raw.length > KEY_CLAIM_HELD_MAX || getInboundKexAwaitingAccept(peerAddress) == null) return false
-        return modePrefs.edit().putString(acceptWaitingBootKey(peerAddress), raw).commit()
+        val saved = modePrefs.edit().putString(acceptWaitingBootKey(peerAddress), raw).commit()
+        // ZC-2805: an open chat re-reads its Tunnel-pending label on this tick.
+        bumpE2EHandshakeTick()
+        return saved
     }
+
+    override fun getAcceptWaitingBoot(peerAddress: String): String? =
+        if (getInboundKexAwaitingAccept(peerAddress) == null) null else modePrefs.getString(acceptWaitingBootKey(peerAddress), null)
+
+    private fun answerWaitBootKey(peer: String) = "$ANSWER_WAIT_BOOT_PREFIX$peer"
+
+    /** The [holdAnswerWaitBoot] slot of [peer], oldest first: (held under our own id, the ZBOOT). */
+    private fun readAnswerWaitBoots(peer: String): List<Pair<Boolean, String>> =
+        modePrefs
+            .getString(answerWaitBootKey(peer), null)
+            ?.lineSequence()
+            ?.mapNotNull { line ->
+                when {
+                    line.startsWith("o") -> true to line.substring(1)
+                    line.startsWith("t") -> false to line.substring(1)
+                    else -> null
+                }
+            }?.toList()
+            .orEmpty()
+
+    override fun holdAnswerWaitBoot(
+        peerAddress: String,
+        raw: String,
+        underOwnId: Boolean,
+    ): Boolean {
+        if (raw.length > KEY_CLAIM_HELD_MAX || raw.contains('\n')) return false
+        val boot =
+            co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
+                .parse(raw)
+                ?.takeIf { it.version < 4 } ?: return false
+
+        fun relayKeyOf(held: String) =
+            co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
+                .parse(held)
+        return synchronized(answerWaitBootLock) {
+            val entries = readAnswerWaitBoots(peerAddress).toMutableList()
+            val same = entries.indexOfFirst { relayKeyOf(it.second)?.senderNostrPubkeyHex.equals(boot.senderNostrPubkeyHex, true) }
+            if (same >= 0) {
+                // One blob per relay key: a newer epoch replaces the older; an older one changes nothing.
+                if ((relayKeyOf(entries[same].second)?.epoch ?: Long.MIN_VALUE) > boot.epoch) return@synchronized true
+                entries.removeAt(same)
+            }
+            entries += underOwnId to raw
+            while (entries.size > ANSWER_WAIT_BOOT_MAX) {
+                // The oldest held under another id goes first (possibly this one); one under our own id only to another.
+                val victim = entries.indexOfFirst { !it.first }.takeIf { it >= 0 } ?: 0
+                entries.removeAt(victim)
+            }
+            if (entries.none { it.second == raw }) return@synchronized false
+            val encoded = entries.joinToString("\n") { (own, held) -> (if (own) "o" else "t") + held }
+            modePrefs.edit().putString(answerWaitBootKey(peerAddress), encoded).commit()
+        }
+    }
+
+    override fun getAnswerWaitBoots(peerAddress: String): List<String> =
+        synchronized(answerWaitBootLock) { readAnswerWaitBoots(peerAddress).map { it.second } }
+
+    override fun clearAnswerWaitBoots(peerAddress: String): Boolean =
+        synchronized(answerWaitBootLock) {
+            modePrefs.getString(answerWaitBootKey(peerAddress), null) == null ||
+                modePrefs.edit().remove(answerWaitBootKey(peerAddress)).commit()
+        }
 
     private fun openChatKexOfferKey(peer: String) = "kexopenoffer:$peer"
 
@@ -6167,6 +6410,15 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
         return convMappingPrefs.all.any { (key, value) -> key.startsWith("alias:") && value == address && key != "alias:$address" }
     }
 
+    override fun getPeerAddressAliases(): Map<String, String> {
+        val prefix = "alias:"
+        return convMappingPrefs.all
+            .filterKeys { it.startsWith("alias:") }
+            .filterValues { it is String && it.isNotBlank() }
+            .mapKeys { it.key.removePrefix(prefix) }
+            .mapValues { it.value as String }
+    }
+
     override fun resolvePeerAddress(address: String): String {
         if (address.isBlank()) return address
         val target = convMappingPrefs.getString("alias:$address", null) ?: return address
@@ -6181,6 +6433,8 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
     override fun getPendingMessages(): List<ZchatPreferences.PendingMessageData> {
         val result = mutableListOf<ZchatPreferences.PendingMessageData>()
         for ((key, value) in pendingMsgPrefs.all) {
+            // ZC-2160: the tombstone set shares this file and is no row.
+            if (key == KEY_DELETED_PENDING_ROWS) continue
             if (value is String) {
                 try {
                     result.add(ZchatPreferences.PendingMessageData.fromJson(value))
@@ -6883,7 +7137,13 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
             .firstOrNull { peer ->
                 getInboundKexAwaitingAccept(peer) != null &&
                     modePrefs.getString(acceptWaitingBootKey(peer), null)?.let(::names) == true
-            }
+            } ?: modePrefs.all.keys
+            // ZC-1274 (SPEC draft 3 2.4): a relay ZBOOT that came before the answer names its key too, until a contact key
+            // is stored another way (the answer's own branch hands the slot on and empties it).
+            .filter { it.startsWith(ANSWER_WAIT_BOOT_PREFIX) }
+            .map { it.removePrefix(ANSWER_WAIT_BOOT_PREFIX) }
+            .sorted()
+            .firstOrNull { peer -> getE2EPeerPublicKey(peer) == null && readAnswerWaitBoots(peer).any { names(it.second) } }
     }
 
     private val heldConnectionArrivalLock = Any()
@@ -6927,7 +7187,15 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
                 }
                 !changed || editor.commit()
             }
-        val slotSaved = modePrefs.edit().remove(acceptWaitingBootKey(peerAddress)).commit()
+        val slotSaved =
+            synchronized(answerWaitBootLock) {
+                // ZC-1274: the relay ZBOOTs that came before the answer go too.
+                modePrefs
+                    .edit()
+                    .remove(acceptWaitingBootKey(peerAddress))
+                    .remove(answerWaitBootKey(peerAddress))
+                    .commit()
+            }
         bumpE2EHandshakeTick()
         return marksSaved && slotSaved
     }
@@ -6978,6 +7246,8 @@ class ZchatPreferencesImpl(context: Context) : ZchatPreferences {
             // ZC-660: a Reset starts over; the key a past accept adopted no longer says anything. Best effort: the Reset's
             // own edit above never depends on it (left behind, it only matters while our key exchange is out or owed).
             runCatching { modePrefs.edit().remove(acceptedKeyKey(peerAddress)).apply() }
+            // ZC-1274 (SPEC draft 3 2.4): nor does a relay ZBOOT that came before the answer to the reset key exchange.
+            runCatching { clearAnswerWaitBoots(peerAddress) }
         }
         bumpE2EHandshakeTick()
     }

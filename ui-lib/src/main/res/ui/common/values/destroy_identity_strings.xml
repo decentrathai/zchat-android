@@ -222,4 +222,6 @@
     <string name="identity_reset_old_data_note">Any old wallet data from a different recovery phrase that ZCHAT set aside on this phone to rescan is deleted too; funds of that other wallet are still reached with its own recovery phrase.</string>
     <string name="identity_reset_stays_note">Some things stay on this phone: what ZCHAT keeps for other recovery phrases; ZCHAT\'s own record of payments it had to recover or send again, kept so that nothing is paid twice; message counters of this wallet\'s chats (numbers only: no name, no address, no text), kept so that no encryption key is used twice if this recovery phrase comes back; ZCHAT\'s settings that hold nothing of a wallet; any crash reports ZCHAT wrote; and, in a rare case, this wallet\'s saved-contacts or notes file, which can only be read with this recovery phrase.</string>
     <string name="identity_reset_restart_note">ZCHAT closes to finish the reset; if it does not open again by itself, open it.</string>
+    <!-- ZC-2558: AI chats are not brought back by the recovery phrase. -->
+    <string name="destroy_ai_not_restored">AI chats and pictures are kept only on this phone and are not restored with the recovery phrase.</string>
 </resources>

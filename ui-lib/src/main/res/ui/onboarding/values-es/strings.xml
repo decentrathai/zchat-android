@@ -38,4 +38,8 @@
     <string name="onboarding_getzec_swap_desc">Deposita BTC, ETH, SOL, USDC u otros 20+ tokens y cámbialos a ZEC directamente en la app. Ve a la pestaña Wallet → Swap. No necesitas cuenta.</string>
     <string name="onboarding_getzec_continue">Continuar</string>
     <string name="onboarding_getzec_skip">Omitir por ahora</string>
+    <!-- ZC-2334: borrador (W-171.3). Cuerpo del diálogo "¿Qué es ZEC?" (build foss, con Swap). -->
+    <string name="onboarding_what_is_zec_body">ZEC es la moneda de la blockchain de Zcash, la tecnología que impulsa ZCHAT.\n\nPuedes chatear GRATIS a través de relays de Nostr, que no pueden leer tus mensajes; no necesitas ZEC. ZEC solo hace falta para los mensajes Shielded, que viajan dentro de transacciones de Zcash (el modo más privado) y cuestan al menos 0,00017 ZEC cada uno.\n\nPara añadir ZEC, un amigo puede enviarte un poco, o puedes comprar una pequeña cantidad en un exchange de criptomonedas o intercambiar dentro de la app.</string>
+    <!-- ZC-2334 (W-206): borrador (W-171.3). El mismo texto sin el intercambio en la app (build de Google Play). -->
+    <string name="onboarding_what_is_zec_body_no_swap">ZEC es la moneda de la blockchain de Zcash, la tecnología que impulsa ZCHAT.\n\nPuedes chatear GRATIS a través de relays de Nostr, que no pueden leer tus mensajes; no necesitas ZEC. ZEC solo hace falta para los mensajes Shielded, que viajan dentro de transacciones de Zcash (el modo más privado) y cuestan al menos 0,00017 ZEC cada uno.\n\nPara añadir ZEC, un amigo puede enviarte un poco, o puedes comprar una pequeña cantidad en un exchange de criptomonedas.</string>
 </resources>

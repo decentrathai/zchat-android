@@ -100,6 +100,13 @@ private fun ResetZashiContent(
             style = ZashiTypography.textSm,
             color = ZashiColors.Text.textTertiary,
         )
+        Spacer(12.dp)
+        // ZC-2558: AI chats and pictures are not restored on another phone.
+        Text(
+            text = stringResource(R.string.delete_wallet_ai_not_restored),
+            style = ZashiTypography.textSm,
+            color = ZashiColors.Text.textTertiary,
+        )
         Spacer(24.dp)
         Spacer(1f)
         CheckboxCard(state.checkboxState)

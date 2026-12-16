@@ -2,7 +2,6 @@ package co.electriccoin.zcash.ui.screen.onboarding
 
 import co.electriccoin.zcash.ui.BuildConfig
 import co.electriccoin.zcash.ui.screen.chat.datasource.TeamContactMigration
-import java.security.MessageDigest
 
 object ZchatTeamConstants {
     /**
@@ -31,17 +30,11 @@ object ZchatTeamConstants {
         oldTeamSha256: String = OLD_TEAM_ADDRESS_SHA256,
     ): Boolean = matchesTeamAddress(address, teamAddress) || isOldTeamAddress(address, oldTeamSha256)
 
-    /** Pure: sha256 of [address] trimmed and lower-cased is [oldTeamSha256]; a blank [address] never matches. */
+    /** Pure: the old Team by its hash; one matcher with the contact rename ([TeamContactMigration.isOldTeamAddress]). */
     fun isOldTeamAddress(
         address: String,
         oldTeamSha256: String = OLD_TEAM_ADDRESS_SHA256,
-    ): Boolean = address.isNotBlank() && sha256(address.trim().lowercase()) == oldTeamSha256
-
-    private fun sha256(text: String): String =
-        MessageDigest
-            .getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+    ): Boolean = TeamContactMigration.isOldTeamAddress(address, oldTeamSha256)
 
     /** Pure: [address] is [teamAddress], ignoring case and surrounding spaces; a blank [teamAddress] matches nothing. */
     fun matchesTeamAddress(

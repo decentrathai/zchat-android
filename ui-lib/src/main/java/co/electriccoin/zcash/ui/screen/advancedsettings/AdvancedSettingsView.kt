@@ -233,11 +233,6 @@ private fun AdvancedSettingsPreview() =
                                 title = stringRes(R.string.advanced_settings_currency_conversion),
                                 bigIcon = imageRes(R.drawable.ic_advanced_settings_currency_conversion),
                                 onClick = {}
-                            ),
-                            ListItemState(
-                                title = stringRes(R.string.advanced_settings_crash_reporting),
-                                bigIcon = imageRes(R.drawable.ic_advanced_settings_crash_reporting),
-                                onClick = {}
                             )
                         ),
                     deleteButton =

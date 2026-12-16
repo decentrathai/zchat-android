@@ -838,6 +838,22 @@ fun ScanCameraView(
             }
         }
 
+        // ZC-2266: a sheet over the scanner (a dialog destination) pauses this screen and the scanner stays
+        // composed. Re-arm the latches only when the screen resumes, after the sheet is dismissed: re-arming while
+        // the sheet shows would let the code still in frame open the sheet again at once.
+        androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+            val observer =
+                androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && scanResultState.value != null) {
+                        Twig.debug { "Scanner resumed after a scan - resetting scan latch" }
+                        analyzerRef.value?.resetScanLatch()
+                        scanResultState.value = null
+                    }
+                }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
         // Handle scan result
         scanResultState.value?.let { result ->
             LaunchedEffect(result) {

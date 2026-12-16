@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ZC-2104: shown instead of the built-in updater's entries (update-required bar, About, chat-list menu) when a store
+  (F-Droid, IzzyOnDroid, others) installed ZChat; that store delivers the updates (W-167.2).
+-->
+<resources>
+    <string name="update_from_store_line">Updates come from the app store you installed ZChat from.</string>
+</resources>

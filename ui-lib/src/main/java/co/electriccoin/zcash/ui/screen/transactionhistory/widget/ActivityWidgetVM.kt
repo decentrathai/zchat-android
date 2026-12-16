@@ -66,18 +66,17 @@ class ActivityWidgetVM(
                                         onClick = ::onSeeAllTransactionsClick
                                     )
                             ),
+                        // ZC-2800: in-progress swaps stay on home (at most two), the newest others fill to five.
                         transactions =
-                            activities
-                                .take(MAX_TRANSACTION_COUNT)
-                                .map { transaction ->
-                                    activityMapper.createTransactionState(
-                                        data = transaction,
-                                        restoreTimestamp = restoreTimestampDataSource.getOrCreate(),
-                                        onTransactionClick = ::onTransactionClick,
-                                        onSwapClick = ::onSwapClick,
-                                        onDisplayed = ::onActivityDisplayed
-                                    )
-                                }
+                            HomeActivitySelection.select(activities).map { transaction ->
+                                activityMapper.createTransactionState(
+                                    data = transaction,
+                                    restoreTimestamp = restoreTimestampDataSource.getOrCreate(),
+                                    onTransactionClick = ::onTransactionClick,
+                                    onSwapClick = ::onSwapClick,
+                                    onDisplayed = ::onActivityDisplayed
+                                )
+                            }
                     )
             }
         }.stateIn(
@@ -100,5 +99,3 @@ class ActivityWidgetVM(
 
     private fun onRequestZecClick() = viewModelScope.launch { navigateToRequestShielded() }
 }
-
-private const val MAX_TRANSACTION_COUNT = 5

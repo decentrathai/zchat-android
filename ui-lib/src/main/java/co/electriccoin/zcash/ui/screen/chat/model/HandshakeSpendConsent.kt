@@ -185,6 +185,13 @@ object HandshakePaidRecord {
         identity: String,
     ): Boolean = record != null && parse(record, identity) != null
 
+    /** ZC-2824 — when [record] was stamped, whatever key it names; null for no record or one that cannot be read. */
+    fun stampedAtMillis(record: String?): Long? {
+        val cut = record?.lastIndexOf('|') ?: return null
+        if (cut <= 0) return null
+        return record.substring(cut + 1).toLongOrNull()
+    }
+
     private fun parse(
         record: String,
         identity: String,

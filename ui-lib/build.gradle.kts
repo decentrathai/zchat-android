@@ -52,7 +52,6 @@ android {
                     "src/main/res/ui/common",
                     "src/main/res/ui/contact",
                     "src/main/res/ui/connect_keystone",
-                    "src/main/res/ui/crash_reporting_opt_in",
                     "src/main/res/ui/delete_wallet",
                     "src/main/res/ui/export_data",
                     "src/main/res/ui/error",
@@ -187,6 +186,8 @@ android {
             // route other than Play. The in-app APK updater is therefore compiled OUT of every
             // store build, and REQUEST_INSTALL_PACKAGES is declared only in the foss manifest.
             buildConfigField("boolean", "IS_SELF_UPDATE_ENABLED", "false")
+            // ZC-2282 (owner W-206): the Google Play build hides Swap and NEAR Pay on every install.
+            buildConfigField("boolean", "IS_PLAY_BUILD", "true")
         }
 
         create(DistributionDimension.FOSS.value) {
@@ -194,13 +195,16 @@ android {
             // Sideloaded builds are distributed as a signed APK from GitHub, so they keep the
             // in-app updater: it is the only way a sideloading user learns about a new release.
             buildConfigField("boolean", "IS_SELF_UPDATE_ENABLED", "true")
+            // ZC-2282 (owner W-206): sideloaded builds keep Swap and NEAR Pay.
+            buildConfigField("boolean", "IS_PLAY_BUILD", "false")
         }
     }
 }
 
 // ZC-1268 (W-112): ZChat's own NEAR Intents account that receives the swap app fee. Read from the untracked
-// local.properties (key ZCHAT_SWAP_FEE_ACCOUNT) or the environment variable of the same name; never written into
-// source. ZC-1367: the value is validated whole, never rewritten: a 64-hex implicit account or a dotted NEAR name
+// local.properties (key ZCHAT_SWAP_FEE_ACCOUNT) or the environment variable of the same name, else (ZC-2058, W-167.3)
+// from the value committed in gradle.properties. ZC-1367: the value is validated whole, never rewritten: a 64-hex
+// implicit account or a dotted NEAR name
 // (lowercase letters and digits, single _ or - inside a part, 2 to 64 characters); anything else fails the build.
 // Empty means the app sends no app fee (SwapFeeAccount); a release task refuses to build without it.
 val zchatSwapFeeAccountRule =
@@ -217,8 +221,13 @@ val zchatSwapFeeAccount: String =
             } else {
                 null
             }
-        (fromLocal ?: System.getenv("ZCHAT_SWAP_FEE_ACCOUNT"))
-            .orEmpty()
+        // ZC-2058 (W-167.3): the committed value in gradle.properties is the last fallback, so a clean clone (F-Droid,
+        // IzzyOnDroid, CI) builds a release; local.properties and the environment still override it.
+        (
+            fromLocal
+                ?: System.getenv("ZCHAT_SWAP_FEE_ACCOUNT")
+                ?: project.findProperty("ZCHAT_SWAP_FEE_ACCOUNT")?.toString()
+        ).orEmpty()
             .trim()
     }.also { account ->
         if (account.isNotEmpty() && (account.length !in 2..64 || !zchatSwapFeeAccountRule.matches(account))) {
@@ -229,11 +238,20 @@ val zchatSwapFeeAccount: String =
         }
     }
 
+// ZC-2073: the swap proxy's base URL, validated whole: https, a host, an optional path, no query and no trailing slash.
+val zchatSwapProxyUrl: String =
+    (project.findProperty("ZCHAT_SWAP_PROXY_URL") as String?).orEmpty().trim().also { url ->
+        if (!Regex("""https://[a-z0-9.-]+(/[A-Za-z0-9._~-]+)*""").matches(url)) {
+            throw GradleException("ZCHAT_SWAP_PROXY_URL must be an https URL without a query or trailing slash")
+        }
+    }
+
 gradle.taskGraph.whenReady {
     val releaseTask = allTasks.any { it.project == project && it.name.contains("Release") }
     if (releaseTask && zchatSwapFeeAccount.isEmpty()) {
         throw GradleException(
-            "ZCHAT_SWAP_FEE_ACCOUNT is not set: add it to local.properties or the environment for a release build"
+            "ZCHAT_SWAP_FEE_ACCOUNT is not set: gradle.properties holds it (ZC-2058); local.properties or the " +
+                "environment may override it"
         )
     }
 }
@@ -248,6 +266,15 @@ androidComponents {
                 comment = "ZChat's NEAR Intents account for the swap app fee (empty: no app fee is sent)"
             )
         )
+        // ZC-2073: ZChat's swap proxy (gradle.properties ZCHAT_SWAP_PROXY_URL); the server adds ZChat's 1Click key.
+        variant.buildConfigFields.put(
+            "ZCHAT_SWAP_PROXY_URL",
+            BuildConfigField(
+                type = "String",
+                value = "\"$zchatSwapProxyUrl\"",
+                comment = "ZChat's swap proxy for 1Click quote, deposit submit and status"
+            )
+        )
         // Configure SecureScreen for protecting screens with sensitive data in runtime
         variant.buildConfigFields.put(
             "IS_SECURE_SCREEN_ENABLED",
@@ -255,14 +282,6 @@ androidComponents {
                 type = "boolean",
                 value = project.property("IS_SECURE_SCREEN_PROTECTION_ACTIVE").toString(),
                 comment = "Whether is the SecureScreen sensitive data protection enabled"
-            )
-        )
-        variant.buildConfigFields.put(
-            "ZCASH_FLEXA_KEY",
-            BuildConfigField(
-                type = "String",
-                value = "\"${project.property("ZCASH_FLEXA_KEY")?.toString().orEmpty()}\"",
-                comment = "Publishable key of the Flexa integration"
             )
         )
         variant.buildConfigFields.put(
@@ -305,7 +324,6 @@ dependencies {
     implementation(libs.kotlinx.datetime)
     implementation(libs.kotlinx.immutable)
     implementation(libs.kotlinx.serializable.json)
-    "storeImplementation"(libs.mlkit.scanning)
     api(libs.zcash.sdk)
     implementation(libs.zcash.sdk.incubator)
     implementation(libs.zcash.bip39)
@@ -318,9 +336,6 @@ dependencies {
     // Stream's repackaged AOSP WebRTC — voice + video peer connections, STUN/TURN, DTLS-SRTP.
     // Pulls in libjingle_peerconnection_so.so for armeabi-v7a/arm64-v8a/x86_64 (~28 MB).
     implementation("io.getstream:stream-webrtc-android:1.3.8")
-
-    api(libs.flexa.core)
-    api(libs.flexa.spend)
 
     implementation(projects.buildInfoLib)
     implementation(projects.configurationApiLib)

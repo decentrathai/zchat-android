@@ -22,12 +22,12 @@ import co.electriccoin.zcash.ui.common.provider.ActivityProvider
 import co.electriccoin.zcash.ui.common.provider.CrashReportingStorageProvider
 import co.electriccoin.zcash.ui.common.provider.SynchronizerProvider
 import co.electriccoin.zcash.ui.common.repository.ApplicationStateRepository
-import co.electriccoin.zcash.ui.common.repository.FlexaRepository
 import co.electriccoin.zcash.ui.common.repository.HomeMessageCacheRepository
 import co.electriccoin.zcash.ui.common.repository.WalletSnapshotRepository
 import co.electriccoin.zcash.ui.common.tex.TexSendMonitor
 import co.electriccoin.zcash.ui.screen.ai.AiAccountAccess
 import co.electriccoin.zcash.ui.screen.ai.AiPreferences
+import co.electriccoin.zcash.ui.screen.chat.CameraCaptureFiles
 import co.electriccoin.zcash.ui.screen.chat.util.DestroyWipe
 import co.electriccoin.zcash.ui.screen.chat.util.ResetWipe
 import co.electriccoin.zcash.ui.screen.error.ErrorArgs
@@ -42,7 +42,6 @@ import org.koin.core.context.startKoin
 import org.koin.core.parameter.parametersOf
 
 class ZcashApplication : CoroutineApplication() {
-    private val flexaRepository by inject<FlexaRepository>()
     private val getAvailableCrashReporters: CrashReportersProvider by inject()
     private val homeMessageCacheRepository: HomeMessageCacheRepository by inject()
     private val walletSnapshotRepository: WalletSnapshotRepository by inject()
@@ -94,7 +93,6 @@ class ZcashApplication : CoroutineApplication() {
         // mode is configured to ensure none of that IO happens on the main thread
         configureAnalytics()
 
-        flexaRepository.init()
         homeMessageCacheRepository.init()
         walletSnapshotRepository.init()
         applicationStateRepository.init()
@@ -102,6 +100,10 @@ class ZcashApplication : CoroutineApplication() {
         observeForegroundForNostrInbox()
         observeForegroundForAiAccount()
         get<TexSendMonitor>().startForProcess() // F3 (fix-all 2.13.0): the TEX checker and its automatic recovery.
+        // ZC-2801: camera_* captures an earlier run left in the cache (raw camera files with their EXIF) are removed.
+        applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { CameraCaptureFiles.deleteStale(cacheDir) }
+        }
     }
 
     /**

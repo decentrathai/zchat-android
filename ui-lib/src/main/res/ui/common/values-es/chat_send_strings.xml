@@ -7,11 +7,25 @@
     <string name="chat_send_payment_unconfirmed">Pago enviado a la red — aún no confirmado; revisa tus transacciones</string>
     <string name="chat_send_reaction_unconfirmed">Reacción enviada a la red — aún no confirmada</string>
     <string name="chat_send_retry_mode_changed">Mantén el modo original del chat y acepta su costo por mensaje antes de volver a intentarlo.</string>
+    <!-- ZC-2804: borrador del agente para la revisión. -->
+    <string name="chat_send_mode_stopped_nothing_paid">No enviado — no se pagó nada. Este chat cambió de modo: envíalo otra vez como un mensaje nuevo (gratis por los relays) y luego borra esta fila.</string>
     <string name="chat_send_retry_storage_failed">No se pudo terminar de registrar este reintento. Tu mensaje se conserva; revisa su estado antes de volver a intentarlo.</string>
     <string name="chat_send_retry_already_claimed">Este mensaje ya se está gestionando en otra pantalla de chat.</string>
     <string name="chat_send_payment_request_not_connected">Solicitud de pago no enviada — sin conexión. Toca Reintentar cuando el chat se vuelva a conectar.</string>
     <string name="chat_send_waiting_for_block">Aún no se ha enviado — esperando a que se confirmen tus fondos. Se volverá a intentar después del próximo bloque.</string>
     <string name="chat_send_sapling_crossing">Este envío se pagaría desde tu saldo Sapling hacia otro pool, lo que hace público el monto en la cadena. No se envió nada. Envía un monto que tu saldo Ironwood pueda cubrir.</string>
+    <!-- ZC-4069 (NU8, ZIP 219): a payment into the old Sapling pool from other funds was refused; nothing was sent or paid. Agent draft: native review pending -->
+    <string name="chat_send_sapling_deposit">No se envió. No se pagó nada: a partir de la actualización de Zcash de diciembre de 2026, ZChat no puede pagar al antiguo pool Sapling desde tus otros fondos. Pide una dirección actual.</string>
+    <!-- ZC-4069 review round 2: only the change would land in the old Sapling pool (no payment into it); nothing was sent or paid. Agent draft: native review pending -->
+    <string name="chat_send_sapling_deposit_change">No se envió. No se pagó nada: a partir de la actualización de Zcash de diciembre de 2026, ZChat no puede preparar este pago con tus fondos. Prueba con un importe menor o pide una dirección actual.</string>
+    <!-- ZC-4069 (GPT r2 item 3, Fable F2 final round): an automatic chat-setup step to this contact (%1$s: its name) was refused as a payment into the old Sapling pool; a toast, money clause first; only this step paid nothing. Agent draft: native review pending -->
+    <string name="chat_send_sapling_step_refused">%1$s: paso no enviado, no se pagó nada. Zcash impide pagar al antiguo pool Sapling.</string>
+    <!-- ZC-4069 (Fable F3 final round): the same, when only the change would land in the old Sapling pool; no amount advice (the user chose none), wait for funds to confirm. Agent draft: native review pending -->
+    <string name="chat_send_sapling_step_refused_change">%1$s: paso no enviado, no se pagó nada. Zcash lo impide; reinténtalo al confirmarse tus fondos.</string>
+    <!-- ZC-4069 (Fable nit N4 final round): a group step (a group accept or key grant) to this member (%1$s: the name) was refused as a payment into the old Sapling pool. Agent draft: native review pending -->
+    <string name="chat_send_sapling_group_step_refused">%1$s: paso del grupo no enviado, no se pagó nada. Zcash impide pagar al antiguo pool Sapling.</string>
+    <!-- ZC-4069 (Fable nit N4 final round): the same group step, when only the change would land in the old Sapling pool. Agent draft: native review pending -->
+    <string name="chat_send_sapling_group_step_refused_change">%1$s: paso del grupo no enviado, no se pagó nada. Zcash lo impide; reinténtalo al confirmarse tus fondos.</string>
     <!-- R2-7 (c) -->
     <string name="chat_send_insufficient_balance">Saldo insuficiente para un mensaje Shielded, que cuesta al menos 0,00017 ZEC. Añade ZEC e inténtalo de nuevo. Los chats Open son gratis, pero solo con un contacto cuya clave de chat tengas (⋮ → Modo de conversación).</string>
     <!-- ZC-1417: borrador del agente para la revisión. %1$s = ZEC que se puede gastar ahora, %2$s = ZEC que necesita el mensaje. -->
@@ -26,6 +40,22 @@
     <string name="chat_send_failed_short_setup_paid">No enviado — la configuración de este chat ya salió, pero este mensaje no: tu billetera no tiene ahora suficiente ZEC disponible para pagarlo. Toca Reintentar cuando tu saldo lo cubra.</string>
     <!-- ZC-1338, ZC-1363 (borrador para revisión nativa): Aceptar tocado mientras los fondos se confirman; un aviso breve, una frase de menos de 80 caracteres. -->
     <string name="chat_send_kex_answer_waits_for_funds">Aún no se pagó nada; tu Aceptar se envía solo cuando tu ZEC se confirme.</string>
+    <!-- ZC-2802, ZC-2803: why an Accept tap on a chat request sent nothing. -->
+    <string name="chat_send_accept_request_not_waiting">Esta solicitud de chat ya no espera tu Aceptar, así que no se envió ni se pagó nada con este toque.</string>
+    <string name="chat_send_accept_request_key_replaced">La clave de tu contacto cambió después de que llegara esta solicitud, así que no se envió ni se pagó nada. Revisa el chat antes de aceptar de nuevo.</string>
+    <string name="chat_send_accept_address_loading">La dirección de tu billetera aún se está cargando, así que no se envió ni se pagó nada. Toca Aceptar de nuevo en un momento.</string>
+    <string name="chat_send_accept_no_key_pair">Este teléfono ya no tiene sus claves de chat para este contacto, así que no se puede enviar una respuesta. No se pagó nada.</string>
+    <string name="chat_send_accept_answer_being_sent">Tu respuesta a esta solicitud de chat ya se está enviando. Este toque no paga nada más.</string>
+    <!-- ZC-2823: the request banner's Accept line (in flight; may have been sent; last resorts). -->
+    <string name="chat_send_accept_answer_being_sent_line">Tu respuesta se está enviando.</string>
+    <string name="chat_send_accept_answer_may_have_been_sent">Puede que tu respuesta ya se haya enviado; se está comprobando. Espera antes de volver a tocar Aceptar.</string>
+    <string name="chat_send_accept_not_sent_try_again">Con este toque no se envió ni se pagó nada. Toca Aceptar para intentarlo de nuevo.</string>
+    <string name="chat_send_accept_answer_unfinished">No se pudo terminar tu respuesta. Revisa el chat antes de volver a tocar Aceptar.</string>
+    <string name="chat_send_accept_answered_by_our_kex">Tu propio intercambio de claves con este contacto responde a esta solicitud, así que este toque no envió ni pagó nada.</string>
+    <!-- ZC-2802: Accept stopped at the funds gate. %1$s = what answering costs in ZEC (the price the handshake question quotes), %2$s = ZEC that can be spent now. -->
+    <string name="chat_send_accept_funds_add">No se envió ni se pagó nada: responder a esta solicitud de chat cuesta %1$s ZEC y ahora se pueden gastar %2$s ZEC. Añade ZEC y toca Aceptar de nuevo.</string>
+    <!-- ZC-2802: the same, while Ironwood ZEC is still confirming. %1$s = what answering costs in ZEC, %2$s = ZEC that can be spent now. -->
+    <string name="chat_send_accept_funds_confirming">No se envió ni se pagó nada: responder a esta solicitud de chat cuesta %1$s ZEC y ahora se pueden gastar %2$s ZEC; hay más ZEC confirmándose. Toca Aceptar de nuevo cuando tu saldo lo cubra.</string>
     <!-- ZC-1363 (borrador para revisión nativa): la línea del chat mientras ese Aceptar espera. %1$d = confirmaciones hasta ahora, %2$d = confirmaciones necesarias, %3$d = minutos que faltan, aproximados. -->
     <string name="chat_accept_waits_for_funds_banner">Tu ZEC se está confirmando: %1$d de %2$d, unos %3$d min. Aún no se pagó nada. Tu Aceptar se envía solo cuando se pueda gastar, mientras ZChat esté abierto.</string>
     <!-- ZC-1339: the unknown-sender banner, one body per reason. -->
@@ -39,6 +69,14 @@
     <string name="chat_send_failed_other_account_accepted">No enviado — otra cuenta aceptó el precio de este mensaje. No se pagó nada. Toca Reintentar para volver a intentarlo.</string>
     <string name="chat_send_failed_waited_too_long">No enviado — este mensaje esperó demasiado para salir. Toca Reintentar para volver a intentarlo.</string>
     <string name="chat_send_failed_above_accepted_price">No enviado — ahora costaría más que el precio que aceptaste. Toca Reintentar para enviarlo al precio actual.</string>
+    <!-- ZC-1274 (borrador para revisión nativa): un segundo mensaje en la cadena mientras el primer contacto en una transacción no ha terminado. Sin argumentos. -->
+    <string name="chat_send_bundle_hold_not_gone_yet">Tu primer mensaje a este contacto aún no ha salido. Envía este después; no se pagó nada por este.</string>
+    <string name="chat_send_bundle_hold_retry_or_delete">Tu primer mensaje a este contacto no se envió. Toca Reintentar en él o elimínalo primero; no se pagó nada por este.</string>
+    <string name="chat_send_bundle_hold_still_going_out">Tu primer mensaje a este contacto aún está saliendo. Envía este cuando haya llegado; no se pagó nada por este.</string>
+    <string name="chat_send_bundle_hold_still_being_checked">Tu primer mensaje a este contacto aún se está comprobando, hasta una hora más o menos. No se pagó nada por este.</string>
+    <string name="chat_send_bundle_hold_deleted_still_checked">Un mensaje que eliminaste aún se está comprobando, hasta una hora más o menos; no se vuelve a pagar nada por él.</string>
+    <!-- ZC-1274 (borrador): un primer contacto en una transacción que esperaba y cuyo plan cambió antes de salir. Sin argumentos. -->
+    <string name="chat_send_failed_bundle_plan_changed">No enviado: lo que este primer mensaje necesita para salir cambió mientras esperaba, y no se pagó nada. Toca Reintentar para ver su precio ahora.</string>
     <string name="chat_send_failed_kex_above_price">No enviado — el mensaje de configuración de este chat cuesta ahora más que el precio habitual. No se pagó nada. Toca Reintentar para volver a intentarlo.</string>
     <string name="chat_send_failed_no_relay">No enviado — ningún relay lo aceptó. Revisa tu conexión a internet y luego toca Reintentar.</string>
     <string name="chat_send_failed_only_public_relay">Sin confirmar: solo lo aceptó un relay público, y los contactos con ZChat 2.12.4 o anterior no leen ese relay. Toca Reintentar.</string>
@@ -54,6 +92,10 @@
     <string name="chat_payment_price_changed">No enviado: el precio cambió antes de salir. No se pagó nada. Ábrelo de nuevo para ver el nuevo precio.</string>
     <!-- Round 8 P3: Pay in a chat with no real address; the request bubble and the refusal notice. -->
     <string name="chat_request_cannot_pay">No se puede pagar: se desconoce la dirección del remitente.</string>
+    <!-- ZC-2820: borrador de agente (revisión pendiente). -->
+    <string name="chat_request_ambiguous_id">No se puede pagar: dos solicitudes comparten este identificador. Pide al remitente que envíe la solicitud de nuevo.</string>
+    <!-- ZC-2820: borrador de agente (revisión pendiente). -->
+    <string name="chat_send_retry_ambiguous_id">No se puede reintentar: otro mensaje comparte este identificador. Envíalo de nuevo como un mensaje nuevo.</string>
     <string name="chat_delete_message_title">¿Eliminar el mensaje?</string>
     <string name="chat_delete_message_body">Esto oculta el mensaje de tu chat. La transacción sigue en la cadena de bloques de Zcash y volverá a aparecer si restauras desde la frase de recuperación.</string>
     <string name="chat_delete_message_body_not_sent">Esto quita el mensaje de tu chat. No se envió, así que no se hizo ninguna transacción de Zcash para él.</string>
@@ -221,6 +263,9 @@
     <!-- M2 (fix-all 2.13.0): agent draft for the native-speaker pass. -->
     <string name="chat_first_message_plan_unfundable">No enviado: tu billetera no puede pagar las dos transacciones de un primer mensaje (el intercambio de claves y luego el mensaje). No se pagó nada y tu texto sigue en el cuadro. Agrega ZEC e inténtalo de nuevo.</string>
     <string name="chat_first_message_plan_unfundable_row">No enviado: tu billetera no puede pagar las dos transacciones de un primer mensaje. No se pagó nada. Agrega ZEC y toca Reintentar.</string>
+    <!-- ZC-2984 (W-276): agent draft for the native-speaker pass. -->
+    <string name="chat_first_message_plan_shield_needed">No enviado: tu ZEC aún no está en Ironwood, y ZCHAT envía mensajes solo desde Ironwood. No se pagó nada y tu texto sigue en el cuadro. Blinda primero tus fondos (cuesta una comisión de red y queda público en la cadena una vez) y vuelve a intentarlo.</string>
+    <string name="chat_first_message_plan_shield_needed_row">No enviado: tu ZEC aún no está en Ironwood, y ZCHAT envía mensajes solo desde Ironwood. No se pagó nada. Blinda primero tus fondos (cuesta una comisión de red y queda público en la cadena una vez) y toca Reintentar.</string>
     <string name="chat_first_message_plan_unchecked">No enviado: ZChat no pudo comprobar que tu billetera pueda pagar las dos transacciones. No se pagó nada y tu texto sigue en el cuadro. Inténtalo de nuevo en un momento.</string>
     <string name="chat_first_message_plan_unchecked_row">No enviado: ZChat no pudo comprobar que tu billetera pueda pagar las dos transacciones. No se pagó nada. Toca Reintentar en un momento.</string>
     <!-- ZC-880 (T11): shown after an Open action completes its free part and skips an on-chain step. -->

@@ -12,7 +12,42 @@ directly impact users rather than highlighting other key architectural updates.*
 
 ## [Unreleased]
 
-## [2.13.0 (21300)] - 2026-09-22
+## [2.13.2 (21302)] - 2026-12-16
+
+### Cambiado:
+- Obligatoria para la actualización de la red de Zcash de diciembre de 2026 (NU8). La actualización empieza en el bloque 3.685.000, hacia el 17 de diciembre de 2026. ZChat usa ahora una biblioteca de Zcash actualizada que conoce las nuevas reglas, así que tus pagos y mensajes en la blockchain se aceptan tras la actualización. Después, ZChat 2.13.1 y anteriores no pueden enviar ZEC ni mensajes en la blockchain. Tu ZEC sigue en la blockchain. No desinstales ZChat: al desinstalar se borran tus chats.
+- Se rechazan los pagos al antiguo pool Sapling desde tus otros fondos. Desde esta actualización la red de Zcash ya no los acepta, así que ZChat detiene ese pago antes de enviar nada y dice No se envió, no se pagó nada. Si la dirección empieza por zs1 o solo puede recibir en Sapling, pide a tu contacto una dirección actual. Si solo el cambio volvería a Sapling, prueba con un importe menor. ZChat ya rechaza estos pagos antes de que empiece la actualización.
+- Los pasos automáticos de configuración avisan cuando se rechazan. Si ZChat no puede enviar un paso automático para un contacto o un grupo por este motivo de Sapling, un aviso corto nombra al contacto, dice que el paso no se envió y que no se pagó nada, y por qué.
+
+## [2.13.1 (21301)] - 2026-11-18
+
+### Añadido:
+- Mensajes y llamadas después de reiniciar. Si la sincronización en segundo plano está activada, ZChat vuelve a recibir mensajes Tunnel y Open y llamadas después de reiniciar el teléfono, sin que tengas que abrirlo.
+- Una notificación cuando la actualización es obligatoria. Si tu versión ya no puede enviar, ZChat te avisa con una notificación, no solo con la barra dentro de la app. El aviso desaparece cuando la red vuelve a aceptar tu versión.
+- Colgar desde la pantalla de bloqueo. Durante una llamada, la tarjeta de la llamada en la pantalla de bloqueo tiene un botón para colgar. Ahí no muestra el nombre de tu contacto.
+- Venice y NEAR Intents, por su nombre. La pestaña de IA muestra la insignia Built in Venice, y Swap nombra a NEAR Intents, el servicio que realiza los swaps.
+
+### Cambiado:
+- ¿Vienes de la 2.12.4 o anterior? Zcash actualizó su red este año y las versiones anteriores no pueden enviar en ella. Mantén ZChat abierto mientras se pone al día; hasta entonces tu saldo puede aparecer incompleto. No desinstales ZChat: al desinstalar se borran tus chats.
+- Las imágenes enviadas con Enviar archivo pierden sus datos ocultos. Una imagen JPEG, PNG o WebP enviada con Enviar archivo pierde su ubicación, los datos de la cámara y otros datos ocultos, igual que las fotos enviadas con Enviar imagen. Los formatos de imagen que ZChat no puede limpiar (HEIC, AVIF, TIFF, JPEG XL, PSD) no se envían con Enviar archivo; envíalos con Enviar imagen. Un archivo cuyo contenido no es el GIF, PDF, ZIP o M4A que dice ser no se envía, y un archivo .txt debe ser texto UTF-8. En ese caso ZChat dice No se envió y por qué. Una foto JPEG grande de la cámara enviada con Enviar archivo llega sin su capa Ultra HDR y sin el video de Foto con movimiento.
+- La prueba gratis de IA llega con la 2.13.1. Una cuenta de IA nueva abierta con esta versión puede recibir la prueba gratis mientras dure el presupuesto de pruebas de ese día. ZChat 2.13.0 y anteriores ya no reciben una prueba gratis nueva; se les pide actualizar ZChat.
+- Los swaps pasan por el servidor de ZChat. Las cotizaciones, los depósitos y las consultas de estado ahora van al servidor de ZChat, que los envía a NEAR Intents con la clave de socio propia de ZChat, sin tu dirección IP, y no guarda ningún registro de ellos. NEAR Intents sigue viendo cada swap: los activos, los montos y las direcciones.
+- ¿Instalaste ZChat desde una tienda de apps? Si lo instaló F-Droid, IzzyOnDroid u otra tienda, la tienda lo actualiza y el actualizador integrado queda apagado. Sus botones de actualización dicen: Las actualizaciones llegan desde la tienda de apps donde instalaste ZChat. Las copias de GitHub o zsend.xyz conservan el actualizador.
+- Actualizar desde la app. Antes de la descarga, ZChat te avisa de que Android puede pedirte que actives Instalar aplicaciones desconocidas para ZChat.
+- Más en español. La tarjeta de sincronización en segundo plano y los ajustes de notificaciones de chat aparecen en español en un teléfono en español.
+- Ya en ZChat: swaps entre ZEC y otros tokens a través de NEAR Intents (1Click), en la pestaña Wallet, con una comisión de ZChat del 0,5 % que se muestra en la cotización antes de confirmar; y un asistente de IA con modelos alojados por Venice que se paga con ZEC. Los mensajes a la IA no tienen cifrado de extremo a extremo: pasan por el servidor de ZChat hasta Venice.
+- Los problemas conocidos de esta versión están en las notas de la versión en GitHub (github.com/decentrathai/zchat-android/releases).
+
+### Corregido:
+- Las fotos pierden sus datos ocultos. Las fotos pequeñas enviadas con Enviar imagen conservaban su ubicación y los datos de la cámara; ahora esos datos se quitan. Las fotos más grandes ya se enviaban sin ellos.
+- Pagar y Permitir esperan 1 segundo. Las preguntas de precio y de permiso mantienen Pagar y Permitir desactivados durante 1 segundo después de abrirse, para que un segundo toque rápido no pague una pregunta que no has visto. Pagar paga solo el precio que está en la pantalla, para ese mensaje: si ZChat vuelve a preguntar con otro precio, el toque anterior no paga nada.
+- Cancelar en Nuevo chat no paga nada. Si cancelas el precio de un primer mensaje en Nuevo chat, no se paga nada por él más tarde, ni siquiera después de reiniciar. Si ZChat no puede guardar esa decisión en tu teléfono, no pregunta, no paga nada, conserva tu texto y te avisa.
+- No se paga nada por un mensaje que no se guardó. Si ZChat se cierra justo después de que tocas Pagar en un primer mensaje, no se paga nada por un mensaje que no se guardó en tu teléfono. Si ZChat no puede guardar un mensaje, queda como Error con Reintentar y conserva tu texto o archivo; no se paga nada y ZChat te avisa.
+- Reintentar después de cambiar de modo. Reintentar un mensaje que quedó como Error cuando el chat cambió de modo paga como máximo una vez, y no paga nada si borras ese mensaje mientras se envía.
+- Borrar un mensaje ya no lo paga. Si borras un primer mensaje mientras ZChat aún prepara su intercambio de claves, no se paga ni el intercambio de claves ni el mensaje.
+- Límites de inicio de sesión de la IA. Cuando se abren demasiadas cuentas nuevas de IA o hay demasiados intentos de inicio de sesión, el mensaje ya no dice que se debe a tu red.
+
+## [2.13.0 (21300)] - 2026-11-17
 
 ### Cambiado:
 - Por qué tenías que actualizar. Zcash actualizó su red dos veces este año (28 de julio y 6 de noviembre de 2026). Las versiones anteriores de ZChat no pueden enviar en ella ni ver lo que llega. Esta versión sí.

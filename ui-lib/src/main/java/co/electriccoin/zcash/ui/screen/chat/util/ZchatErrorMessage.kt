@@ -7,6 +7,7 @@ import co.electriccoin.zcash.ui.common.model.OrchardSealedException
 import co.electriccoin.zcash.ui.common.model.PublicCrossingException
 import co.electriccoin.zcash.ui.common.model.SaplingCrossingException
 import co.electriccoin.zcash.ui.common.model.UnreadableProposalException
+import co.electriccoin.zcash.ui.common.model.saplingDepositMessageOf
 import co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
 import co.electriccoin.zcash.ui.screen.chat.usecase.CreateChunkedMessageProposalUseCase
 import co.electriccoin.zcash.ui.screen.chat.usecase.MemoTooLongException
@@ -75,6 +76,9 @@ fun Throwable.toZchatUserMessage(fallback: String): String {
     if (causes.any { it is PublicCrossingException }) return PublicCrossingException.PUBLIC_CROSSING_MESSAGE
     // R2-2 (c): a Sapling-funded payment into another pool is refused for the same reason; say so by name.
     if (causes.any { it is SaplingCrossingException }) return SaplingCrossingException.SAPLING_CROSSING_MESSAGE
+    // ZC-4069: ZIP 219 (NU8) refusal of a payment into Sapling, ours or the SDK builder's; nothing was paid. Review round 2
+    // (Fable F3): also its sentence carried as text (a submit Failure's description in a cause-less rejection).
+    saplingDepositMessageOf(this)?.let { return it }
     // R4-6 (11): a proposal ZChat could not read is refused fail-closed. Select it by TYPE so it never
     // degrades to the generic retry prompt: no retry fixes it, and the user must learn nothing was sent.
     if (causes.any { it is UnreadableProposalException }) return UnreadableProposalException.UNREADABLE_PROPOSAL_MESSAGE
@@ -129,6 +133,8 @@ private fun classifyZchatErrorText(text: String): String? =
     when {
         // ZC-1417: the shortfall with the SDK's figures is shown as it was worded.
         ChatSendCopy.messageShortfallFigures(text) != null -> text
+        // ZC-4069 (GPT r2 item 3): a refused chat-setup step names its contact; shown as worded.
+        ChatSendCopy.saplingStepRefusedParts(text) != null -> text
 
         text.contains(NetworkUpgradeRequiredException.MESSAGE, ignoreCase = true) -> NetworkUpgradeRequiredException.MESSAGE
 

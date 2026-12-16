@@ -24,7 +24,6 @@ import co.electriccoin.zcash.ui.screen.onboarding.OnboardingGetZec
 import co.electriccoin.zcash.ui.screen.onboarding.TeamNostrKey
 import co.electriccoin.zcash.ui.screen.onboarding.ZchatTeamConstants
 import co.electriccoin.zcash.ui.screen.receive.ReceiveArgs
-import co.electriccoin.zcash.ui.screen.swap.SwapArgs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,10 +50,13 @@ class OnboardingGuideVM(
     private val zchatPreferences: ZchatPreferences,
     private val contactBook: ContactBook,
     private val context: Context,
-    // ZC-1458: the one swap entry, which starts the asset load before it opens the swap screen. Koin always passes
-    // it; null only where a test builds the screen without a swap path (the swap screen then opens without the load).
+    // ZC-1458: the one swap entry, which starts the asset load before it opens the swap screen. ZC-2282 (W-206): it
+    // also asks the swap gate, so the Google Play build opens no swap from here. Koin always passes it; null only where
+    // a test builds the screen without a swap path (then no In-App Swap option and nothing opens).
     private val navigateToSwap: NavigateToSwapUseCase? = null,
 ) : ViewModel() {
+    /** ZC-2282 (W-206): false in the Google Play build, which shows no "Use In-App Swap" option. */
+    val isSwapAvailable: Boolean = navigateToSwap?.isAvailable() == true
 
     // Bridge 3: the invite carries the chat identity (My Address), the address every chat message carries,
     // exactly as Invite Friend does. `account.unified.address` is the rotating Receive address: a friend who
@@ -224,7 +226,7 @@ class OnboardingGuideVM(
     /** Finish onboarding then jump to the in-app Swap flow. */
     fun completeOnboardingAndShowSwap() {
         completeOnboarding()
-        navigateToSwap?.invoke() ?: navigationRouter.forward(SwapArgs)
+        navigateToSwap?.invoke()
     }
 
     private companion object {

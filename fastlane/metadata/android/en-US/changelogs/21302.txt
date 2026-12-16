@@ -1,0 +1,4 @@
+2.13.2 - required update
+- Works after the Zcash network upgrade of 17 December 2026 (NU8). After it, 2.13.1 and older can't send ZEC or on-chain messages.
+- Payments into the old Sapling pool from other funds are refused before sending. Nothing is paid. Ask for a current address.
+- Known issues: release notes on GitHub.

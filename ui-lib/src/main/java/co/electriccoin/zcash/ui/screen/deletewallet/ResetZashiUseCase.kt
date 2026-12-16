@@ -11,7 +11,6 @@ import co.electriccoin.zcash.ui.common.repository.BiometricRepository
 import co.electriccoin.zcash.ui.common.repository.BiometricRequest
 import co.electriccoin.zcash.ui.common.repository.BiometricsCancelledException
 import co.electriccoin.zcash.ui.common.repository.BiometricsFailureException
-import co.electriccoin.zcash.ui.common.repository.FlexaRepository
 import co.electriccoin.zcash.ui.common.repository.HomeMessageCacheRepository
 import co.electriccoin.zcash.ui.common.repository.TransactionRepository
 import co.electriccoin.zcash.ui.common.tex.TexSendMonitor
@@ -75,7 +74,6 @@ class ResetZashiUseCase(
     private val addressBookKeyStorageProvider: AddressBookKeyStorageProvider,
     private val metadataKeyStorageProvider: MetadataKeyStorageProvider,
     private val encryptedPreferenceProvider: EncryptedPreferenceProvider,
-    private val flexaRepository: FlexaRepository,
     private val homeMessageCacheRepository: HomeMessageCacheRepository,
     private val transactionRepository: TransactionRepository,
     private val appRestarter: AppRestarter,
@@ -224,7 +222,7 @@ class ResetZashiUseCase(
         return ResetAnswer.STARTED
     }
 
-    /** S5: from here no start of the sync service is let through in this process; then the stops, the wake, Flexa. */
+    /** S5: from here no start of the sync service is let through in this process; then the stops and the wake. */
     @Suppress("TooGenericExceptionCaught")
     private fun stopEverything() {
         ResetWipe.holdForReset()
@@ -233,7 +231,6 @@ class ResetZashiUseCase(
             quietly("notifications") { DestroyWipe.stopTraces(context, onlyNotifications = true) }
             quietly("memory") { clearInMemoryData() }
             ResetWipe.armWake(context)
-            quietly("Flexa") { runBlocking { flexaRepository.disconnect() } }
         }
     }
 

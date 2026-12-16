@@ -14,7 +14,7 @@
     <string name="chat_menu_extra_security">Activar la seguridad extra (poscuántica)</string>
     <string name="chat_menu_conversation_mode">Modo de conversación: %1$s</string>
     <string name="chat_menu_reconnect_title">Reconectar (reenviar mi clave)</string>
-    <string name="chat_menu_reconnect_subtitle">Gratis si los relays llegan a tu contacto. Si no, se envía una transacción de enlace en la cadena que cuesta al menos 0,00017 ZEC. Si ya permitiste las transacciones de enlace, se paga sin otra pregunta; si no, no se paga nada hasta que aceptes. Puede que tu contacto tenga que actualizar ZChat.</string>
+    <string name="chat_menu_reconnect_subtitle">Gratis si los relays llegan a tu contacto. Si no, se envía una transacción de enlace en la cadena que cuesta al menos 0,00017 ZEC: ZChat te muestra el precio y te pregunta antes, aunque hayas permitido las transacciones de enlace. No se paga nada hasta que aceptes. Puede que tu contacto tenga que actualizar ZChat.</string>
     <string name="chat_menu_disappearing">Mensajes que desaparecen: %1$s</string>
     <string name="chat_menu_disappearing_off">Desactivados</string>
     <string name="chat_menu_reset_encryption">Restablecer el cifrado…</string>
@@ -57,7 +57,7 @@
     <string name="chat_mode_picker_apply">Aplicar</string>
     <string name="chat_mode_picker_cancel">Cancelar</string>
     <string name="chat_mode_picker_desc_vault">Cada mensaje va en la cadena y cuesta al menos 0,00017 ZEC. El modo más privado.</string>
-    <string name="chat_mode_picker_desc_tunnel">2–3 pagos en la cadena y luego mensajes y voz gratis por los relays de Nostr.</string>
+    <string name="chat_mode_picker_desc_tunnel">Hasta 2 pagos en la cadena y luego mensajes y voz gratis por los relays de Nostr.</string>
     <string name="chat_mode_picker_desc_open">Gratis por los relays de Nostr desde el mensaje n.º 1: los textos y las llamadas no cuestan ZEC. Necesita la clave de chat del contacto.</string>
     <string name="chat_mode_picker_open_needs_key">Primero necesitas la clave de chat de tu contacto: escanea o pega su código de contacto de ZCHAT, o cambia a Tunnel para intercambiarla (cuesta ZEC; un contacto con una versión antigua de ZChat no puede terminarlo hasta que actualice). Después Open estará disponible.</string>
 

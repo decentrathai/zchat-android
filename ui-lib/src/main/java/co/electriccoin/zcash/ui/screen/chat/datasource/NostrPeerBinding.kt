@@ -1,5 +1,6 @@
 package co.electriccoin.zcash.ui.screen.chat.datasource
 
+import co.electriccoin.zcash.ui.nostr.NostrChatBridge
 import co.electriccoin.zcash.ui.screen.chat.model.UnifiedAddressCheck
 
 /**
@@ -98,6 +99,18 @@ fun ZchatPreferences.bindPeerNostrKey(
     pubkeyHex: String,
     relayUrl: String?,
     mayTakeFromBrokenHolder: Boolean = false,
+): NostrBindOutcome =
+    bindPeerNostrKeyLocked(peerAddress, pubkeyHex, relayUrl, mayTakeFromBrokenHolder).also {
+        // ZC-2734: a key newly bound asks one relay redelivery, so a reply that came before the binding is delivered.
+        // ZC-2746: with this store, so the seen list's floor at the binding is noted.
+        if (it.result == NostrBindResult.BOUND) NostrChatBridge.noteRelayKeyBound(pubkeyHex, this)
+    }
+
+private fun ZchatPreferences.bindPeerNostrKeyLocked(
+    peerAddress: String,
+    pubkeyHex: String,
+    relayUrl: String?,
+    mayTakeFromBrokenHolder: Boolean,
 ): NostrBindOutcome =
     synchronized(this) {
         if (!NostrPeerBinding.isBindable(peerAddress)) return@synchronized NostrBindOutcome(NostrBindResult.INVALID_ADDRESS)

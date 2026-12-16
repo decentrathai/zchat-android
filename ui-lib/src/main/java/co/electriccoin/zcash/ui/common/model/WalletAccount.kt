@@ -83,15 +83,26 @@ sealed interface WalletAccount : Comparable<WalletAccount> {
     val isShieldedPending: Boolean
         get() = pendingShieldedBalance > Zatoshi(0)
 
-    @Suppress("MagicNumber")
+    /**
+     * W-276 (ZC-2984, ZC-2986): the ZIP 317 fee of shielding the transparent funds into one shielded output, 5,000 x
+     * max(2, UTXOs + 2): 15,000 for one UTXO. An estimate for before a proposal exists: [TransparentInfo.utxoCount] is
+     * one unless the count is known, and the SDK's shielding proposal decides the fee actually paid.
+     */
+    val shieldingFee: Zatoshi
+        get() = zip317ShieldingFee(transparent.utxoCount)
+
+    /** W-276: Shield is offered whenever the transparent amount is above its shielding fee. */
     val isShieldingAvailable: Boolean
-        get() = totalTransparentBalance > Zatoshi(100000L)
+        get() = totalTransparentBalance > shieldingFee
 
     val isAllShielded: Boolean
         get() {
             val isAllShielded = totalBalance == spendableShieldedBalance
+            // ZC-2985: transparent value too small to shield is dust only beside shielded funds; a wallet whose only
+            // value is transparent is never "all shielded".
             val isAllShieldedWithTransparentDustLeft =
                 totalBalance > spendableShieldedBalance &&
+                    totalShieldedBalance > Zatoshi(0) &&
                     spendableShieldedBalance == totalShieldedBalance &&
                     totalTransparentBalance > Zatoshi(0) &&
                     !isShieldingAvailable
@@ -241,8 +252,20 @@ data class UnifiedInfo(
 
 data class TransparentInfo(
     val address: WalletAddress.Transparent,
-    val balance: Zatoshi
+    val balance: Zatoshi,
+    /**
+     * W-276: how many UTXOs [balance] is held in, for the shielding fee estimate ([WalletAccount.shieldingFee]). The
+     * SDK's balance does not say, so it is one unless known; the shielding proposal's own fee is what is paid.
+     */
+    val utxoCount: Int = 1,
 )
+
+/** The shielded output of a shielding transaction: two padded actions of the Orchard protocol. */
+private const val SHIELDING_OUTPUT_ACTIONS = 2
+
+/** ZIP 317 fee of shielding [utxos] transparent outputs (one logical action each) into one shielded output. */
+fun zip317ShieldingFee(utxos: Int): Zatoshi =
+    Zatoshi(Zip317.conventionalFeeZatoshi(utxos.coerceAtLeast(1) + SHIELDING_OUTPUT_ACTIONS))
 
 data class SaplingInfo(
     val address: WalletAddress.Sapling,

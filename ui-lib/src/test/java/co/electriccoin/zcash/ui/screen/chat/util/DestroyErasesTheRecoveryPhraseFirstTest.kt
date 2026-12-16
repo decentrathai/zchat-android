@@ -94,14 +94,14 @@ class DestroyErasesTheRecoveryPhraseFirstTest {
         }
 
     @Test
-    fun `the encrypted settings are cleared before the standard ones, both before the chat stores, all before Flexa`() =
+    fun `the encrypted settings are cleared before the standard ones, both before the chat stores`() =
         FakePhone().use { phone ->
             phone.seedEverything()
 
             phone.destroy()
 
             val events = phone.events
-            val order = listOf(phraseDelete, "encrypted.clear", "standard.clear", "stopService", "clearAll", "flexa.disconnect")
+            val order = listOf(phraseDelete, "encrypted.clear", "standard.clear", "stopService", "clearAll")
             val at = order.map { events.indexOf(it) }
             assertTrue("each of $order happens; found at $at; events=$events", at.all { it >= 0 })
             assertEquals("the order of the clears; events=$events", at.sorted(), at)
@@ -129,10 +129,10 @@ class DestroyErasesTheRecoveryPhraseFirstTest {
         }
 
     @Test(timeout = 120_000)
-    fun `settings, chat stores and Flexa that never answer cannot hold the wipe`() =
+    fun `settings, background work and chat stores that never answer cannot hold the wipe`() =
         FakePhone().use { phone ->
             phone.seedEverything()
-            phone.hangAt += listOf("encrypted.clear", "standard.clear", "clearAll", "flexa.disconnect")
+            phone.hangAt += listOf("encrypted.clear", "standard.clear", "stopService", "clearAll")
 
             phone.destroy()
 
@@ -141,10 +141,52 @@ class DestroyErasesTheRecoveryPhraseFirstTest {
             val waits = phone.waits.toMap()
             assertEquals("the encrypted settings: 2 s; waits=${phone.waits}", 2_000L, waits["zchat-destroy-W6-encrypted-settings"])
             assertEquals("the standard settings: 2 s", 2_000L, waits["zchat-destroy-W6-standard-settings"])
-            assertEquals("the chat stores: 5 s", 5_000L, waits["zchat-destroy-W8-chat-stores"])
-            assertEquals("Flexa: what is left of the shared 10 s", 1_000L, waits["zchat-destroy-W9-flexa"])
-            assertEquals("exactly these four waits ran out: ${phone.waits}", 4, phone.waits.size)
+            assertEquals("the background work and traces: 2 s", 2_000L, waits["zchat-destroy-W7-traces"])
+            assertEquals("the chat stores: what is left of the shared 10 s", 4_000L, waits["zchat-destroy-W8-chat-stores"])
+            assertEquals("the final pass stops the service again: 2 s", 2_000L, waits["zchat-destroy-W11-traces"])
+            assertEquals("exactly these five waits ran out: ${phone.waits}", 5, phone.waits.size)
         }
+
+    // The pre-ZC-2200 scenario without its Flexa step: only the settings and the chat stores hang, so W8 has more
+    // left of the shared 10 s (6 s) than its own limit and is held to LIMIT_CHAT_STORES_MS, 5 s.
+    @Test(timeout = 120_000)
+    fun `settings and chat stores that never answer - each waits its own limit, the chat stores 5 s`() =
+        FakePhone().use { phone ->
+            phone.seedEverything()
+            phone.hangAt += listOf("encrypted.clear", "standard.clear", "clearAll")
+
+            phone.destroy()
+
+            assertEquals(leftAfterAWipe, phone.files())
+            assertTrue("the process end is requested", phone.processEndRequested)
+            val waits = phone.waits.toMap()
+            assertEquals("the encrypted settings: 2 s; waits=${phone.waits}", 2_000L, waits["zchat-destroy-W6-encrypted-settings"])
+            assertEquals("the standard settings: 2 s; waits=${phone.waits}", 2_000L, waits["zchat-destroy-W6-standard-settings"])
+            assertEquals("the chat stores: their own limit of 5 s; waits=${phone.waits}", 5_000L, waits["zchat-destroy-W8-chat-stores"])
+            assertEquals("exactly these three waits ran out: ${phone.waits}", 3, phone.waits.size)
+        }
+
+    // W9 cannot be reached by FakePhone (its synchronizer provider holds no synchronizer, and an SdkSynchronizer cannot
+    // be stood in for), so its bound is pinned in the source: the close runs inside step( with what is left of the
+    // shared W6-W9 limit, never bare on the wipe's thread (closeFlow().first() can suspend for ever).
+    @Test
+    fun `W9 - the synchronizer's close runs through step with what is left of the shared limit`() {
+        val wipe = DestroySources.block(DestroySources.code(DestroySources.MANAGER), "private suspend fun performFullWipe()")
+        assertTrue("fixture: performFullWipe in DestroyManager.kt", wipe != null)
+        assertTrue(
+            "the shared W6-W9 limit starts as LIMIT_MEMORY_STEPS_MS in `left`",
+            Regex("""var\s+left\s*=\s*LIMIT_MEMORY_STEPS_MS""").containsMatchIn(wipe!!)
+        )
+        val call = Regex("""step\(\s*"zchat-destroy-W9-synchronizer"\s*,\s*left\s*,\s*left\s*\)\s*\{""").find(wipe)
+        assertTrue("W9 is step(\"zchat-destroy-W9-synchronizer\", left, left) { … }", call != null)
+        val body = DestroySources.block(wipe.substring(call!!.range.first), "step(").orEmpty()
+        assertTrue("the synchronizer's close (closeFlow) is inside W9's step block: $body", "closeFlow()" in body)
+        assertEquals(
+            "closeFlow( is named once in performFullWipe, inside W9's step",
+            1,
+            Regex("""closeFlow\(""").findAll(wipe).count()
+        )
+    }
 
     @Test(timeout = 120_000)
     fun `nothing that talks to Android can hold the wipe either`() =
@@ -158,7 +200,6 @@ class DestroyErasesTheRecoveryPhraseFirstTest {
                     "encrypted.clear",
                     "standard.clear",
                     "clearAll",
-                    "flexa.disconnect",
                     "startActivity",
                 )
 
@@ -224,7 +265,6 @@ class DestroyErasesTheRecoveryPhraseFirstTest {
                 "channels.list",
                 "clipboard.clear",
                 "clearAll",
-                "flexa.disconnect",
                 "startActivity",
             )
         val notEnded =

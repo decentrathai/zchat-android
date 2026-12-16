@@ -46,8 +46,6 @@ import co.electriccoin.zcash.ui.screen.home.error.WalletErrorMessage
 import co.electriccoin.zcash.ui.screen.home.error.WalletErrorMessageState
 import co.electriccoin.zcash.ui.screen.home.orswap.ORSwapMessage
 import co.electriccoin.zcash.ui.screen.home.orswap.ORSwapMessageState
-import co.electriccoin.zcash.ui.screen.home.reporting.CrashReportMessage
-import co.electriccoin.zcash.ui.screen.home.reporting.CrashReportMessageState
 import co.electriccoin.zcash.ui.screen.home.initiating.WalletInitiatingMessage
 import co.electriccoin.zcash.ui.screen.home.initiating.WalletInitiatingMessageState
 import co.electriccoin.zcash.ui.screen.home.restoring.WalletRestoringMessage
@@ -186,13 +184,6 @@ fun HomeMessage(
                     WalletErrorMessage(
                         innerModifier = innerModifier,
                         state = normalizedState as WalletErrorMessageState,
-                        contentPadding = contentPadding
-                    )
-
-                is CrashReportMessageState ->
-                    CrashReportMessage(
-                        innerModifier = innerModifier,
-                        state = normalizedState as CrashReportMessageState,
                         contentPadding = contentPadding
                     )
 

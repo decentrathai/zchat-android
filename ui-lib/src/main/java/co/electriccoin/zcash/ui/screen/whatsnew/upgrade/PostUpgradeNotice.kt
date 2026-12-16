@@ -2,6 +2,7 @@ package co.electriccoin.zcash.ui.screen.whatsnew.upgrade
 
 import android.content.SharedPreferences
 import cash.z.ecc.android.sdk.Synchronizer
+import co.electriccoin.zcash.ui.common.model.Changelog
 import co.electriccoin.zcash.ui.common.model.WalletSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,13 +44,36 @@ object PostUpgradeRules {
         currentVersionCode: Long,
     ): PostUpgradeState {
         val lastSeen = stored.lastSeenVersionCode
-        val upgradedFromOlder = walletExists && (lastSeen == null || lastSeen < NOTICE_VERSION_CODE)
+        val upgradedFromOlder = upgradedFromBefore2130(lastSeen, walletExists)
         return PostUpgradeState(
             lastSeenVersionCode = currentVersionCode,
             whatsNewPending = stored.whatsNewPending || upgradedFromOlder,
             catchUpPending = stored.catchUpPending || upgradedFromOlder,
         )
     }
+
+    /** A wallet exists and the version stamped before this launch is missing (2.12.4 and older) or below 2.13.0. */
+    fun upgradedFromBefore2130(
+        lastSeenBeforeLaunch: Long?,
+        walletExists: Boolean,
+    ): Boolean = walletExists && (lastSeenBeforeLaunch == null || lastSeenBeforeLaunch < NOTICE_VERSION_CODE)
+
+    /**
+     * ZC-2072 (2.13.1 plan 5.5 d): What's New for a user who never saw 2.13.0's: the shipped entry, then the 2.13.0
+     * [bridge] (why the update was required, the balance catching up). Anyone who ran 2.13.0 or later, or has no
+     * wallet, sees the shipped entry only; so does a build whose own entry is the bridge.
+     */
+    fun whatsNewEntries(
+        shipped: Changelog,
+        bridge: Changelog,
+        lastSeenBeforeLaunch: Long?,
+        walletExists: Boolean,
+    ): List<Changelog> =
+        if (shipped.version != bridge.version && upgradedFromBefore2130(lastSeenBeforeLaunch, walletExists)) {
+            listOf(shipped, bridge)
+        } else {
+            listOf(shipped)
+        }
 
     /**
      * The SDK's fully-scanned signal: SYNCED with the scan progress complete. The SDK passes through SYNCING on
@@ -101,6 +125,9 @@ class PostUpgradeNotice(
     private var whatsNewRequested = false
     private var sawSyncing = false
 
+    /** What [onLaunch] read before it stamped this version; null until it ran. */
+    private var launchedWith: Pair<Long?, Boolean>? = null
+
     private val mutableWhatsNewPending = MutableStateFlow(false)
     private val mutableCatchUpPending = MutableStateFlow(false)
 
@@ -114,12 +141,23 @@ class PostUpgradeNotice(
             if (launched) return
             launched = true
             val stored = store.read()
+            launchedWith = stored.lastSeenVersionCode to walletExists
             val next = PostUpgradeRules.atLaunch(stored, walletExists, currentVersionCode)
             if (next != stored) store.write(next)
             mutableWhatsNewPending.value = next.whatsNewPending
             mutableCatchUpPending.value = next.catchUpPending
         }
     }
+
+    /** The What's New entries for this launch ([PostUpgradeRules.whatsNewEntries]); the shipped one before [onLaunch]. */
+    fun whatsNewEntries(
+        shipped: Changelog,
+        bridge: Changelog,
+    ): List<Changelog> =
+        synchronized(lock) {
+            val (lastSeen, walletExists) = launchedWith ?: return listOf(shipped)
+            PostUpgradeRules.whatsNewEntries(shipped, bridge, lastSeen, walletExists)
+        }
 
     /** True once per process when What's New should be opened now. */
     fun takeWhatsNewOpenRequest(): Boolean =

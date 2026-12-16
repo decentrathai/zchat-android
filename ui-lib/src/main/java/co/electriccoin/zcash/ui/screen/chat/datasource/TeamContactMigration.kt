@@ -78,7 +78,7 @@ object TeamContactMigration {
     ): Boolean? =
         runCatching {
             val entry =
-                contacts.getAllContacts().firstOrNull { sha256(it.address.trim().lowercase()) == targetSha256 }
+                contacts.getAllContacts().firstOrNull { isOldTeamAddress(it.address, targetSha256) }
                     ?: return@runCatching false
             val current = entry.name.trim()
             if (current == RENAMED_DEFAULT || current.endsWith(USER_NAME_LABEL.trim())) return@runCatching false
@@ -87,9 +87,37 @@ object TeamContactMigration {
             true
         }.getOrNull()
 
-    private fun sha256(text: String): String =
-        MessageDigest
-            .getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+    /**
+     * ZC-1886: the one old-Team matcher, for this rename and for the Team call block (ZchatTeamConstants.isOldTeamAddress):
+     * sha256 of [address] trimmed and lower-cased (as ContactBookImpl keys it) is [targetSha256]; a blank [address] never
+     * matches. Pure.
+     */
+    fun isOldTeamAddress(
+        address: String,
+        targetSha256: String = OLD_TEAM_ADDRESS_SHA256,
+    ): Boolean = address.isNotBlank() && cachedSha256(address.trim().lowercase()) == targetSha256
+
+    /** ZC-1893: the chat list asks for every chat once a second; a chat's hash is computed once (bounded, in memory). */
+    private const val HASH_CACHE_SIZE = 512
+    private val hashCache =
+        object : LinkedHashMap<String, String>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > HASH_CACHE_SIZE
+        }
+
+    private fun cachedSha256(text: String): String =
+        synchronized(hashCache) { hashCache[text] }
+            ?: sha256(text).also { hash -> synchronized(hashCache) { hashCache[text] = hash } }
+
+    private val HEX = "0123456789abcdef".toCharArray()
+
+    private fun sha256(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            for (byte in digest) {
+                val value = byte.toInt() and 0xff
+                append(HEX[value ushr 4])
+                append(HEX[value and 0x0f])
+            }
+        }
+    }
 }

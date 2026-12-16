@@ -11,8 +11,8 @@
     <!-- AI-KEY-S (spec 7.1): agent drafts, listed for review (app-texts). -->
     <string name="ai_signin_wallet_not_ready">ZCHAT todavía está abriendo tu billetera. Toca Reintentar en un momento.</string>
     <string name="ai_signin_server_not_ready">El servicio de IA de ZCHAT todavía no puede iniciar sesión con esta billetera. Inténtalo de nuevo más tarde.</string>
-    <string name="ai_signin_too_many">Demasiados intentos de inicio de sesión en la IA desde esta red. Inténtalo de nuevo más tarde.</string>
-    <string name="ai_signup_limit">ZCHAT no puede abrir ahora otra cuenta nueva de IA desde esta red. Inténtalo de nuevo más tarde.</string>
+    <string name="ai_signin_too_many">Demasiados intentos de inicio de sesión en la IA en este momento. Inténtalo de nuevo más tarde.</string>
+    <string name="ai_signup_limit">ZCHAT no puede abrir ahora otra cuenta nueva de IA. Inténtalo de nuevo más tarde.</string>
     <string name="ai_signin_refused">El servicio de IA no aceptó el inicio de sesión de esta billetera. Inténtalo de nuevo más tarde.</string>
     <string name="ai_signin_elsewhere">La cuenta de IA de esta billetera se acaba de abrir en otro teléfono. Toca Reintentar para usarla aquí.</string>
     <string name="ai_notice_other_wallet_dropped">La cuenta de IA que este teléfono usaba antes es una que ZCHAT no pudo relacionar con esta billetera, y no tenía saldo pagado. ZCHAT abrió la cuenta de IA propia de esta billetera.</string>
@@ -45,7 +45,7 @@
     <string name="ai_balance_usd">Saldo: $%1$.4f USD</string>
     <string name="ai_topup_button">⚡ Recargar</string>
     <string name="ai_topup_history">Historial de recargas</string>
-    <string name="ai_privacy_notice">Los mensajes se envían a Venice.ai (sin cifrado de extremo a extremo). No pegues frases de recuperación ni claves privadas.</string>
+    <string name="ai_privacy_notice">Tus mensajes pasan por el servidor de ZChat hacia Venice.ai, sin cifrado de extremo a extremo. Con GPT, Claude, Gemini y otros modelos que no son de Venice, la empresa que crea el modelo también recibe tu mensaje y puede guardarlo. No pegues frases de recuperación ni claves privadas.</string>
     <string name="ai_low_balance">Saldo bajo (%1$s) — toca para recargar</string>
     <string name="ai_mode_chat">Chat</string>
     <string name="ai_mode_image">Imagen</string>
@@ -141,9 +141,13 @@
     <string name="ai_amount_usd">Monto (USD)</string>
     <string name="ai_custom_amount_usd">Monto personalizado (USD)</string>
     <string name="ai_min_topup">La recarga mínima es de $1.00.</string>
+    <!-- ZC-2540: %1$s = el límite en USD enteros, con el formato del idioma de la app (10.000 en es). -->
+    <string name="ai_max_topup">Una recarga puede ser de $%1$s como máximo.</string>
     <string name="ai_amount">Monto</string>
     <string name="ai_tier_zec">$%1$s USD ≈ %2$s ZEC</string>
     <string name="ai_tier_zec_unavailable">$%1$s USD en ZEC (el precio actual de ZEC/USD no está disponible)</string>
+    <!-- ZC-2357, ZC-2358 (W-219, W-226): borrador. Bajo la cotización de la recarga y en una recarga pendiente del historial. Nunca prometer segundos. -->
+    <string name="ai_topup_arrival_note">Se acredita al precio de ZEC cuando llega tu pago, normalmente en ~10 min.</string>
     <string name="ai_pay_with_wallet">Pagar con esta billetera</string>
     <string name="ai_or_send_other">O envía desde otra billetera — dirección shielded</string>
     <string name="ai_address_copied_toast">Dirección copiada. El MEMO es OBLIGATORIO: pégalo también en el pago, o tus créditos no se aplicarán.</string>
@@ -167,10 +171,21 @@
     <string name="ai_status_confirming">Confirmando</string>
     <string name="ai_status_failed">Fallido</string>
     <string name="ai_status_unknown">Desconocido</string>
+    <!-- ZC-2355: borrador. Estado de una recarga enviada desde este teléfono que el servidor de IA no muestra desde hace un día. -->
+    <string name="ai_status_not_received">Aún no recibido</string>
     <string name="ai_unknown_date">Fecha desconocida</string>
     <string name="ai_copy_code">Copiar código</string>
     <string name="ai_image_prepare_failed">No se pudo preparar la imagen para enviarla.</string>
     <string name="ai_payment_start_failed">No se pudo iniciar el pago — copia la dirección y el memo en su lugar.</string>
     <!-- ZC-1265: the small entry that opens ai_look_for_old_credit. Draft. -->
     <string name="ai_old_credit_entry">¿Usaste la IA antes de la versión 2.13?</string>
+    <!-- ZC-2120 (W-174): borrador (W-171.3). Nombre de la insignia y venice.ai sin traducir. -->
+    <string name="ai_venice_badge_cd">Built in Venice. Abre venice.ai en tu navegador.</string>
+    <!-- ZC-2557: borrador para revisión nativa. -->
+    <string name="ai_account_restore_note">Si tu cuenta de IA está vinculada a tu frase de recuperación, al restaurar la frase en un teléfono nuevo recuperas allí tu saldo de IA y se cierra la sesión en este teléfono. Hasta entonces, este teléfono puede seguir usando el saldo, aunque se pierda.</string>
+    <!-- ZC-2969: borrador para revisión nativa. -->
+    <string name="ai_image_content_refused">Este modelo no genera eso. Sus normas de contenido bloquearon la solicitud. No se te ha cobrado. Prueba con otras palabras o elige otro modelo.</string>
+    <string name="ai_rate_limited">Demasiadas solicitudes. Inténtalo de nuevo en un momento.</string>
+    <!-- ZC-2969: borrador para revisión nativa. El servidor cobra esta solicitud: no decir que no se cobró. -->
+    <string name="ai_image_none_returned">No llegó ninguna imagen. Puede que el modelo haya rechazado esta solicitud. Esta solicitud se ha cobrado. Prueba con otras palabras o elige otro modelo.</string>
 </resources>

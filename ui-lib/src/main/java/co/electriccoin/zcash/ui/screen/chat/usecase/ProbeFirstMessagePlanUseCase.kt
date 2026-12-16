@@ -15,14 +15,32 @@ import kotlinx.coroutines.CancellationException
 class ProbeFirstMessagePlanUseCase(
     private val createChunkedMessageProposal: CreateChunkedMessageProposalUseCase,
 ) : FirstMessagePlanCheck {
-    @Suppress("TooGenericExceptionCaught")
     override suspend fun check(
         destination: String,
         messageMemos: Int,
         amountPerOutput: Zatoshi,
+    ): FirstMessagePlan = check(destination, messageMemos, amountPerOutput, relayIdentityLeg = false)
+
+    /**
+     * ZC-2782: the same check; with [relayIdentityLeg] the plan also pays our relay identity (ZBOOT) after both legs.
+     * ZC-2793: with [kexLeg] false (our key exchange already went out) the plan is the message, then the relay identity.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun check(
+        destination: String,
+        messageMemos: Int,
+        amountPerOutput: Zatoshi,
+        relayIdentityLeg: Boolean,
+        kexLeg: Boolean = true,
     ): FirstMessagePlan =
         try {
-            createChunkedMessageProposal.probeFirstMessagePlan(destination, messageMemos, amountPerOutput)
+            createChunkedMessageProposal.probeFirstMessagePlan(
+                destination,
+                messageMemos,
+                amountPerOutput,
+                relayIdentityLeg,
+                kexLeg,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

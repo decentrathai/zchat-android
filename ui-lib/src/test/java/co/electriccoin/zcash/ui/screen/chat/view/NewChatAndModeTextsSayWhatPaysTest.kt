@@ -59,9 +59,22 @@ class NewChatAndModeTextsSayWhatPaysTest {
     private val handshakeLeast = automaticSetupTransactions(keyExchange, emptyList()) { false }
     private val handshakeMost = automaticSetupTransactions(keyExchange, emptyList())
 
-    /** New Chat in Tunnel, and a switch to Tunnel with no finished handshake: one transaction, then the handshake. */
-    private val least = 1 + handshakeLeast
+    /**
+     * ZC-2730: New Chat in Tunnel is one transaction (ZC-1274: message, key exchange and relay identity together), or the
+     * classic message then handshake when no bundle may be planned: 1 to [most]. A switch to Tunnel makes no bundle and
+     * pays at most our key exchange and our relay identity ([switchMost]).
+     */
+    private val least =
+        co.electriccoin.zcash.ui.screen.chat.viewmodel.ChatViewModel
+            .bundleConfirmation(
+                co.electriccoin.zcash.ui.screen.chat.model.FirstContactBundle.SHAPE_KZ,
+                29_000L,
+                null,
+                3,
+                waits = false,
+            ).onChainMessages
     private val most = 1 + handshakeMost
+    private val switchMost = handshakeMost
 
     private val floorEn: String = zec(onChainSendMinimumCost().value)
     private val floorEs: String = floorEn.replace('.', ',')
@@ -72,9 +85,10 @@ class NewChatAndModeTextsSayWhatPaysTest {
     private val wordsEs = mapOf(2 to "dos", 3 to "tres")
 
     @Test
-    fun control_the_code_counts_two_or_three_payments_and_the_figures_the_texts_name() {
-        assertEquals(2, least)
+    fun control_the_code_counts_one_to_three_payments_and_the_figures_the_texts_name() {
+        assertEquals(1, least)
         assertEquals(3, most)
+        assertEquals(2, switchMost)
         assertEquals("0.00017", floorEn)
         assertEquals("0.00001", zchatFeeEn)
     }
@@ -84,13 +98,14 @@ class NewChatAndModeTextsSayWhatPaysTest {
     @Test
     fun q2_23_the_tunnel_cue_is_one_short_sentence_with_the_codes_count_and_floor() {
         val english =
-            "$least–$most on-chain payments (first message, then handshake), each at least $floorEn ZEC. " +
+            "$least–$most on-chain payments, usually one (first message and handshake together), each at least $floorEn ZEC. " +
                 "Then messages and calls are free over Nostr relays."
         val spanish =
-            "$least–$most pagos en la cadena (primer mensaje y luego el intercambio de claves), cada uno de al menos " +
-                "$floorEs ZEC. Después, mensajes y llamadas gratis por los relays de Nostr."
+            "$least–$most pagos en la cadena, normalmente uno (primer mensaje e intercambio de claves juntos), cada uno " +
+                "de al menos $floorEs ZEC. Después, mensajes y llamadas gratis por los relays de Nostr."
         assertEquals(english, en["new_chat_mode_blurb_tunnel"], "English Tunnel cue")
         assertEquals(spanish, es["new_chat_mode_blurb_tunnel"], "Spanish Tunnel cue")
+        assertFalse("casi siempre" in es.getValue("new_chat_mode_blurb_tunnel"), "Spanish Tunnel cue overstates usually")
         assertEquals(english, ConversationMode.TUNNEL.composeBlurb(), "composeBlurb() must stay equal to the resource")
     }
 
@@ -98,20 +113,20 @@ class NewChatAndModeTextsSayWhatPaysTest {
 
     @Test
     fun q2_29_the_picker_row_gives_the_codes_count_not_one_paid_handshake() {
-        val english = "$least–$most on-chain payments, then free messages + voice through Nostr relays."
-        val spanish = "$least–$most pagos en la cadena y luego mensajes y voz gratis por los relays de Nostr."
+        val english = "Up to $switchMost on-chain payments, then free messages + voice through Nostr relays."
+        val spanish = "Hasta $switchMost pagos en la cadena y luego mensajes y voz gratis por los relays de Nostr."
         assertEquals(english, en["chat_mode_picker_desc_tunnel"], "English picker row")
         assertEquals(spanish, es["chat_mode_picker_desc_tunnel"], "Spanish picker row")
         assertEquals(english, modeBlurb(ConversationMode.TUNNEL).first, "modeBlurb() must stay equal to the resource")
     }
 
     @Test
-    fun q2_29_the_info_dialogs_say_two_or_three_and_that_the_exact_number_is_shown_first() {
+    fun q2_29_the_info_dialogs_say_up_to_two_and_that_the_exact_number_is_shown_first() {
         val english =
-            "switching to Tunnel costs ${wordsEn[least]} or ${wordsEn[most]} on-chain payments, each at least $floorEn ZEC; " +
+            "switching to Tunnel costs up to ${wordsEn[switchMost]} on-chain payments, each at least $floorEn ZEC; " +
                 "the exact number is shown before you pay"
         val spanish =
-            "cambiar a Tunnel cuesta ${wordsEs[least]} o ${wordsEs[most]} pagos en la cadena, cada uno de al menos " +
+            "cambiar a Tunnel cuesta hasta ${wordsEs[switchMost]} pagos en la cadena, cada uno de al menos " +
                 "$floorEs ZEC; el número exacto se muestra antes de pagar"
         val englishTexts =
             mapOf(
@@ -387,23 +402,25 @@ class NewChatAndModeTextsSayWhatPaysTest {
     // ---- Q2-105: Reconnect names the real rule ----
 
     @Test
-    fun q2_105_reconnect_says_free_over_relays_else_an_allowed_handshake_with_the_floor() {
-        // Review follow-up: Reconnect under the standing handshake consent sends the on-chain handshake without a price
-        // question, so the line must not promise one. The floor is the code's (onChainSendMinimumCost).
+    fun q2_105_reconnect_says_free_over_relays_else_a_priced_question_with_the_floor() {
+        // ZC-2933 (W-262): a tap that would pay on-chain always asks with the price first, even under the standing
+        // handshake consent, so the line says so and never "paid without another question". The floor is the code's
+        // (onChainSendMinimumCost).
         assertEquals(
             "Free if the relays can reach your contact. Otherwise an on-chain handshake transaction of at least " +
-                "$floorEn ZEC. If you have allowed handshake transactions, it is paid without another question; " +
-                "otherwise nothing is paid until you agree. Your contact may need to update ZChat.",
+                "$floorEn ZEC: ZChat shows you the price and asks first, even if you have allowed handshake " +
+                "transactions. Nothing is paid until you agree. Your contact may need to update ZChat.",
             en["chat_menu_reconnect_subtitle"],
         )
         assertEquals(
             "Gratis si los relays llegan a tu contacto. Si no, se envía una transacción de enlace en la cadena " +
-                "que cuesta al menos $floorEs ZEC. Si ya permitiste las transacciones de enlace, se paga sin otra " +
-                "pregunta; si no, no se paga nada hasta que aceptes. Puede que tu contacto tenga que actualizar ZChat.",
+                "que cuesta al menos $floorEs ZEC: ZChat te muestra el precio y te pregunta antes, aunque hayas " +
+                "permitido las transacciones de enlace. No se paga nada hasta que aceptes. Puede que tu contacto " +
+                "tenga que actualizar ZChat.",
             es["chat_menu_reconnect_subtitle"],
         )
-        assertFalse("shows the price" in text(en, "chat_menu_reconnect_subtitle"), "Reconnect promises a price prompt")
-        assertFalse("muestra el precio" in text(es, "chat_menu_reconnect_subtitle"), "Reconnect promete un precio")
+        assertFalse("without another question" in text(en, "chat_menu_reconnect_subtitle"), "Reconnect promises a silent payment")
+        assertFalse("sin otra pregunta" in text(es, "chat_menu_reconnect_subtitle"), "Reconnect promete un pago sin pregunta")
     }
 
     private fun text(

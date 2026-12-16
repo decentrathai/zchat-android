@@ -14,7 +14,8 @@ import kotlin.test.assertTrue
  * 0.00017 ZEC each" on the mode sheet and sees the cost on Send; 17,000 paid equals the quote.
  *
  * This is a GUARD (green today, protects the rule from a later change): the mark is set only by the handler of the
- * contact's mode message, and cleared by our own switch, so our own first Shielded message never asks the extra sheet.
+ * contact's mode message (and, since ZC-2834, the ZBOOT adoption of Tunnel, also contact-caused), and cleared by our
+ * own switch, so our own first Shielded message never asks the extra sheet.
  * Behaviour tests of the same rule: ModeSwitchAsksBeforeEveryPaymentTest, PeerModeSwitchIsAdoptedOnBothPhonesTest.
  */
 class SwitchersOwnFirstShieldedMessageAsksNoSheetTest {
@@ -49,13 +50,29 @@ class SwitchersOwnFirstShieldedMessageAsksNoSheetTest {
         )
     }
 
+    /**
+     * ZC-2864: the mark may be set only where the CONTACT moved the chat: the contact's ZMODE handler (handleModeControl)
+     * and, since ZC-2834, the responder-side ZBOOT adoption of Tunnel in routeIncomingBoot. Every other site (above all our
+     * own switch) may only clear it. Each allowed function holds exactly one setting call.
+     */
     @Test
-    fun only_the_handler_of_the_contacts_mode_message_sets_the_mark() {
-        val sets = Regex("""setModeMovedToPaidByPeer\(\s*peerAddress\s*,\s*([^)]+)\)""").findAll(vm).toList()
-        val settingTrue = sets.filter { it.groupValues[1].trim() != "false" }
-        assertEquals(1, settingTrue.size, "the mark may be set from exactly one place: ${settingTrue.map { it.value }}")
-        val handler = functionBody("handleModeControl")
-        assertTrue(settingTrue.single().value in handler, "the mark is set outside handleModeControl (the contact's ZMODE handler)")
+    fun only_the_contact_caused_adoptions_set_the_mark() {
+        val sets = Regex("""setModeMovedToPaidByPeer\(\s*peerAddress\s*,\s*([^)]+)\)""")
+        val settingTrue = sets.findAll(vm).filter { it.groupValues[1].trim() != "false" }.toList()
+        val allowed = listOf("handleModeControl", "routeIncomingBoot")
+        val inAllowed =
+            allowed.associateWith { name ->
+                val body = functionBody(name)
+                sets.findAll(body).count { it.groupValues[1].trim() != "false" }
+            }
+        for ((name, count) in inAllowed) {
+            assertEquals(1, count, "$name must set the moved-by-contact mark exactly once")
+        }
+        assertEquals(
+            inAllowed.values.sum(),
+            settingTrue.size,
+            "the mark is set outside the contact-caused adoptions $allowed: ${settingTrue.map { it.value }}",
+        )
     }
 
     @Test

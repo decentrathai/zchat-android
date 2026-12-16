@@ -199,6 +199,15 @@ private fun TopupHistoryRow(
                 fontSize = 12.sp,
             )
         }
+        // ZC-2358: a row that is not credited yet says how the credit comes and that it takes minutes.
+        if (entry.status.lowercase(Locale.ROOT) in WAITING_STATUSES) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.ai_topup_arrival_note),
+                color = cc.textTertiary,
+                fontSize = 11.sp,
+            )
+        }
         if (entry.zecTxId.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -245,6 +254,8 @@ private fun TopupStatusPill(
         "pending" -> cc.warning to stringResource(R.string.ai_status_pending)
         "confirmed" -> cc.warning to stringResource(R.string.ai_status_confirming)
         "rejected" -> cc.error to stringResource(R.string.ai_status_failed)
+        // ZC-2355: a top-up this phone sent that the server has not listed for a day.
+        AiTopupEntry.STATUS_NOT_RECEIVED -> cc.textSecondary to stringResource(R.string.ai_status_not_received)
         else -> cc.textSecondary to status.ifEmpty { stringResource(R.string.ai_status_unknown) }
     }
     Text(
@@ -258,6 +269,9 @@ private fun TopupStatusPill(
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
+
+/** ZC-2358: the statuses of a deposit on its way to a credit (the server's, and a top-up this phone sent). */
+private val WAITING_STATUSES = setOf(AiTopupEntry.STATUS_PENDING, "confirmed")
 
 private val TOPUP_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm").withZone(ZoneId.systemDefault())

@@ -38,6 +38,7 @@ internal fun AndroidWalletTab() {
     val accountChip by walletTabVM.accountChip.collectAsStateWithLifecycle()
     val catchUpPercent by walletTabVM.catchUpPercent.collectAsStateWithLifecycle()
     val updateRequired by walletTabVM.updateRequired.collectAsStateWithLifecycle()
+    val isSwapAvailable by walletTabVM.isSwapAvailable.collectAsStateWithLifecycle()
     // QA2 Q2-06 (ZC-166): the shared show/hide balances eye.
     val topAppBarVM = koinActivityViewModel<ZashiTopAppBarVM>()
     val topAppBarState by topAppBarVM.state.collectAsStateWithLifecycle()
@@ -52,7 +53,8 @@ internal fun AndroidWalletTab() {
         oldBalanceCard = oldBalanceCard,
         onReceive = { walletTabVM.onReceive() },
         onSend = { walletTabVM.onSend() },
-        onSwap = { walletTabVM.onSwap() },
+        // ZC-2282 (W-206): no Swap button in the Google Play build.
+        onSwap = if (isSwapAvailable) ({ walletTabVM.onSwap() }) else null,
         onShield = { walletTabVM.onShield() },
         onMoveOldBalance = { walletTabVM.onMoveOldBalance() },
         onDismissOldBalance = { walletTabVM.onDismissOldBalance() },

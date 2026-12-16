@@ -1,10 +1,23 @@
-Zashi is a Zcash wallet that keeps your transaction and message history private.
+ZChat is an end-to-end encrypted messenger built into a Zcash wallet. You choose how each chat travels:
 
-Built and maintained by Electric Coin Co. (ECC), the inventor of Zcash, Zashi is the easiest way to use $ZEC.
+* <b>Shielded</b>: every message rides inside a Zcash shielded transaction, the most private mode. The blockchain hides sender, receiver and amount. A short message costs at least 0.00017 ZEC: the Zcash network fee, a 0.00001 ZEC ZChat fee and 0.00001 ZEC delivered with the message.
+* <b>Tunnel</b>: a key exchange paid on the blockchain (two or three payments of at least 0.00017 ZEC each; the app shows the number first), then free messages over Nostr relays.
+* <b>Open</b>: free messages over Nostr relays from the first one.
 
-Why use the Zashi Zcash wallet?
-* You can send and receive ZEC and private memos. (Zashi your mom! Zashi your barista!)
-* It’s reliable and fast, and it includes the ability to Spend before Sync. (Funds are available before sync completes.)
-* The UI is fully updated — simple and clean.
-* It supports Sapling and Orchard pools, plus Unified Addresses, a single address type that works across all Zcash pools, transparent and shielded.
-* It has built-in mechanisms for user support and developer feedback.
+<b>What others can see</b>
+* Open and Tunnel messages pass through three Nostr relays, one run by ZChat. Relays can't read them, but they see your chat key, your IP address, when you are online and which chat keys you write to.
+* The server your wallet syncs from sees your IP address. Tor Protection (Advanced settings) covers sending, transaction data, photos and files, swaps and exchange rates. Relays, calls, the AI tab and the update check don't use Tor.
+* Photos and files are encrypted, then uploaded to public file hosts, which see your chat key, the size and time, and your IP address unless Tor is on.
+* Voice and video calls are encrypted. They are set up over the relays. Cloudflare's STUN server and ZChat's call relay see your IP address; a direct call also shows it to your contact.
+
+<b>Wallet</b>
+* Send and receive ZEC. ZEC sent to you can be spent after 10 confirmations (about 4 to 5 minutes).
+* Your recovery phrase restores your ZEC. Keep it safe: without it, ZEC on a lost phone can't be recovered.
+* Swaps with other tokens through NEAR Intents, a third-party service. ZChat adds a 0.5% app fee, shown in the quote before you confirm. Quotes and deposits go through ZChat's server, which passes them to NEAR Intents without your IP address and keeps no record of them.
+
+<b>Optional services</b>
+* An AI assistant with models hosted by Venice AI. Your requests pass through ZChat's server to Venice. Paid use is bought with ZEC; prices are shown before you pay.
+
+ZChat has no ads and no analytics. It is open source (MIT) and based on the Zashi wallet by Electric Coin Co. ZChat is not made by Electric Coin Co.
+
+Source code: https://github.com/decentrathai/zchat-android

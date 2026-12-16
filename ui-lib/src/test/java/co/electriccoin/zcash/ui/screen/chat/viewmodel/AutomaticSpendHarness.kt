@@ -290,6 +290,9 @@ internal object AutoSpendVm {
         // C5: also the held GROUP_ACCEPTs claimed by a send in flight, and those whose wait for the wallet was logged.
         for (name in listOf(
             "queuedAutomaticSetups",
+            // ZC-4069 (Fable nit 5 on 8c0c069bd0): the Sapling-deposit refusals of this process.
+            "saplingDepositRefusedPeers",
+            "saplingDepositUnclearedKex",
             "dismissedAutomaticSetups",
             "claimedGroupAccepts",
             "heldGroupAcceptsWaitLogged",

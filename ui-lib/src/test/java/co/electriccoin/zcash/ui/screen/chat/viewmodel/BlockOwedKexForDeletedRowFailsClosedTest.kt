@@ -165,11 +165,13 @@ internal fun ChatViewModel.overStore(faults: StoreFaults): ChatViewModel {
                 method.name in faults.dropped -> if (method.returnType == java.lang.Boolean.TYPE) false else null
                 method.name == "hideMessage" -> {
                     faults.hidden += args!![0] as String
-                    null
+                    // ZC-2150: a working store reports that the hide reached the disk (a dropped hide answers false).
+                    true
                 }
                 method.name == "hideMessages" -> {
                     faults.hidden += args!![0] as Set<String>
-                    null
+                    // ZC-2151: a working store reports that the hides reached the disk (a dropped hide answers false).
+                    true
                 }
                 method.name == GET_HIDDEN -> HashSet(faults.hidden)
                 method.name == "getKexOwedReason" -> faults.reasons[args!![0] as String]

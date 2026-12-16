@@ -27,7 +27,6 @@ import co.electriccoin.zcash.ui.screen.chooseserver.ChooseServerVM
 import co.electriccoin.zcash.ui.screen.contact.AddGenericABContactVM
 import co.electriccoin.zcash.ui.screen.contact.AddZashiABContactVM
 import co.electriccoin.zcash.ui.screen.contact.UpdateGenericABContactVM
-import co.electriccoin.zcash.ui.screen.crashreporting.viewmodel.CrashReportingViewModel
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetZashiConfirmationVM
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetZashiVM
 import co.electriccoin.zcash.ui.screen.enhanceddestroy.DestroyOptionsVM
@@ -38,11 +37,9 @@ import co.electriccoin.zcash.ui.screen.error.SyncErrorVM
 import co.electriccoin.zcash.ui.screen.exchangerate.optin.ExchangeRateOptInVM
 import co.electriccoin.zcash.ui.screen.exchangerate.settings.ExchangeRateSettingsVM
 import co.electriccoin.zcash.ui.screen.feedback.FeedbackVM
-import co.electriccoin.zcash.ui.screen.flexa.FlexaViewModel
 import co.electriccoin.zcash.ui.screen.home.HomeVM
 import co.electriccoin.zcash.ui.screen.home.backup.WalletBackupDetailViewModel
 import co.electriccoin.zcash.ui.screen.home.backup.WalletBackupInfoViewModel
-import co.electriccoin.zcash.ui.screen.home.reporting.CrashReportOptInViewModel
 import co.electriccoin.zcash.ui.screen.home.restoring.WalletRestoringInfoViewModel
 import co.electriccoin.zcash.ui.screen.home.shieldfunds.ShieldFundsInfoVM
 import co.electriccoin.zcash.ui.screen.hotfix.enhancement.EnhancementHotfixVM
@@ -125,7 +122,6 @@ val viewModelModule =
         viewModelOf(::ScanKeystoneSignInRequestViewModel)
         viewModelOf(::ScanKeystonePCZTViewModel)
         viewModelOf(::IntegrationsVM)
-        viewModelOf(::FlexaViewModel)
         viewModelOf(::SendViewModel)
         viewModelOf(::WalletBackupViewModel)
         viewModelOf(::FeedbackVM)
@@ -143,7 +139,6 @@ val viewModelModule =
         viewModelOf(::SelectABRecipientVM)
         viewModelOf(::TransactionNoteViewModel)
         viewModelOf(::TaxExportViewModel)
-        viewModelOf(::CrashReportingViewModel)
         viewModelOf(::BalanceWidgetVM)
         viewModelOf(::HomeVM)
         viewModelOf(::RestoreBDHeightVM)
@@ -158,8 +153,7 @@ val viewModelModule =
         viewModelOf(::WalletBackupDetailViewModel)
         viewModelOf(::ErrorVM)
         viewModelOf(::SyncErrorVM)
-        viewModelOf(::SpendableBalanceVM)
-        viewModelOf(::CrashReportOptInViewModel)
+        viewModel { SpendableBalanceVM(get(), get(), get(), get(), get()) }
         viewModelOf(::WalletRestoringInfoViewModel)
         viewModelOf(::ThirdPartyScanViewModel)
         viewModelOf(::TorSettingsVM)

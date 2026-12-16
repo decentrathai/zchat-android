@@ -10,6 +10,7 @@ import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.moneyRefusalMessage
 import co.electriccoin.zcash.ui.common.usecase.OptInExchangeRateAndTorUseCase
 import co.electriccoin.zcash.ui.common.usecase.SendEmailUseCase
+import co.electriccoin.zcash.ui.common.usecase.ShieldFeeRefusedException
 import co.electriccoin.zcash.ui.common.viewmodel.STACKTRACE_LIMIT
 import co.electriccoin.zcash.ui.design.component.ButtonState
 import co.electriccoin.zcash.ui.design.util.stringRes
@@ -173,13 +174,31 @@ class ErrorVM(
         ErrorState(
             title = stringRes(R.string.error_shielding_title),
             message =
-                if (moneyRefusalMessage(args.exception) == NetworkUpgradeRequiredException.MESSAGE) {
-                    stringRes(R.string.update_required_refusal)
-                } else {
-                    stringRes(
-                        R.string.error_shielding_message,
-                        stringRes(args.exception.stackTraceToString().take(STACKTRACE_LIMIT))
-                    )
+                when (val exception = args.exception) {
+                    // ZC-2997: nothing was sent; say the real fee so the user can open Shield again and confirm it.
+                    is ShieldFeeRefusedException.AboveShownFee ->
+                        stringRes(
+                            R.string.error_shielding_fee_above_shown,
+                            stringRes(exception.fee),
+                            stringRes(exception.shown)
+                        )
+
+                    is ShieldFeeRefusedException.TooSmall ->
+                        stringRes(
+                            R.string.balance_action_transparent_too_small,
+                            stringRes(exception.transparent),
+                            stringRes(exception.fee)
+                        )
+
+                    else ->
+                        if (moneyRefusalMessage(exception) == NetworkUpgradeRequiredException.MESSAGE) {
+                            stringRes(R.string.update_required_refusal)
+                        } else {
+                            stringRes(
+                                R.string.error_shielding_message,
+                                stringRes(exception.stackTraceToString().take(STACKTRACE_LIMIT))
+                            )
+                        }
                 },
             positive =
                 ButtonState(

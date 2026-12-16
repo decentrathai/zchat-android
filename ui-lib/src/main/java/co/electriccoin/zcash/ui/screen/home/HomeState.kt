@@ -7,8 +7,10 @@ import co.electriccoin.zcash.ui.design.component.BigIconButtonState
 data class HomeState(
     val firstButton: BigIconButtonState,
     val secondButton: BigIconButtonState,
-    val thirdButton: BigIconButtonState,
-    val fourthButton: BigIconButtonState,
+    /** NEAR Pay; null when swaps are unavailable (Google Play build, ZC-2998). */
+    val thirdButton: BigIconButtonState?,
+    /** Swap; null when swaps are unavailable (Google Play build, ZC-2998). */
+    val fourthButton: BigIconButtonState?,
     val message: HomeMessageState?
 )
 

@@ -124,7 +124,7 @@ class UserFacingPrivacyClaimsTest {
     fun tunnel_description_names_the_same_relays_and_the_version_it_needs() {
         val tunnel =
             "Tunnel: a secure handshake, then free messages through the same Nostr relays as Open. If you never " +
-                "finished a handshake with this contact, switching to Tunnel costs two or three on-chain payments, " +
+                "finished a handshake with this contact, switching to Tunnel costs up to two on-chain payments, " +
                 "each at least 0.00017 ZEC; the exact number is shown before you pay, and both of you need ZChat 2.13 " +
                 "or newer."
         assertEquals(tunnel, MODE_INTRO_TUNNEL_BODY)
@@ -193,10 +193,18 @@ class UserFacingPrivacyClaimsTest {
 
     @Test
     fun onboarding_what_is_zec_names_the_relays_not_a_private_network() {
-        val body = WHAT_IS_ZEC_BODY.lowercase()
-        assertFalse("private network" in body, body)
-        assertFalse("maximum" in body, body)
-        assertTrue("relays" in body, body)
+        // ZC-2334: the text left PrivacyCopy.WHAT_IS_ZEC_BODY for string resources, with and without the swap clause.
+        val en = File(repoRoot, "ui-lib/src/main/res/ui/onboarding/values/strings.xml").readText()
+        for (name in listOf("onboarding_what_is_zec_body", "onboarding_what_is_zec_body_no_swap")) {
+            val body =
+                assertNotNull(
+                    Regex("""<string name="$name"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(en)?.groupValues?.get(1),
+                    "missing string $name in ui/onboarding/values/strings.xml",
+                ).lowercase()
+            assertFalse("private network" in body, body)
+            assertFalse("maximum" in body, body)
+            assertTrue("relays" in body, body)
+        }
     }
 
     @Test

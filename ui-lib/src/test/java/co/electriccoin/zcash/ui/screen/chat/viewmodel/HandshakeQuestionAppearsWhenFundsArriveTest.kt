@@ -93,10 +93,17 @@ class HandshakeQuestionAppearsWhenFundsArriveTest {
 
             accounts.ironwoodSpendable()
             chainTip(list)
+            // ZC-2620: a question's id and open time are part of its identity, so compare the figures it quotes.
+            val asked = state(list)
+            assertTrue(
+                "the first block after the funds are spendable must ask: $asked",
+                asked is SendMessageState.NeedsHandshakeSpendConsent,
+            )
+            asked as SendMessageState.NeedsHandshakeSpendConsent
             assertEquals(
                 "the first block after the funds are spendable must ask, with the quote of the question asked directly",
-                expected,
-                state(list),
+                Triple(expected.pendingPeers, expected.estimatedCost, expected.groupJoins),
+                Triple(asked.pendingPeers, asked.estimatedCost, asked.groupJoins),
             )
             assertEquals("the block paid something before Allow", 0, seam.proposalRequests.get())
             assertEquals("the block wrote the consent", false, prefs.consent)

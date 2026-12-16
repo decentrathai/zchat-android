@@ -7,6 +7,8 @@
     <string name="update_dialog_ok">OK</string>
     <string name="update_dialog_available_title">Actualización disponible</string>
     <string name="update_dialog_available_body">La v%1$s está disponible. Tienes la v%2$s.</string>
+    <!-- ZC-2026: borrador del agente para revisión nativa (17 nov). El nombre del ajuste es el de Android en español. -->
+    <string name="update_dialog_install_unknown_apps_hint">Android puede pedirte que actives “Instalar aplicaciones desconocidas” para ZCHAT. Actívalo y vuelve atrás para terminar la actualización.</string>
     <string name="update_dialog_show_details">Ver detalles</string>
     <string name="update_dialog_hide_details">Ocultar detalles</string>
     <string name="update_dialog_update_now">Actualizar ahora</string>

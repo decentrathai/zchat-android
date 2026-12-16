@@ -142,9 +142,10 @@ class NostrInboxManager(
                 // by the bridge so a relay replay can redeliver it — but the pool's cross-relay dedup would swallow
                 // that replay and resubscribeLive() does NOT clear it. When the bridge signals a pending redelivery
                 // AND a collector is alive now, clear the dedup once and force the replay so the missed event
-                // reaches the live collector; otherwise pay only the cheap freshness-guarded re-issue. Bounded:
-                // the consume-once flag + collector-liveness gate keep the full backlog re-decrypt to at most once
-                // per missed-event episode, never on every idle tick.
+                // reaches the live collector; otherwise pay only the cheap freshness-guarded re-issue. ZC-2735: a
+                // relay key newly bound also asks one replay, with or without a collector (the notifier and the held
+                // list take it). Bounded: the consume-once flags keep the full backlog re-decrypt to at most once per
+                // missed-event episode or binding, never on every idle tick.
                 if (NostrChatBridge.consumePendingRedelivery()) {
                     pool.redeliverBacklog()
                 } else {

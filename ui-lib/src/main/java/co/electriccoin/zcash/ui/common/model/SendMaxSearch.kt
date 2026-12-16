@@ -44,7 +44,16 @@ sealed interface FeeProbe {
         val transactionCount: Int,
         val change: List<ProposalChange>? = null,
         val inputPools: List<Int>? = null,
-    ) : FeeProbe
+    ) : FeeProbe {
+        /**
+         * ZC-1274: every payment's request index and pool ([feeProbeOf]); null when not read. Outside the constructor, so
+         * every probe built or compared as before is unchanged.
+         */
+        var payments: List<ProposalPayment>? = null
+            private set
+
+        internal fun withPayments(read: List<ProposalPayment>?): Built = also { payments = read }
+    }
 
     /** The SDK refused with "Insufficient balance": this amount plus its fee cannot be covered. */
     data object Short : FeeProbe

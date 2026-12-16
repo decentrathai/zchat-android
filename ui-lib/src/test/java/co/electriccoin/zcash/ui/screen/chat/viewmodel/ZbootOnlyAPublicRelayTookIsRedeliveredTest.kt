@@ -396,7 +396,9 @@ class ZbootOnlyAPublicRelayTookIsRedeliveredTest {
     @Test
     fun `o - no relay took the first publish and the ZBOOT was paid on-chain - a later tick hands it to the relays for free`() =
         runBlocking {
+            // ZC-2856/ZC-2860: the on-chain fallback is priced by a confirmed question's allowance (as f), not a pin.
             val chat = RelayIdentityChat().apply { marksOrFail() }
+            chat.zbootQuoted += PEER
             chat.firstSend(Triple(0, "rumor-o", 0))
             assertEquals("fixture: today's on-chain fallback", 1, chat.seam.proposalRequests.get())
             chat.assertMark("", ours)
@@ -507,7 +509,9 @@ class ZbootOnlyAPublicRelayTookIsRedeliveredTest {
     @Test
     fun `control - a ZBOOT no relay took falls back on-chain as today`() =
         runBlocking {
+            // ZC-2856/ZC-2860: the on-chain fallback is priced by a confirmed question's allowance (as f), not a pin.
             val chat = RelayIdentityChat()
+            chat.zbootQuoted += PEER
             chat.registerMarks()
 
             chat.firstSend(Triple(0, "rumor-n", 0))

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spanish of common/values/sync_notification_strings.xml (ZC-2042). Agent drafts for the native pass. -->
+<resources>
+    <string name="sync_notification_title">Billetera ZCHAT</string>
+    <string name="sync_notification_starting">Iniciando sincronización…</string>
+    <string name="sync_notification_syncing">Sincronizando…</string>
+    <string name="sync_notification_listening">Escuchando mensajes de NOSTR…</string>
+    <string name="sync_notification_stopped">Sincronización detenida</string>
+    <string name="sync_notification_disconnected">Desconectado. Reconectando…</string>
+    <string name="sync_notification_initializing">Iniciando…</string>
+    <!-- %1$d = progreso de la sincronización en porcentaje. -->
+    <string name="sync_notification_syncing_progress">Sincronizando billetera… %1$d %%</string>
+    <string name="sync_notification_synced">Billetera sincronizada ✓</string>
+    <string name="sync_notification_stop">Detener</string>
+    <string name="sync_channel_name">Sincronización de la billetera</string>
+    <string name="sync_channel_description">Muestra el progreso de la sincronización de la billetera</string>
+    <!-- ZC-2094 (agent drafts for the native pass). -->
+    <string name="chat_channel_name">Mensajes de ZCHAT</string>
+    <string name="chat_channel_description">Avisos de mensajes de chat nuevos</string>
+    <string name="chat_notification_title">ZCHAT</string>
+    <string name="chat_notification_public_message">Mensaje nuevo</string>
+    <string name="chat_notification_public_activity">Actividad nueva</string>
+    <string name="chat_notification_summary">Mensajes nuevos</string>
+</resources>

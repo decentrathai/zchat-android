@@ -21,7 +21,8 @@ import co.electriccoin.zcash.ui.screen.chat.model.StateOrigin
  * that produced [ChatListState.Success] neither received it ([ChatListState.Success.renderedPendingIds]) nor shows it;
  * its contact already has a chat in the pass (a first message is not overlaid); and that chat holds no row with the
  * same time (ms) and text (the Open re-key renames a row the pass already shows). With no such row the base itself is
- * returned.
+ * returned. Copies of one message are one row ([RowIds.unique], ZC-2798); two different messages under one id stay two
+ * rows, keyed apart on the screen by [RowIds.lazyKeys] (ZC-2820, ZC-2829).
  */
 internal object PendingOverlay {
     private val SEND_PREFIXES = listOf("pending_", "nostr-out-", "nmsg-")
@@ -69,7 +70,8 @@ internal object PendingOverlay {
                     val newest = rows.maxBy { it.timestamp }
                     val last = chat.lastMessage
                     chat.copy(
-                        messages = chat.messages + rows.sortedBy { it.timestamp },
+                        // ZC-2798: two rows under one id are one row (copies) or two rows under that id (two messages, ZC-2820).
+                        messages = RowIds.unique(chat.messages + rows.sortedBy { it.timestamp }),
                         lastMessage = if (last == null || newest.timestamp >= last.timestamp) newest else last,
                         // HONOR 20 Oct: the pass's draft is the text just sent until the next pass; never show both.
                         draft = chat.draft?.takeUnless { draft -> rows.any { it.text.trim() == draft.trim() } },

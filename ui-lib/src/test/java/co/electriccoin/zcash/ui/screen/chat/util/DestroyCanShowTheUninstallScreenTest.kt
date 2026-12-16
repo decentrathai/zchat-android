@@ -8,8 +8,8 @@ import kotlin.test.assertTrue
 /**
  * FD-6 (fix-all 2.13.0, train T4b) — Destroy All says "After deletion, you will be prompted to uninstall the app." and
  * `destroy_done_body` says "The app will now request uninstallation.", but the uninstall screen closes at once.
- * DestroyManager.requestUninstall() sends ACTION_DELETE for ZCHAT's own package, and the app (targetSdk 35) does not
- * declare REQUEST_DELETE_PACKAGES. Android's package installer (callers targeting 28 or higher) then logs
+ * DestroyManager.requestUninstall() sends ACTION_DELETE for ZCHAT's own package, and the app (targetSdk 35 then)
+ * does not declare REQUEST_DELETE_PACKAGES. Android's package installer (callers targeting 28 or higher) then logs
  * "Uid … does not have android.permission.REQUEST_DELETE_PACKAGES or android.permission.DELETE_PACKAGES" and finishes
  * UninstallerActivity at once (seen on the Fold, Android 15, 28 Sep 16:15:06.417). ZCHAT stays installed.
  *

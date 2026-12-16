@@ -12,6 +12,7 @@ import co.electriccoin.zcash.ui.common.provider.SynchronizerProvider
 import co.electriccoin.zcash.ui.common.repository.SwapAssetsData
 import co.electriccoin.zcash.ui.common.repository.SwapRepository
 import co.electriccoin.zcash.ui.common.repository.WalletRepository
+import co.electriccoin.zcash.ui.common.swap.SwapGateApi
 import co.electriccoin.zcash.ui.common.usecase.CopyToClipboardUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetDefaultUnifiedAddressUseCase
 import co.electriccoin.zcash.ui.common.usecase.GetSelectedWalletAccountUseCase
@@ -123,12 +124,28 @@ class OnboardingSwapStartsTheAssetLoadTest {
                         single { contactBook() }
                         single { context }
                         single { swapRepository }
-                        factoryOf(::NavigateToSwapUseCase)
+                        factory { navigateToSwap(get(), get()) }
                         factoryOf(::OnboardingGuideVM)
                     }
                 )
             }.koin
         return koin.get<OnboardingGuideVM>().also { vms += it }
+    }
+
+    /**
+     * ZC-2282: NavigateToSwapUseCase built through its constructor, whatever it takes: the router, the swap repository
+     * and, once the swap gate exists, a foss gate (W-206: Swap always available on foss).
+     */
+    private fun navigateToSwap(
+        router: NavigationRouter,
+        swapRepository: SwapRepository,
+    ): NavigateToSwapUseCase {
+        val given = mutableMapOf<Class<*>, Any>(NavigationRouter::class.java to router, SwapRepository::class.java to swapRepository)
+        if (runCatching { Class.forName("${SwapGateApi.PKG}.IsSwapAvailableUseCase") }.isSuccess) {
+            val gate = SwapGateApi.isSwapAvailableUseCase(isPlayBuild = false)
+            given[gate.javaClass] = gate
+        }
+        return SwapGateApi.build(NavigateToSwapUseCase::class.java, given)
     }
 
     private fun swapRepository(): SwapRepository =

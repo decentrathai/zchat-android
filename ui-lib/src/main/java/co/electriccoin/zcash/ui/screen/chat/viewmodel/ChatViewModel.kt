@@ -12,12 +12,14 @@ import cash.z.ecc.android.sdk.model.TransactionId
 import cash.z.ecc.android.sdk.model.TransactionPool
 import cash.z.ecc.android.sdk.model.Zatoshi
 import co.electriccoin.zcash.ui.R
+import co.electriccoin.zcash.ui.call.TeamCallBlock
 import co.electriccoin.zcash.ui.common.datasource.AccountDataSource
 import co.electriccoin.zcash.ui.common.datasource.InsufficientFundsException
 import co.electriccoin.zcash.ui.common.datasource.WalletSnapshotDataSource
 import co.electriccoin.zcash.ui.common.model.FeeProbe
 import co.electriccoin.zcash.ui.common.model.KeystoneAccount
 import co.electriccoin.zcash.ui.common.model.KeystoneAvailability
+import co.electriccoin.zcash.ui.common.model.SaplingDepositException
 import co.electriccoin.zcash.ui.common.model.ShortfallReason
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.WalletAccount
@@ -25,12 +27,14 @@ import co.electriccoin.zcash.ui.common.model.WalletRestoringState
 import co.electriccoin.zcash.ui.common.model.ZashiAccount
 import co.electriccoin.zcash.ui.common.model.ZcashReceivers
 import co.electriccoin.zcash.ui.common.model.orchardSealedRefusal
+import co.electriccoin.zcash.ui.common.model.saplingDepositMessageOf
 import co.electriccoin.zcash.ui.common.provider.PersistableWalletProvider
 import co.electriccoin.zcash.ui.common.provider.SynchronizerProvider
 import co.electriccoin.zcash.ui.common.repository.ExchangeRateRepository
 import co.electriccoin.zcash.ui.common.repository.Transaction
 import co.electriccoin.zcash.ui.common.repository.TransactionRepository
 import co.electriccoin.zcash.ui.common.sendattempt.AttemptAliveException
+import co.electriccoin.zcash.ui.common.sendattempt.BundleAttemptPayload
 import co.electriccoin.zcash.ui.common.sendattempt.ChainTiming
 import co.electriccoin.zcash.ui.common.sendattempt.ChainView
 import co.electriccoin.zcash.ui.common.sendattempt.HandshakeOffer
@@ -86,6 +90,7 @@ import co.electriccoin.zcash.ui.screen.chat.datasource.QsSetupRecord
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
 import co.electriccoin.zcash.ui.screen.chat.datasource.bindPeerNostrKey
 import co.electriccoin.zcash.ui.screen.chat.filesharing.AttachmentRetryStore
+import co.electriccoin.zcash.ui.screen.chat.filesharing.PickedFilePrep
 import co.electriccoin.zcash.ui.screen.chat.model.ActivatedBy
 import co.electriccoin.zcash.ui.screen.chat.model.AddressCache
 import co.electriccoin.zcash.ui.screen.chat.model.AdminChangeOutcome
@@ -107,6 +112,8 @@ import co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
 import co.electriccoin.zcash.ui.screen.chat.model.ContactBook
 import co.electriccoin.zcash.ui.screen.chat.model.Conversation
 import co.electriccoin.zcash.ui.screen.chat.model.ConversationMode
+import co.electriccoin.zcash.ui.screen.chat.model.FirstContactBundle
+import co.electriccoin.zcash.ui.screen.chat.model.FirstContactHold
 import co.electriccoin.zcash.ui.screen.chat.model.FirstMessagePlan
 import co.electriccoin.zcash.ui.screen.chat.model.GroupAdminCheck
 import co.electriccoin.zcash.ui.screen.chat.model.GroupAdminPreview
@@ -158,9 +165,11 @@ import co.electriccoin.zcash.ui.screen.chat.model.announceKeyHash
 import co.electriccoin.zcash.ui.screen.chat.model.announcePairKey
 import co.electriccoin.zcash.ui.screen.chat.model.applyMemberAnnounce
 import co.electriccoin.zcash.ui.screen.chat.model.automaticSetupTransactions
+import co.electriccoin.zcash.ui.screen.chat.model.contactKexAckStored
 import co.electriccoin.zcash.ui.screen.chat.model.decideHandshakeSpend
 import co.electriccoin.zcash.ui.screen.chat.model.derivePrivacyStatus
 import co.electriccoin.zcash.ui.screen.chat.model.fulfilMemoText
+import co.electriccoin.zcash.ui.screen.chat.model.handshakeSpendQuote
 import co.electriccoin.zcash.ui.screen.chat.model.mayReArmHandshakeMarker
 import co.electriccoin.zcash.ui.screen.chat.model.onChainMemoCountFor
 import co.electriccoin.zcash.ui.screen.chat.model.onChainSendMinimumCost
@@ -170,9 +179,11 @@ import co.electriccoin.zcash.ui.screen.chat.model.paymentMemoText
 import co.electriccoin.zcash.ui.screen.chat.model.paymentOutlay
 import co.electriccoin.zcash.ui.screen.chat.model.pendingReceiptFrom
 import co.electriccoin.zcash.ui.screen.chat.model.recentPendingReceipts
+import co.electriccoin.zcash.ui.screen.chat.model.sendWaitProgress
 import co.electriccoin.zcash.ui.screen.chat.model.soonestConfirmationProgress
 import co.electriccoin.zcash.ui.screen.chat.model.spendableCovers
 import co.electriccoin.zcash.ui.screen.chat.model.spendableNeed
+import co.electriccoin.zcash.ui.screen.chat.model.withCreatorKey
 import co.electriccoin.zcash.ui.screen.chat.model.zecDisplay
 import co.electriccoin.zcash.ui.screen.chat.usecase.ChatSendQuote
 import co.electriccoin.zcash.ui.screen.chat.usecase.ConfirmedKexAnswer
@@ -196,6 +207,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -216,6 +229,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -340,6 +354,165 @@ class ChatViewModel(
 
     private val _sendMessageState = MutableStateFlow<SendMessageState>(SendMessageState.Idle)
     val sendMessageState: StateFlow<SendMessageState> = _sendMessageState.asStateFlow()
+
+    /**
+     * ZC-2802, ZC-2803 — the contacts whose answer to a chat request (KEXACK) is being sent now: the process-wide claim of
+     * [payKexAckOnce], shared by the chat list and the chat screen. It emits on the claim and on every release, so the
+     * Accept button is disabled while its answer is in flight and enabled again once it is released by any path.
+     */
+    val acceptsInFlight: StateFlow<Set<String>>
+        get() = kexAckInFlight.state
+
+    /**
+     * ZC-2823 — the request banner's Accept line, per contact (English ChatSendCopy texts; the screen localizes them as every
+     * send notice): while [acceptsInFlight] holds the contact, that its answer is being sent; else why its last Accept run
+     * sent nothing, kept after the toast is consumed ([resetSendState]). Read only.
+     * ZC-2832: while a funds wait stands for the contact's key ([acceptWaitingForFunds]) the line is the waiting text, drawn
+     * from that live wait (never kept as a reason), and it wins over "being sent". A settled request, a removed wait and
+     * [acknowledgeAcceptNotice] clear the kept reason.
+     */
+    val acceptNotices: StateFlow<Map<String, String>>
+        get() = acceptNoticeState().notices
+
+    /**
+     * ZC-2823 — the flow behind [acceptNotices]. The claim set holds [listener] weakly, so this screen is never
+     * kept alive by it; every claim and release redraws the line. Made on first use, so an instance built without its
+     * constructor (tests) gets one too. ZC-2836: the reasons are the process-wide [acceptNoticeReasons].
+     */
+    private class AcceptNoticeState(
+        // ZC-2832: the contacts whose funds wait stands now (read at each publish, never kept).
+        private val waiting: () -> Set<String>,
+        // ZC-2848, ZC-2846: the kept reasons as the durable KEXACK entries of the held keys correct them.
+        private val onLedger: (Map<String, String>) -> Map<String, String>,
+    ) {
+        private val published = MutableStateFlow<Map<String, String>>(emptyMap())
+        val notices: StateFlow<Map<String, String>> = published.asStateFlow()
+        val listener = InFlightClaimSet.Listener { publish() }
+
+        fun publish() {
+            synchronized(this) {
+                val waits = runCatching(waiting).getOrDefault(emptySet())
+                val reasons = acceptNoticeReasons.toMap()
+                published.value =
+                    runCatching { onLedger(reasons) }.getOrDefault(reasons) +
+                    kexAckInFlight.state.value.associateWith { ChatSendCopy.ACCEPT_ANSWER_BEING_SENT_LINE } +
+                    waits.associateWith { ChatSendCopy.KEX_ANSWER_WAITS_FOR_FUNDS }
+            }
+        }
+    }
+
+    @Volatile private var acceptNoticeState: AcceptNoticeState? = null
+
+    private fun acceptNoticeState(): AcceptNoticeState =
+        acceptNoticeState ?: synchronized(this) {
+            acceptNoticeState ?: AcceptNoticeState(
+                waiting = { acceptsWaitingForFunds.keys.filterTo(HashSet()) { acceptWaitingForFunds(it) != null } },
+                onLedger = ::acceptReasonsOnLedger,
+            ).also {
+                kexAckInFlight.addListener(it.listener)
+                synchronized(acceptNoticeStates) { acceptNoticeStates[it] = Unit }
+                it.publish()
+                acceptNoticeState = it
+            }
+        }
+
+    /** ZC-2832 — the funds waits changed (process-wide): every screen's Accept line is drawn again from them. */
+    private fun acceptWaitsChanged() {
+        val states = synchronized(acceptNoticeStates) { acceptNoticeStates.keys.toList() }
+        states.forEach { it.publish() }
+    }
+
+    /**
+     * ZC-2832 — the user acknowledged [peerAddress]'s Accept line on the request banner: its kept reason goes. A standing
+     * funds wait keeps its live line. Nothing is armed, built or paid here.
+     * ZC-2836: a line saying the answer may have been sent or could not be finished stays; only a settle ends it.
+     */
+    fun acknowledgeAcceptNotice(peerAddress: String) {
+        acceptNoticeState()
+        acceptNoticeReasons.computeIfPresent(peerAddress) { _, text -> text.takeIf(::acceptReasonMayHaveGone) }
+        acceptWaitsChanged()
+    }
+
+    /**
+     * ZC-2836 — whether [peerAddress]'s kept Accept reason says its answer may have been sent or could not be finished: the
+     * request banner then never says "Nothing has been paid". Read only.
+     * ZC-2848, ZC-2846: the held key's durable KEXACK entry decides first ([acceptAnswerOnLedger]), so a restart keeps it
+     * and a proof of not sent ends a kept may-have-been-sent reason.
+     */
+    fun acceptAnswerMayHaveGone(peerAddress: String): Boolean {
+        val onLedger = acceptAnswerOnLedger(peerAddress)
+        if (onLedger == true) return true
+        val text = acceptNoticeReasons[peerAddress]
+        // ZC-2846: an answer proven not sent no longer may have been sent.
+        if (onLedger == false && text == ChatSendCopy.ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT) return false
+        return acceptReasonMayHaveGone(text)
+    }
+
+    /**
+     * ZC-2848, ZC-2846 — what the durable KEXACK send-attempt entry of [peerAddress]'s held key says while the hold
+     * stands: true when its answer may be on chain (LIVE with ids, or MINED), false when it is proven NOT_SENT, null when
+     * no hold or no such entry stands (the kept reason then decides). Read only; nothing is paid from it.
+     */
+    private fun acceptAnswerOnLedger(peerAddress: String): Boolean? =
+        runCatching {
+            val held = zchatPreferences.getInboundKexAwaitingAccept(peerAddress) ?: return@runCatching null
+            val entry =
+                sendAttempts?.ledger?.get(SendAttemptLedgerRules.key(SendAttemptKind.KEXACK, peerAddress, held))
+                    ?: return@runCatching null
+            acceptEntryMayHaveGone(entry)
+        }.getOrNull()
+
+    private fun acceptEntryMayHaveGone(entry: SendAttemptEntry): Boolean? =
+        when (entry.state) {
+            SendAttemptState.NOT_SENT -> false
+            SendAttemptState.MINED -> true
+            SendAttemptState.LIVE -> if (entry.txIds.isNotEmpty()) true else null
+        }
+
+    /**
+     * ZC-2848, ZC-2846 — [reasons] (the kept Accept reasons) as the ledger corrects them: a held key whose KEXACK entry
+     * may be on chain says it may have been sent (also after a restart, when no reason is kept); a kept may-have-been-sent
+     * reason whose entry was proven NOT_SENT goes, here and in the process-wide reasons. Nothing is paid from it.
+     */
+    private fun acceptReasonsOnLedger(reasons: Map<String, String>): Map<String, String> {
+        val out = reasons.toMutableMap()
+        for ((peer, text) in reasons) {
+            if (text == ChatSendCopy.ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT && acceptAnswerOnLedger(peer) == false) {
+                out.remove(peer)
+                acceptNoticeReasons.remove(peer, text)
+            }
+        }
+        val entries = runCatching { sendAttempts?.ledger?.all() }.getOrNull().orEmpty()
+        for (entry in entries) {
+            if (entry.kind != SendAttemptKind.KEXACK || acceptEntryMayHaveGone(entry) != true) continue
+            val held = runCatching { zchatPreferences.getInboundKexAwaitingAccept(entry.subject) }.getOrNull()
+            if (held == entry.identity) out[entry.subject] = ChatSendCopy.ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT
+        }
+        return out
+    }
+
+    /** [text] (null: none) is [peerAddress]'s Accept line from now on, on every screen (ZC-2836). */
+    private fun setAcceptReason(
+        peerAddress: String,
+        text: String?,
+    ) {
+        acceptNoticeState()
+        if (text == null) acceptNoticeReasons.remove(peerAddress) else acceptNoticeReasons[peerAddress] = text
+        acceptWaitsChanged()
+    }
+
+    // ZC-2642, ZC-2650 round 2: a one-shot notice for a send refused while another send is Sending, whose state it must
+    // not replace (the queued row the store could not save: ChatSendCopy.STORAGE_PAUSED_PAID_STEP). Shown once by the chat.
+    // Made on first use, so an instance built without its constructor (tests) gets one too.
+    @Volatile private var storageNoticeChannel: Channel<String>? = null
+
+    val storageNotices: Flow<String>
+        get() = storageNoticeChannel().receiveAsFlow()
+
+    private fun storageNoticeChannel(): Channel<String> =
+        storageNoticeChannel ?: synchronized(this) {
+            storageNoticeChannel ?: Channel<String>(Channel.CONFLATED).also { storageNoticeChannel = it }
+        }
 
     private val uploadProgressTracker = co.electriccoin.zcash.ui.screen.chat.filesharing.UploadProgressTracker()
     val uploadProgress: StateFlow<Float?> = uploadProgressTracker.progress
@@ -512,6 +685,20 @@ class ChatViewModel(
     // a discoverable in-chat "re-establish encryption" recovery banner so the user doesn't have to know to
     // hunt the ⋮ menu. Cleared for a peer as soon as one of its messages decrypts (recovery succeeded).
     private val decryptFailedPeers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * ZC-1274 (SPEC draft 3 2.3): hidden transactions read once and found to hold no handshake unit; a transaction's memos
+     * never change, so they are not read again. Kept for the life of this ViewModel (the list's lives as long as the process).
+     * Read through [hiddenTxIdsWithoutHandshake], which makes it on first use (also for an instance built without its constructor).
+     */
+    @Volatile private var hiddenTxIdsWithoutHandshakeSet: MutableSet<String>? = null
+
+    private val hiddenTxIdsWithoutHandshake: MutableSet<String>
+        get() =
+            hiddenTxIdsWithoutHandshakeSet
+                ?: java.util.concurrent.ConcurrentHashMap
+                    .newKeySet<String>()
+                    .also { hiddenTxIdsWithoutHandshakeSet = it }
 
     /** True if a received message from [peerAddress] failed to decrypt (keys desynced). UI recovery hint. */
     fun hasDecryptFailure(peerAddress: String): Boolean = decryptFailedPeers.contains(peerAddress)
@@ -738,11 +925,13 @@ class ChatViewModel(
         loadConversations()
         startAutoRefreshTimer()
         observeBlockHeight()
+        observeSpendableFunds()
         observeExchangeRate()
         observeWalletSyncStatus()
         observeNostrInbound()
         observeLocalMessages()
         followStoredSends()
+        followStoredPendingRows()
         observeMessageRequests()
         // #avatar-process-death + SR-B1: the launch tick of self-avatar delivery (see observeSelfAvatarDelivery).
         observeSelfAvatarDelivery()
@@ -858,6 +1047,9 @@ class ChatViewModel(
         if (zchatPreferences.getPeerKnownOurRotationIndex(addr) < 0) {
             zchatPreferences.setPeerKnownOurRotationIndex(addr, zchatPreferences.getNostrRotationIndex())
         }
+        // ZC-2734: DMs from this key before the Accept were not shown; one redelivery brings them now (Fable F4: after the
+        // binding's writes, so the redelivery finds the chat bound and Open).
+        if (existing == null) NostrChatBridge.noteRelayKeyBound(request.senderNostrPubkeyHex)
         // Thread the conversation and surface the first message as an inbound bubble (persisted so it
         // survives reload). Key the id on the STABLE rumor id (so a reaction/reply the sender attaches to
         // its own copy correlates here) — matching observeNostrInbound — falling back to the event id.
@@ -1460,11 +1652,21 @@ class ChatViewModel(
      *   (so it stops showing the misleading convId-keyed "Unknown sender" banner); the NOSTR caller ignores
      *   it (attribution is enough there). Trust is UNCHANGED — routeIncomingBoot remains the sole gate.
      */
-    private fun attributeBoot(raw: String): String? {
+    private fun attributeBoot(raw: String): String? = attributeBoot(raw, fromRelay = true, mayHold = true)
+
+    /**
+     * [attributeBoot]; [fromRelay]: it came over the relays (an unattributed one may wait for the answer, ZC-1274);
+     * [mayHold] false: it writes or refreshes no held slot (a hidden transaction's ZBOOT, ZC-1274, SPEC draft 3 2.3).
+     */
+    private fun attributeBoot(
+        raw: String,
+        fromRelay: Boolean,
+        mayHold: Boolean,
+    ): String? {
         val boot = co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage.parse(raw) ?: return null
         // 1) convId fast-path.
         zchatPreferences.getPeerByConversationId(boot.convId)?.let { peer ->
-            if (routeIncomingBoot(peer, raw)) {
+            if (routeIncomingBoot(peer, raw, sealedByBoundKey = false, ZbootOnChainRule.QUOTED_IN_SHIELDED, mayHold)) {
                 Log.d("ZCHAT_NOSTR", "#251 adopted unknown-sender rotation via convId for ${peer.take(16)}…")
                 return peer
             }
@@ -1472,13 +1674,51 @@ class ChatViewModel(
         // 2) authenticated signature-attribution fallback (no convId mapping required). routeIncomingBoot
         // verifies the signature against EACH candidate's stored key and adopts only the true owner.
         for (peer in zchatPreferences.getAllConversationPeerAddresses()) {
-            if (routeIncomingBoot(peer, raw)) {
+            if (routeIncomingBoot(peer, raw, sealedByBoundKey = false, ZbootOnChainRule.QUOTED_IN_SHIELDED, mayHold)) {
                 Log.d("ZCHAT_NOSTR", "#251 adopted unknown-sender rotation via signature-attribution for ${peer.take(16)}…")
                 return peer
             }
         }
+        if (fromRelay && mayHold) holdBootUntilAnswer(boot, raw)
         Log.d("ZCHAT_NOSTR", "#251 unknown-sender ZBOOT matched no established peer — dropping (forged/unrelated)")
         return null
+    }
+
+    /**
+     * ZC-1274 (SPEC draft 3 2.4) — an unattributed v2/v3 relay ZBOOT under an id that names a contact
+     * ([ZchatPreferences.getPeerByConversationId]: our own id, or the contact's own in a crossed start or a re-contact) is
+     * kept for the answer when our key exchange to that contact is out ([ownKexIsOut]) and no contact key is stored. It
+     * binds nothing; the answer's branch of [handleKEXMessage] hands it on once the key is stored.
+     */
+    private fun holdBootUntilAnswer(
+        boot: co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage,
+        raw: String,
+    ) {
+        if (boot.version >= 4) return
+        runCatching {
+            val peer = zchatPreferences.getPeerByConversationId(boot.convId) ?: return
+            if (zchatPreferences.getE2EPeerPublicKey(peer) != null || !ownKexIsOut(peer)) return
+            val underOwnId = zchatPreferences.isOwnConversationId(boot.convId, peer)
+            if (zchatPreferences.holdAnswerWaitBoot(peer, raw, underOwnId)) {
+                Log.d("ZCHAT_NOSTR", "relay ZBOOT for ${peer.take(16)}… kept until the answer to our key exchange")
+            }
+        }.onFailure { Log.w("ZCHAT_NOSTR", "relay ZBOOT before the answer not kept: ${it.javaClass.simpleName}") }
+    }
+
+    /**
+     * ZC-1274 (SPEC draft 3 2.4) — durable facts that our key exchange to [peerAddress] is out: a KEX ledger entry LIVE or
+     * MINED, a stored own KEX txid, or a paid record naming our current key. That the chat row exists is not one.
+     */
+    private fun ownKexIsOut(peerAddress: String): Boolean {
+        if (zchatPreferences.getE2EKexTxId(peerAddress) != null) return true
+        val ourKey = zchatPreferences.getE2EOurPublicKey(peerAddress)
+        if (ourKey != null && owedKexWasSubmitted(peerAddress, ourKey)) return true
+        val entries = runCatching { sendAttempts?.ledger?.all() }.getOrNull().orEmpty()
+        return entries.any {
+            it.kind == SendAttemptKind.KEX &&
+                it.subject == peerAddress &&
+                (it.state == SendAttemptState.LIVE || it.state == SendAttemptState.MINED)
+        }
     }
 
     /**
@@ -1526,6 +1766,19 @@ class ChatViewModel(
         raw: String,
         sealedByBoundKey: Boolean,
         replyRule: ZbootOnChainRule,
+    ): Boolean = routeIncomingBoot(peerAddress, raw, sealedByBoundKey, replyRule, mayHold = true)
+
+    /**
+     * [routeIncomingBoot]; [mayHold] false (a hidden transaction's ZBOOT, ZC-1274, SPEC draft 3 2.3): a ZBOOT that would be
+     * held back (Accept-waiting, claim or pre-update slot) writes and refreshes no slot and binds nothing. Being on-chain it
+     * is read again on every pass, so it is adopted once nothing holds it back.
+     */
+    private fun routeIncomingBoot(
+        peerAddress: String,
+        raw: String,
+        sealedByBoundKey: Boolean,
+        replyRule: ZbootOnChainRule,
+        mayHold: Boolean,
     ): Boolean {
         // parse() accepts only the SIGNED v2 ZBOOT; unsigned/malformed are dropped.
         val boot = co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage.parse(raw) ?: return false
@@ -1582,13 +1835,19 @@ class ChatViewModel(
         // of waiting Tunnel messages. Not recorded, so a later pass or delivery adopts the same ZBOOT after the tap. A
         // ZBOOT the relay key already bound there sealed is exempt; so is one whose waiting key this wallet's own mined
         // answer settled (the pass drops that hold, ZC-949).
-        if (boot.version < 4 && !sealedByBoundKey && zchatPreferences.getInboundKexAwaitingAccept(peerAddress) != null) {
+        val waitingKey = if (boot.version < 4 && !sealedByBoundKey) zchatPreferences.getInboundKexAwaitingAccept(peerAddress) else null
+        if (waitingKey != null) {
             // ZC-634 (5.5 item 3): where a claim mark stands beside the hold, the mark keeps the ZBOOT for after the tap.
             // ZC-1346: with no mark it has a slot beside the hold: it binds nothing, and the relay key it names is kept for.
-            if (zchatPreferences.getKeyClaim(peerAddress) != null) {
+            // ZC-1274: a hidden transaction's ZBOOT writes no slot ([mayHold]).
+            if (mayHold && zchatPreferences.getKeyClaim(peerAddress) != null) {
                 zchatPreferences.holdClaimedBoot(peerAddress, raw)
-            } else {
-                zchatPreferences.holdAcceptWaitingBoot(peerAddress, raw)
+            } else if (mayHold && zchatPreferences.holdAcceptWaitingBoot(peerAddress, raw)) {
+                // ZC-2876: also this process's copy, for the hand-on when the request settles ([settleChatRequest]).
+                // ZC-2890: only of a slot the store holds; a refused write keeps no copy either.
+                synchronized(acceptSlotBootsInProcess) {
+                    acceptSlotBootsInProcess.getOrPut(zchatPreferences) { HashMap() }[peerAddress] = waitingKey to raw
+                }
             }
             Log.w("ZCHAT_NOSTR", "ZBOOT from ${peerAddress.take(16)}… held back: its key waits for Accept")
             return false
@@ -1601,7 +1860,10 @@ class ChatViewModel(
             if (bound == null || !bound.equals(boot.senderNostrPubkeyHex, ignoreCase = true)) {
                 // ZC-1070 (c): a mark that went between the check and the hold (the user's "Mark as verified") leaves an
                 // unmarked contact's ZBOOT, read on below; a mark that still stands keeps it held.
-                if (zchatPreferences.holdClaimedBoot(peerAddress, raw) || zchatPreferences.getKeyClaim(peerAddress) != null) {
+                if (!mayHold ||
+                    zchatPreferences.holdClaimedBoot(peerAddress, raw) ||
+                    zchatPreferences.getKeyClaim(peerAddress) != null
+                ) {
                     Log.w("ZCHAT_NOSTR", "ZBOOT from ${peerAddress.take(16)}… held back: this chat's key is not confirmed")
                     return false
                 }
@@ -1622,7 +1884,10 @@ class ChatViewModel(
                 // Review of 3426ade7d, finding 2 (as ZC-1070 (c) for the claim): a mark that went between the check and the
                 // hold (the user's tap, or the probe's answer) leaves an unmarked contact's ZBOOT, read on below; a mark that
                 // still stands keeps it held.
-                if (zchatPreferences.holdLegacyBoot(peerAddress, raw) || zchatPreferences.getLegacyKeyMark(peerAddress) != null) {
+                if (!mayHold ||
+                    zchatPreferences.holdLegacyBoot(peerAddress, raw) ||
+                    zchatPreferences.getLegacyKeyMark(peerAddress) != null
+                ) {
                     Log.w("ZCHAT_NOSTR", "ZBOOT from ${peerAddress.take(16)}… held back: this chat's key was saved before 2.13")
                     return false
                 }
@@ -1711,6 +1976,11 @@ class ChatViewModel(
         // ZC-634 (5.5 item 6): sealed by the bound relay key, the older identity vouches for the claimed key. The binding is
         // written first, then the mark goes: a kill in between leaves a right binding with a mark, the safe side.
         if (claimStands && sealedByBoundKey) zchatPreferences.releaseKeyClaim(peerAddress, verified = false)
+        // ZC-2734: a key this peer did not have before; DMs from it that came first were not shown, one redelivery brings them
+        // (Fable F4: after the binding's writes).
+        if (existing == null || !existing.equals(boot.senderNostrPubkeyHex, ignoreCase = true)) {
+            NostrChatBridge.noteRelayKeyBound(boot.senderNostrPubkeyHex)
+        }
         // The ZBOOT verified against our STORED E2E identity key above — which proves the sender holds
         // that key (a genuine E2E-key change / MITM would have FAILED verification and never reached
         // here). So clear any stale "key changed" flag that may be blocking sends to this peer, letting
@@ -1758,6 +2028,8 @@ class ChatViewModel(
         if (ownBootDelivered) {
             Log.d("ZCHAT_NOSTR", "ZBOOT answers ours: mode of ${peerAddress.take(16)}… kept (${modeBeforeBoot?.name ?: "unset"})")
         } else if (adoptsTunnel) {
+            // ZC-2834 (M1): the contact moved this chat into Tunnel; its mark goes down BEFORE the mode.
+            zchatPreferences.setModeMovedToPaidByPeer(peerAddress, true)
             zchatPreferences.setConversationMode(
                 peerAddress,
                 co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL,
@@ -1793,7 +2065,15 @@ class ChatViewModel(
         // Round 10b R10B-1: in a Shielded chat only for free over the relays (the peer's relay key was just stored),
         // unless a confirmed first-message question quoted our on-chain ZBOOT.
         // ZC-634 (5.5 item 9): the hand-over of a held ZBOOT replies over the relays only.
-        sendNostrBootHandshake(peerAddress, replyRule)
+        // ZC-2814: so does the reply in a Tunnel chat no question priced our ZBOOT in (the adoption above included): the
+        // Accept that let this ZBOOT in quoted only its answer.
+        val reply =
+            if (replyRule == ZbootOnChainRule.QUOTED_IN_SHIELDED && unpricedTunnelZboot(peerAddress)) {
+                ZbootOnChainRule.RELAY_ONLY
+            } else {
+                replyRule
+            }
+        sendNostrBootHandshake(peerAddress, reply)
         // SR-B1: a chat that just adopted Tunnel (it left Shielded, or its unset Shielded default), or any chat that is not
         // Shielded and whose relay key we only now hold, gets our avatar now, after our reply ZBOOT is on its way. A no-op
         // unless the contact is owed it (a pinned Shielded chat never is).
@@ -1941,8 +2221,11 @@ class ChatViewModel(
             zchatPreferences.setSentNostrBootPubkey(peerAddress, newPubHex)
             // ZC-534: that marker now names an identity that WAS delivered, so no quoted ZBOOT is owed against it.
             if (zchatPreferences.isZbootOwed(peerAddress)) zchatPreferences.setZbootOwed(peerAddress, false)
+            // ZC-1274 (2.6): a standing bundle ZBOOT entry of this contact gets deliveredByRelay before the mark is noted;
+            // a flag that is not written keeps the mark.
+            val bundleFlagged = flagBundleZbootDeliveredByRelay(peerAddress)
             // ZC-420: a relay every version reads took it, so the mark goes; only a public one, so the mark names this copy.
-            if (ourE2EPriv != null) NostrChatBridge.noteRelayCopy(relayCopySlot, published, extra = newPubHex)
+            if (ourE2EPriv != null && bundleFlagged) NostrChatBridge.noteRelayCopy(relayCopySlot, published, extra = newPubHex)
             // #252: do NOT advance the peer's known-our-rotation index here. A relay ack only proves the
             // gift-wrap was STORED on a relay — NOT that the (possibly offline) peer fetched it and adopted
             // our new key. Advancing on a bare ack let the next rotation sign with a key the peer never
@@ -1961,35 +2244,14 @@ class ChatViewModel(
      * wallet/seed isn't available yet. Used to piggyback our NOSTR keys onto the FIRST KEX/KEXACK
      * (BUG-4 one-tap calling) so a separate ZBOOT round-trip isn't required.
      */
-    private data class OwnNostrIdentity(
+    internal data class OwnNostrIdentity(
         val publicKey: String,
         val relay: String,
         val rotation: Int,
     )
 
     /** Pure derivation: owned ZBOOT work checks its wallet generation before registering the result. */
-    private suspend fun deriveOurNostrIdentity(): OwnNostrIdentity? =
-        try {
-            val wallet = persistableWalletProvider.requirePersistableWallet()
-            val seed = Mnemonics.MnemonicCode(wallet.seedPhrase.joinToString()).toSeed()
-            try {
-                val rotation = zchatPreferences.getNostrRotationIndex()
-                val identity =
-                    co.electriccoin.zcash.ui.nostr.NOSTRIdentity
-                        .fromSeed(seed, rotation)
-                OwnNostrIdentity(
-                    identity.publicKey.joinToString("") { "%02x".format(it) },
-                    NostrRelayPool.DEFAULT_RELAYS.first(),
-                    rotation,
-                )
-            } finally {
-                seed.fill(0)
-            }
-        } catch (e: Throwable) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.w("ZCHAT_NOSTR", "Could not derive our NOSTR pubkey")
-            null
-        }
+    private suspend fun deriveOurNostrIdentity(): OwnNostrIdentity? = deriveNostrIdentityOf(persistableWalletProvider, zchatPreferences)
 
     private suspend fun getOurNostrPubkey(): Pair<String, String>? {
         return try {
@@ -2088,7 +2350,180 @@ class ChatViewModel(
      * handshake). Triggered on a chat open, on a call attempt before keys are exchanged, and (T3b-1) by a confirmed switch
      * to Tunnel/Open through [switchConversationMode], never by the picker itself.
      */
-    fun ensureNostrBootstrapSent(peerAddress: String, force: Boolean = false) = startNostrBootstrap(peerAddress, force, switch = null)
+    fun ensureNostrBootstrapSent(peerAddress: String, force: Boolean = false): Boolean {
+        // ZC-2350 (W-212): a Call tap (force) while a first-contact Cancel holds our key exchange asks its price instead;
+        // false tells the Call screen that nothing is being exchanged now.
+        // ZC-2372: that question's Pay is the consent for its one key exchange, never the standing one.
+        if (force &&
+            askHeldKeyExchangePrice(peerAddress) {
+                startNostrBootstrap(peerAddress, force = true, switch = null, kexAnswered = heldKexAnswer(peerAddress))
+            }
+        ) {
+            return false
+        }
+        // ZC-2878 (owner W-262): a Call tap whose own key exchange would be paid on-chain under the standing consent asks
+        // its price first; its Pay is the consent for that one key exchange ([askTapKexPrice]).
+        if (force && tapPaysOwnKexUnderConsent(peerAddress)) {
+            askTapKexPrice(peerAddress) { answer ->
+                startNostrBootstrap(peerAddress, force = true, switch = null, kexAnswered = answer)
+            }
+            return false
+        }
+        startNostrBootstrap(peerAddress, force, switch = null)
+        return true
+    }
+
+    /**
+     * ZC-2878 (owner W-262, money-path rule 1) — whether a Call or Reconnect tap's forced bootstrap would pay our KEX to
+     * [peerAddress] on-chain under the standing consent now ([startNostrBootstrap]'s key-exchange leg for a tap): the
+     * consent is on, the exchange is incomplete, and no question already prices or holds that KEX (a first-contact hold,
+     * a covered leg, a first message that owns it), nor does a rule stop it anyway (an Open chat, our own address, a
+     * contact's new key waiting, the paid record of the last hour).
+     */
+    private fun tapPaysOwnKexUnderConsent(peerAddress: String): Boolean =
+        runCatching {
+            zchatPreferences.hasConsentedToHandshakeSpend() &&
+                zchatPreferences.getConversationMode(peerAddress) != ConversationMode.OPEN &&
+                !zchatPreferences.isSelfAddress(peerAddress) &&
+                !zchatPreferences.isE2EKeyChanged(peerAddress) &&
+                !zchatPreferences.isE2EKeyExchangeComplete(peerAddress) &&
+                !firstContactHeld(peerAddress) &&
+                quotedChatSetup(peerAddress)?.kex == null &&
+                !firstMessageOwnsKex(peerAddress) &&
+                paidSetupCooldown(AutomaticSetupKind.KEX, peerAddress, zchatPreferences.getE2EOurPublicKey(peerAddress)) <= 0L
+        }.getOrDefault(false)
+
+    /**
+     * ZC-2878 (owner W-262) — the priced question (Pay / Cancel) before a Call or Reconnect tap pays our KEX to
+     * [peerAddress] on-chain, also under the standing consent: one on-chain message ([PaidAction.KEY_EXCHANGE_ON_TAP]).
+     * Pay runs [send] with this answer as the consent of that one key exchange (it stands while the key of ours it asked
+     * about stands), never the standing one; Cancel pays nothing and holds the contact out of the standing consent
+     * ([askTapSetupPrice]).
+     */
+    private fun askTapKexPrice(
+        peerAddress: String,
+        send: (answer: () -> Boolean) -> Unit,
+    ) {
+        val ourKey = zchatPreferences.getE2EOurPublicKey(peerAddress)
+        askTapSetupPrice(peerAddress, PaidAction.KEY_EXCHANGE_ON_TAP) {
+            // With no key of ours yet at the question, the key the send makes is the one it asked about.
+            send { ourKey == null || zchatPreferences.getE2EOurPublicKey(peerAddress) == ourKey }
+        }
+    }
+
+    /**
+     * ZC-2878, ZC-2882 — the automatic setups a tap's Cancel holds out of the standing consent: our KEX and our ZBOOT, and
+     * (ZC-2904) our KEXACK to that contact.
+     */
+    private fun tapHeldSetups(peerAddress: String): List<QueuedAutomaticSetup> =
+        listOf(
+            QueuedAutomaticSetup(AutomaticSetupKind.KEX, peerAddress),
+            QueuedAutomaticSetup(AutomaticSetupKind.ZBOOT, peerAddress),
+            QueuedAutomaticSetup(AutomaticSetupKind.KEXACK, peerAddress),
+        )
+
+    /**
+     * ZC-2878, ZC-2882 (owner W-262: "If you cancel, nothing is paid") — a Call or Reconnect tap's price question for one
+     * on-chain message of [action] to [peerAddress]. Nothing is lifted or paid before the answer: a withdrawn setup
+     * (ZC-1352) stays withdrawn while it is open. Pay ends the tap hold of what it quoted ([tapPaySetups]), lifts the
+     * withdrawal ([userStartsSetupAgain]) and runs [pay]; ZC-2900: a key exchange's Pay leaves our ZBOOT held, so it goes
+     * on-chain only on its own priced question (over the relays it goes free); ZC-2912: held, not dismissed, so that
+     * question is offered when it is due. Cancel (or another question replacing
+     * this one) pays nothing and holds the contact's KEX, ZBOOT and KEXACK out of the standing consent, stored, as
+     * Allow's "Not now" does ([AutomaticSetupQueue.holdTapSetups]): no block, chat open or restart pays them by itself
+     * until the user's next tap is paid or an Allow whose question counted them is given.
+     */
+    private fun askTapSetupPrice(
+        peerAddress: String,
+        action: PaidAction,
+        pay: () -> Unit,
+    ) {
+        askBeforePaying(
+            paidActionConfirmation(action, 1),
+            onDecline = { AutomaticSetupQueue.holdTapSetups(tapHeldSetups(peerAddress), zchatPreferences) },
+        ) {
+            AutomaticSetupQueue.endTapHold(tapPaySetups(peerAddress, action), zchatPreferences)
+            // ZC-2918 (money-path rule 1): the question counted one message, never our KEXACK. Its tap hold ends only
+            // while no KEXACK is owed (the hold holds nothing payable, ZC-2908); a declined mark of it always stays.
+            if (!kexAckOwedTo(peerAddress)) {
+                AutomaticSetupQueue.endHoldOnly(QueuedAutomaticSetup(AutomaticSetupKind.KEXACK, peerAddress), zchatPreferences)
+            }
+            if (action == PaidAction.KEY_EXCHANGE_ON_TAP) {
+                val zboot = QueuedAutomaticSetup(AutomaticSetupKind.ZBOOT, peerAddress)
+                // ZC-2920: held, and an earlier Cancel's dismissal of it goes, so its own priced question is offered.
+                AutomaticSetupQueue.holdTapSetups(listOf(zboot), zchatPreferences, dismiss = false)
+            }
+            userStartsSetupAgain(peerAddress)
+            pay()
+        }
+    }
+
+    /**
+     * ZC-2900 — the held setups a tap's Pay on [action] answers: a key exchange's, our KEX; a ZBOOT's, our ZBOOT (and our
+     * KEX, which a complete exchange no longer needs). ZC-2918: never our KEXACK (no tap question counts it); its tap hold
+     * ends on a Pay only while no KEXACK is owed ([kexAckOwedTo]), and it is paid only on its own answer (the banner's
+     * priced Accept, or an Allow that counted it).
+     */
+    private fun tapPaySetups(
+        peerAddress: String,
+        action: PaidAction,
+    ): List<QueuedAutomaticSetup> =
+        when (action) {
+            PaidAction.KEY_EXCHANGE_ON_TAP -> listOf(QueuedAutomaticSetup(AutomaticSetupKind.KEX, peerAddress))
+            else ->
+                listOf(
+                    QueuedAutomaticSetup(AutomaticSetupKind.KEX, peerAddress),
+                    QueuedAutomaticSetup(AutomaticSetupKind.ZBOOT, peerAddress),
+                )
+        }
+
+    /**
+     * ZC-2918 — whether the store says a KEXACK to [peerAddress] is owed: a key exchange of the contact's received and not
+     * answered with that key. A store that cannot say counts it owed (the hold stays).
+     */
+    private fun kexAckOwedTo(peerAddress: String): Boolean =
+        runCatching {
+            val received = zchatPreferences.getReceivedKexPubkey(peerAddress)
+            received != null && zchatPreferences.getSentKexAckPubkey(peerAddress) != received
+        }.getOrDefault(true)
+
+    /**
+     * ZC-2350 (owner W-212: Fable's recommendation, on top of W-205) — a Call or Reconnect tap while a Cancel on the
+     * first-contact question holds the automatic key exchange ([firstContactHeld]) and our KEX is still due: nothing is
+     * built and the price of that one key exchange is asked. Its Pay ends the hold ([confirmPaidAction]) and runs [send],
+     * which pays at most the one handshake the question quotes; a hold that could not be cleared pays nothing and says so.
+     * Cancel pays nothing and keeps the hold. @return true when the tap was answered here (the price asked), false when
+     * no such hold stands.
+     */
+    private fun askHeldKeyExchangePrice(
+        peerAddress: String,
+        send: () -> Unit,
+    ): Boolean {
+        if (!firstContactHeld(peerAddress) ||
+            openNeverSpends(peerAddress) ||
+            zchatPreferences.isE2EKeyChanged(peerAddress) ||
+            zchatPreferences.isE2EKeyExchangeComplete(peerAddress) ||
+            firstMessageOwnsKex(peerAddress)
+        ) {
+            return false
+        }
+        // As the forced bootstrap it stands for: no margin rule before the question; a short wallet's build refuses at Pay.
+        askBeforePaying(paidActionConfirmation(PaidAction.KEY_EXCHANGE_AFTER_CANCEL, 1), peer = peerAddress) {
+            if (firstContactHeld(peerAddress)) {
+                Log.w("KEX", "The key exchange's Pay could not end the first-contact hold: nothing paid")
+                _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+            } else {
+                send()
+            }
+        }
+        return true
+    }
+
+    /**
+     * ZC-2372 — the answer the Pay on [askHeldKeyExchangePrice]'s question gives the one key exchange it quotes: it stands
+     * while no new first-contact hold of [peerAddress] stands (a later Cancel stops it), as a confirmed switch's quote does.
+     */
+    private fun heldKexAnswer(peerAddress: String): () -> Boolean = { !firstContactHeld(peerAddress) }
 
     /**
      * T3b-1 — what a confirmed [switchConversationMode] lets the bootstrap pay: [mode] is the mode switched to (read here
@@ -2110,9 +2545,17 @@ class ChatViewModel(
         switch: SwitchBootstrap?,
         // ZC-1473: completed with how our KEX send ended, or null when this pass attempted none.
         kexEnded: CompletableDeferred<KexEnd?>? = null,
+        // ZC-2372: the Pay on the held key-exchange question ([heldKexAnswer]): our KEX is paid on it, not the standing consent.
+        kexAnswered: (() -> Boolean)? = null,
     ) {
         // ZC-1352: a Call or Reconnect tap and a confirmed mode switch are the user asking for this setup.
-        if (force || switch != null) userStartsSetupAgain(peerAddress)
+        // ZC-2882: a Call tap with no answer yet ([tapUnanswered]) lifts a withdrawn setup only where it sends something
+        // without a price question (its KEX below, its ZBOOT in [sendCallTapZboot]); a question lifts it on Pay only.
+        // ZC-2910: a Reconnect tap's ([kexEnded]) too; its KEX lifts it only at the consent gate's PROCEED.
+        val tapUnanswered = force && switch == null && kexAnswered == null
+        if ((force && !tapUnanswered) || switch != null) userStartsSetupAgain(peerAddress)
+        // ZC-2287: a confirmed mode switch is a Pay; it ends a cancelled first contact's hold.
+        if (switch != null) endFirstContactHold(peerAddress)
         // #250/#252 — OPEN-peer rotation RETRY (runs regardless of the bootstrap early-return below). If we
         // rotated but this OPEN peer has not yet PROVEN adoption (known idx < current), re-announce on
         // chat-open: the on-chain fallback is gated off for OPEN, and a one-shot announce can fail if the
@@ -2149,7 +2592,8 @@ class ChatViewModel(
             return
         }
         // ZC-1352: nothing of the setup goes after the user deleted the first message it was for.
-        if (zchatPreferences.isAutomaticSetupWithdrawn(peerAddress)) {
+        // ZC-2882: a Call tap's own legs decide below (each lifts it only when it sends without a question).
+        if (!tapUnanswered && zchatPreferences.isAutomaticSetupWithdrawn(peerAddress)) {
             kexEnded?.complete(null)
             return
         }
@@ -2184,6 +2628,10 @@ class ChatViewModel(
                 // the KEX then (sendMessage's keys-null path). TUNNEL still bootstraps on-chain as before.
                 val bootstrapMode = switch?.mode ?: zchatPreferences.getConversationMode(peerAddress)
                 val skipOnChainKex = bootstrapMode == co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN
+                // ZC-2287 (W-205): after a Cancel on the first-contact question no chat open, block or bootstrap (forced
+                // or not) pays our KEX for this chat; the user's next send or Pay (a confirmed switch included) does.
+                // ZC-2316: the hold is stored per contact, so it outlives the process.
+                val declinedHere = switch == null && firstContactHeld(peerAddress)
                 // Gate the paid KEX on DELIVERY EVIDENCE (isE2EKeyExchangeComplete = we hold ourPriv +
                 // the peer's E2E pubkey), NOT on the bootsent bookkeeping flag. Once the KEX round-trip has
                 // finished (initiator: peer's KEXACK answered our KEX; responder: KEXACK path owns our-key
@@ -2201,6 +2649,7 @@ class ChatViewModel(
                 // block); the user's own Call or Reconnect tap (force) and a confirmed switch still do.
                 val adoptedPaidMode = switch == null && !force && modeMovedToPaidByPeer(peerAddress)
                 if (!skipOnChainKex &&
+                    !declinedHere &&
                     !adoptedPaidMode &&
                     switch?.payKex != false &&
                     !coveredForAnother &&
@@ -2214,8 +2663,14 @@ class ChatViewModel(
                     // again; leg two below still runs (it self-gates on the unfinished exchange anyway).
                     // FC-ID (5.3a item 4): the key exchange goes out under an id this phone made for this address.
                     planOwnConversationId(peerAddress)
+                    // ZC-2882: a Call or Reconnect tap's KEX that asked no price ([tapPaysOwnKexUnderConsent] false) is the
+                    // user asking for this setup again. ZC-2893, ZC-2910: it lifts a withdrawn setup only at the consent
+                    // gate's PROCEED (never before an Allow answer, never when the paid record of the last hour stops it).
+                    val liftsWithdrawal = tapUnanswered
                     // ZC-1272: the one question's Pay covered this KEX: paid on it at its leg, with no second question.
-                    val quotedLeg = if (switch == null) quotedChatSetup(peerAddress)?.kex else null
+                    // ZC-2251: the whole quote is captured with its leg; the stamp uses up only that quote.
+                    val quoted = if (switch == null) quotedChatSetup(peerAddress) else null
+                    val quotedLeg = quoted?.kex
                     if (!zchatPreferences.setOwnBootSent(peerAddress, true)) {
                         Log.e("KEX", "KEX not paid: its bootstrap-sent marker could not be written")
                     } else if (quotedLeg != null) {
@@ -2231,7 +2686,8 @@ class ChatViewModel(
                                     paid = price
                                 }
                             try {
-                                val outcome = withContext(sink) { sendQuotedKex(peerAddress, ourAddress, quotedLeg) }
+                                val outcome =
+                                    withContext(sink) { sendQuotedKex(peerAddress, ourAddress, quotedLeg, quoted, liftsWithdrawal) }
                                 kexEnded?.complete(KexEnd(outcome, reached, paid))
                             } finally {
                                 kexEnded?.complete(null)
@@ -2241,7 +2697,7 @@ class ChatViewModel(
                         // ZC-1472: the same send as sendKEXMessage; the chat says the paid setup went out only from its
                         // outcome, with what its proposal paid (money-path rule 4), never before. ZC-1473: so does Reconnect.
                         kexReported = true
-                        launchKexReporting(peerAddress, ourAddress, switch?.quoteStands) { end ->
+                        launchKexReporting(peerAddress, ourAddress, switch?.quoteStands ?: kexAnswered, liftsWithdrawal) { end ->
                             if (switch?.mode == co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL) {
                                 noteTunnelSetup(peerAddress, end)
                             }
@@ -2249,7 +2705,12 @@ class ChatViewModel(
                         }
                         Log.d("ZCHAT_NOSTR", "Tunnel bootstrap: sent KEX (E2E identity + address) to ${peerAddress.take(16)}…")
                     } else {
-                        sendKEXMessage(peerAddress, ourAddress, confirmedByQuote = switch?.quoteStands)
+                        sendKEXMessage(
+                            peerAddress,
+                            ourAddress,
+                            confirmedByQuote = switch?.quoteStands ?: kexAnswered,
+                            liftsWithdrawal = liftsWithdrawal,
+                        )
                         Log.d("ZCHAT_NOSTR", "Tunnel bootstrap: sent KEX (E2E identity + address) to ${peerAddress.take(16)}…")
                     }
                 } else if (skipOnChainKex) {
@@ -2269,6 +2730,12 @@ class ChatViewModel(
                 when {
                     // ZC-1478 (M1): in a mode the contact moved this chat into, our ZBOOT goes over the relays or not at all.
                     adoptedPaidMode -> sendNostrBootHandshake(peerAddress, ZbootOnChainRule.RELAY_ONLY)
+                    // ZC-2814: a chat open in a Tunnel chat no question priced our ZBOOT in: over the relays or not at all.
+                    switch == null && !force && automaticZbootRelayOnly(peerAddress, owed = false) ->
+                        sendNostrBootHandshake(peerAddress, ZbootOnChainRule.RELAY_ONLY)
+                    // ZC-2830: a Call or Reconnect tap (force) is the user's own; a chat open is not.
+                    // ZC-2873 (W-262): its on-chain ZBOOT is asked with its price first, also under the standing consent.
+                    switch == null && force -> sendCallTapZboot(peerAddress, liftsWithdrawal = tapUnanswered)
                     switch == null -> sendNostrBootHandshake(peerAddress)
                     // T3b-1: the quote counted our ZBOOT. Its allowance pays it (now, or once the contact answers) with no
                     // second question; an allowance that could not be saved pays nothing on-chain.
@@ -2277,7 +2744,7 @@ class ChatViewModel(
                     switch.zbootOnChain &&
                         switch.quoteStands() &&
                         recordZbootQuote(peerAddress, selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf)) ->
-                        sendNostrBootHandshake(peerAddress, ZbootOnChainRule.QUOTED_IN_SHIELDED)
+                        sendNostrBootHandshakeOnTap(peerAddress, ZbootOnChainRule.QUOTED_IN_SHIELDED)
                     // T3b-1: the quote did not count one: over the relays or not at all.
                     else -> sendNostrBootHandshake(peerAddress, ZbootOnChainRule.RELAY_ONLY)
                 }
@@ -2293,22 +2760,211 @@ class ChatViewModel(
         }
     }
 
-    /** ZC-1272: the legs the one price question of this chat covered, as they stand on disk; null when none. */
-    private fun quotedChatSetup(peerAddress: String): QuotedChatSetup? =
+    /**
+     * ZC-1272: the legs the one price question of this chat covered, as they stand on disk; null when none. ZC-2216
+     * (money-path rule 2): every spend and price read goes through here, so legs whose owner row the user deleted read
+     * as none (and are withdrawn); while that row cannot be judged they read as none and stay on disk.
+     */
+    private fun quotedChatSetup(peerAddress: String): QuotedChatSetup? {
+        val setup = rawQuotedChatSetup(peerAddress) ?: return null
+        val owner = setup.ownerRow ?: return setup
+        return when (owningRowDeleted(owner)) {
+            false -> setup
+            true -> {
+                withdrawOwnedSetup(peerAddress, owner)
+                null
+            }
+            null -> null
+        }
+    }
+
+    /**
+     * ZC-2216: records [rowId] as the allowance's owner row. With none, a row can stand only beside an allowance that
+     * stands ([allowanceStands]; a withdrawn allowance takes its row with it), so only then is it cleared: nothing to
+     * write leaves nothing to fail. @return whether the store holds [rowId] (or no row) afterwards.
+     */
+    private fun writeZbootQuotedRow(
+        peer: String,
+        rowId: String?,
+        allowanceStands: Boolean,
+    ): Boolean = if (rowId == null && !allowanceStands) true else zchatPreferences.setZbootQuotedRow(peer, rowId)
+
+    /** ZC-2216: a used allowance put back owed, its owner row first (the grant's order). */
+    private fun restoreAllowanceWithItsRow(
+        peer: String,
+        row: String?,
+        account: String?,
+    ): Boolean =
+        writeZbootQuotedRow(peer, row, allowanceStands = false) &&
+            zchatPreferences.restoreQuotedZbootAsOwed(peer, account)
+
+    /** ZC-2216: the stored record itself, its owner not judged. */
+    private fun rawQuotedChatSetup(peerAddress: String): QuotedChatSetup? =
         runCatching { QuotedChatSetup.decode(zchatPreferences.getQuotedChatSetup(peerAddress)) }.getOrNull()
 
     /**
+     * ZC-2216 (money-path rule 2): whether the unsent row [rowId] a covered setup or an allowance belongs to was
+     * deleted by the user: it is on disk, never handed to the network, and tombstoned or hidden. A row not on disk the user
+     * never deleted, or one with a txid, is not (a message that went out keeps its setup; F2 records the txids before the first submit), nor is
+     * one whose submit this process started ([recordSubmitStarted]'s marker with this process's id). ZC-2243, ZC-2254:
+     * a marker alone (a Retry claim whose process died) or one of a process that has gone, with no txid, does not keep
+     * it: that attempt handed nothing to the network.
+     * ZC-2647 (money-path rule 2): a row not on disk that the user deleted (tombstoned or hidden) is deleted too: a Delete
+     * removes a row waiting for its funds from the disk, and its allowance must not stand for it afterwards.
+     * Null when the rows, the tombstones or the hidden list cannot be read: the caller pays nothing and withdraws nothing.
+     */
+    @Suppress("TooGenericExceptionCaught", "ReturnCount")
+    private fun owningRowDeleted(rowId: String): Boolean? =
+        try {
+            val row = zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId }
+            when {
+                row == null ->
+                    rowId in zchatPreferences.getDeletedPendingRowIds() ||
+                        rowId in zchatPreferences.getHiddenMessageIds() ||
+                        rowHiddenHere(rowId)
+                row.submittedTxIds.isNotEmpty() -> false
+                row.submitStartedAtMillis != null && row.attemptProcessId == SendAttemptProcess.ID -> false
+                else ->
+                    rowId in zchatPreferences.getDeletedPendingRowIds() ||
+                        rowId in zchatPreferences.getHiddenMessageIds() ||
+                        rowHiddenHere(rowId)
+            }
+        } catch (e: Exception) {
+            Log.w("KEX", "An owner row not judged, its covered setup pays nothing now: ${e.javaClass.simpleName}")
+            null
+        }
+
+    /** ZC-2216: the covered legs of [peer] go, only while they still name [owner] (compare and remove). */
+    private fun withdrawOwnedSetup(
+        peer: String,
+        owner: String,
+    ) {
+        runCatching {
+            synchronized(coveredSetupLock) {
+                if (rawQuotedChatSetup(peer)?.ownerRow == owner) storeQuotedChatSetup(peer, null)
+            }
+        }.onFailure { Log.w("KEX", "A deleted row's covered legs not withdrawn: ${it.javaClass.simpleName}") }
+    }
+
+    /**
+     * ZC-2216 (money-path rule 2): the ZBOOT allowance of [peer] belongs to a row the user deleted: it pays nothing,
+     * and it is withdrawn (compare and remove on its owner). An allowance with no owner row pays as before; one whose
+     * owner cannot be judged pays nothing and stays.
+     * ZC-2639 (money-path rule 2): an allowance a fresh send wrote at its take, before its row was stored
+     * ([unstoredZbootOwner]), whose row is still not on disk and whose send no longer runs in this process (the process
+     * died between the two, or the send ended first), belongs to a message that never went out: it pays nothing and is
+     * withdrawn the same way.
+     */
+    private fun zbootAllowanceOwnerRefuses(peer: String): Boolean {
+        val stored =
+            try {
+                zchatPreferences.getZbootQuotedRow(peer)
+            } catch (e: Exception) {
+                Log.w("KEX", "An allowance's owner row not read: ${e.javaClass.simpleName}")
+                return true
+            } ?: return false
+        val owner = stored.removePrefix(UNSTORED_ZBOOT_OWNER_PREFIX)
+        val deleted =
+            if (owner != stored && !LiveSenders.isLive(owner)) {
+                // ZC-2639: a store that cannot be read says the row is not judged (null: pays nothing, stays).
+                runCatching { zchatPreferences.getPendingMessages().any { it.id == owner } }
+                    .getOrNull()
+                    ?.let { onDisk -> if (onDisk) owningRowDeleted(owner) else true }
+            } else {
+                owningRowDeleted(owner)
+            }
+        return when (deleted) {
+            false -> false
+            null -> true
+            true -> {
+                runCatching {
+                    synchronized(coveredSetupLock) {
+                        if (zchatPreferences.getZbootQuotedRow(peer) == stored) withdrawZbootQuote(peer)
+                    }
+                }.onFailure { Log.w("KEX", "A deleted row's allowance not withdrawn: ${it.javaClass.simpleName}") }
+                true
+            }
+        }
+    }
+
+    /**
+     * ZC-2639 — the owner a fresh send's take writes for its row [rowId] before the row is stored: the allowance then
+     * stands only while that send runs in this process or once the row is on disk ([zbootAllowanceOwnerRefuses]). Rows
+     * stored before their take (Retry, queue, resume) and every allowance an earlier build wrote (2.12.4 and 2.13.0
+     * write no owner row) keep the plain owner as before.
+     */
+    private fun unstoredZbootOwner(rowId: String): String = UNSTORED_ZBOOT_OWNER_PREFIX + rowId
+
+    /** ZC-2639: whether the allowance of [peer] names [rowId] as its owner, stored or not yet stored. */
+    private fun zbootAllowanceOwnedBy(
+        peer: String,
+        rowId: String,
+    ): Boolean = zchatPreferences.getZbootQuotedRow(peer).let { it == rowId || it == unstoredZbootOwner(rowId) }
+
+    /**
+     * ZC-2635 (money-path rule 2): the allowance of [peer] goes only while row [rowId] owns it (compare and remove, as
+     * a deleted row's does); one another send of the contact took stays. One with no owner row (written by 2.13.0, or
+     * by an earlier test build) cannot be told apart and goes, as before (nothing is paid that a stop meant to end).
+     * ZC-2637: @return whether nothing of [rowId]'s allowance is left on disk (false when the store failed).
+     */
+    private fun withdrawRowsZbootQuote(
+        peer: String,
+        rowId: String,
+    ): Boolean =
+        runCatching {
+            synchronized(coveredSetupLock) {
+                val owner = zchatPreferences.getZbootQuotedRow(peer)
+                if (owner == null || zbootAllowanceOwnedBy(peer, rowId)) withdrawZbootQuote(peer) else true
+            }
+        }.onFailure { Log.w("KEX", "A stopped row's allowance not withdrawn: ${it.javaClass.simpleName}") }
+            .getOrDefault(false)
+
+    /**
+     * ZC-2639 — the fresh row [rowId] is on disk now: the allowance its take wrote names it plainly (compare and set; a
+     * write that fails leaves the unstored owner, which the row on disk keeps standing).
+     */
+    private fun adoptStoredZbootOwner(
+        peer: String,
+        rowId: String,
+    ) {
+        runCatching {
+            synchronized(coveredSetupLock) {
+                if (zchatPreferences.getZbootQuotedRow(peer) == unstoredZbootOwner(rowId)) {
+                    zchatPreferences.setZbootQuotedRow(peer, rowId)
+                }
+            }
+        }.onFailure { Log.w("KEX", "A stored row's allowance owner not rewritten: ${it.javaClass.simpleName}") }
+    }
+
+    /**
      * ZC-1348 (money-path rule 2): [accountKey], the account selected now, is the one that answered [peerAddress]'s question.
-     * A selected account that cannot be read (null) is not that one. A record that names no account pays as before: every
-     * writer of this build names one, so only a fixture or an earlier test build leaves it.
+     * A selected account that cannot be read (null) is not that one. An ownerless record that names no account pays as
+     * before: every writer of this build names one, so only a fixture or an earlier test build leaves it.
+     * ZC-2231: the record's own account comes first; an owned record that names none takes its owner row's accepted
+     * account. When neither resolves (the row is not on disk, names no account, or cannot be read) it belongs to no
+     * account: nothing is paid and the legs stay on disk (fail closed).
      */
     private fun coveredSetupIsOf(
         peerAddress: String,
         accountKey: String?,
     ): Boolean {
-        val owner = quotedChatSetup(peerAddress)?.account ?: return true
+        val setup = quotedChatSetup(peerAddress) ?: return true
+        val owner =
+            setup.account
+                ?: (setup.ownerRow ?: return true).let(::ownerRowAccount)
+                ?: return false
         return accountKey == owner
     }
+
+    /** ZC-2252: whether [rowId] is on disk; a store that cannot be read says no (fail closed). */
+    private fun ownerRowOnDisk(rowId: String): Boolean =
+        runCatching { zchatPreferences.getPendingMessages().any { it.id == rowId } }.getOrDefault(false)
+
+    /** ZC-2216: the account [rowId]'s Pay was accepted under, when the row is on disk and names one; null when unread. */
+    private fun ownerRowAccount(rowId: String): String? =
+        runCatching {
+            zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId }?.acceptedAccountKey
+        }.getOrNull()
 
     /**
      * ZC-1390 (money-path rule 2): the quoted-ZBOOT allowance of [peerAddress] belongs to [accountKey], the account
@@ -2330,7 +2986,10 @@ class ChatViewModel(
         peerAddress: String,
         accountKey: String?,
     ): Boolean =
-        (zchatPreferences.isZbootQuoted(peerAddress) || quotedChatSetup(peerAddress)?.zboot != null) &&
+        (
+            (zchatPreferences.isZbootQuoted(peerAddress) && !zbootAllowanceOwnerRefuses(peerAddress)) ||
+                quotedChatSetup(peerAddress)?.zboot != null
+        ) &&
             !zbootAllowanceIsOf(peerAddress, accountKey)
 
     /** ZC-1272: write [setup] back (an empty one leaves no record). @return whether it reached the disk. */
@@ -2347,6 +3006,10 @@ class ChatViewModel(
         peerAddress: String,
         ourAddress: String,
         leg: Long,
+        // ZC-2251: the quote [leg] was read from; its account and owner row go with the leg to the stamp.
+        quote: QuotedChatSetup?,
+        // ZC-2910: a tap's: a withdrawn setup is lifted at the consent gate's PROCEED only.
+        liftsWithdrawal: Boolean = false,
     ): MemoSendOutcome? =
         sendKexOnce(
             peerAddress,
@@ -2362,7 +3025,10 @@ class ChatViewModel(
                     price = KexAnswerPrice(Zatoshi(leg)),
                     onAbove = { actual -> askQuotedKexAgain(peerAddress, actual) },
                     coveredKexLeg = leg,
+                    coveredKexAccount = quote?.account,
+                    coveredKexOwnerRow = quote?.ownerRow,
                 ),
+            liftsWithdrawal = liftsWithdrawal,
         )
 
     /** ZC-1272: a changed price asks again, with the new figure. Cancel pays nothing; the next chat open builds it again. */
@@ -2371,7 +3037,7 @@ class ChatViewModel(
         actual: Zatoshi,
     ) {
         val ourKey = zchatPreferences.getE2EOurPublicKey(peerAddress) ?: return
-        askKexAnswerTruePrice(actual, PaidAction.OWN_SETUP_TRUE_PRICE) { price ->
+        askKexAnswerTruePrice(actual, PaidAction.OWN_SETUP_TRUE_PRICE, peer = peerAddress) { price ->
             payHeldOwnSetup(peerAddress, HeldOwnSetupPrice(zboot = false, ourKey = ourKey, actual = actual), price)
         }
     }
@@ -2385,9 +3051,21 @@ class ChatViewModel(
         try {
             zchatPreferences.getPendingMessages().any {
                 it.peerAddress == peerAddress &&
-                    it.acceptedPriceZatoshi != null &&
-                    it.submittedTxIds.isEmpty() &&
-                    (it.waitsForFunds() || it.status == MessageStatus.FAILED.name)
+                    (
+                        (
+                            it.acceptedPriceZatoshi != null &&
+                                it.submittedTxIds.isEmpty() &&
+                                (it.waitsForFunds() || it.status == MessageStatus.FAILED.name)
+                        ) ||
+                            // ZC-1274: a bundle row owns its KEX while it is not yet sent.
+                            // ZC-2345: a deleted one owns nothing (a fresh start pays the bootstrap's own KEX).
+                            (
+                                it.firstContactBundle != null &&
+                                    it.isOutgoing &&
+                                    it.status != MessageStatus.SENT.name &&
+                                    !rowIsHidden(it.id)
+                            )
+                    )
             }
         } catch (e: Exception) {
             Log.w("KEX", "Stored rows not read: ${e.javaClass.simpleName}")
@@ -2395,18 +3073,28 @@ class ChatViewModel(
         }
 
     /**
-     * #256 — manual recovery for an asymmetric / one-way handshake. Re-arms our identity delivery (clears
-     * the "already delivered" marker so [sendNostrBootHandshake] re-publishes) and forces a fresh bootstrap
+     * #256 — manual recovery for an asymmetric / one-way handshake. Re-arms our identity delivery (ZC-2923:
+     * the "already delivered" marker stays; the tap's sender re-publishes over it and replaces it with its own write) and
+     * forces a fresh bootstrap
      * pass. Safe + idempotent: if the channel is already two-way this re-publishes the SAME signed ZBOOT and
      * the receiver dedups on its signature, so nothing changes. Used by the in-chat "reconnect / re-send my
      * key" action so a pair stuck one-way (we hold their NOSTR key but they never got ours — the on-chain
      * leg-2 ZBOOT failed on a 0-ZEC wallet) recovers WITHOUT a reinstall: with the free-NOSTR delivery the
      * ZBOOT now lands over the relay and the peer learns our key → Open/calls unlock symmetrically.
      */
-    fun reSendOurIdentity(peerAddress: String) {
+    fun reSendOurIdentity(peerAddress: String) = reSendOurIdentity(peerAddress, kexAnswered = null)
+
+    /** ZC-2372: [reSendOurIdentity]; [kexAnswered] is the Pay on the held key-exchange question ([heldKexAnswer]). */
+    private fun reSendOurIdentity(
+        peerAddress: String,
+        kexAnswered: (() -> Boolean)?,
+    ) {
         // ZC-739: nothing is re-sent to a contact whose new key waits for the user; the tap says why.
         if (blockedByKeyChange(peerAddress)) return
-        userStartsSetupAgain(peerAddress)
+        // ZC-1352: the tap is the user asking for this setup again. ZC-2882: lifted where the tap sends without a price
+        // question; where it asks, only that question's Pay lifts it ([askTapSetupPrice]). ZC-2893: a tap that ends in a
+        // refusal, a cooldown text or nothing sent lifts nothing.
+        val startsAgain = { userStartsSetupAgain(peerAddress) }
         // B5 — the button "did nothing": it fired work but gave NO feedback, and it re-spent a paid KEX on
         // every tap even when the session was fine. Now: give the user a result, and only re-KEX when the
         // session is actually torn (peer key missing, e.g. right after a Reset). When we already hold the
@@ -2428,6 +3116,7 @@ class ChatViewModel(
                 // to compare the safety number. No cooldown is used.
                 if (zchatPreferences.getKeyClaim(peerAddress) != null) {
                     if (zchatPreferences.getPeerNostrPubkey(peerAddress) != null && NostrChatBridge.isOutboundReady()) {
+                        startsAgain()
                         zchatPreferences.setSentNostrBootPubkey(peerAddress, null) // re-arm identity delivery
                         // ZC-1473: the result is told once the send ended, never at the tap.
                         val report = ZbootReport()
@@ -2455,6 +3144,7 @@ class ChatViewModel(
                 // standing consent (which would only meet PENDING).
                 if (!openNeverSpends(peerAddress)) {
                     handshakeOffers()[peerAddress]?.let { offer ->
+                        // ZC-2893: the Retry's Pay lifts it (runHandshakeRetry).
                         askHandshakeRetry(peerAddress, offer)
                         return@launch
                     }
@@ -2468,28 +3158,28 @@ class ChatViewModel(
                         _sendMessageState.value = SendMessageState.Success(reconnectCooldownMessage(wait))
                         return@launch
                     }
-                    zchatPreferences.setSentNostrBootPubkey(peerAddress, null) // re-arm identity delivery
-                    // ZC-1473: the result is told once the send ended (over the relays, on-chain with what it paid, or
-                    // nothing), as a note that stays in the chat; never at the tap.
-                    val report = ZbootReport()
-                    // ZC-792: the tap's own sender is not stopped by a history pass that reads this identity mined.
-                    val job =
-                        registerZbootFrame(peerAddress, ZbootOnChainRule.STANDING_CONSENT, resumeOwed = false)?.let { frame ->
-                            frame.reconnectTap = true
-                            sendNostrBootHandshake(
-                                peerAddress,
-                                ZbootOnChainRule.STANDING_CONSENT,
-                                resumeOwed = false,
-                                frame = frame,
-                                result = report.result,
-                                onRelay = report::relayed,
-                                priceSink = report.sink,
-                            )
-                        }
-                    reportZbootReconnect(peerAddress, job, report)
+                    // ZC-2873 (owner W-262): a ZBOOT no standing allowance covers is never paid on-chain under the standing
+                    // consent by this tap. With no relay route the price is asked first; with one it goes over the relays
+                    // only, and the price is asked when they take nothing. An Open chat never pays (as before).
+                    // T2-extra (a): our own address gets no ZBOOT at all, so nothing is asked either.
+                    val asks =
+                        !zbootQuoteStands(peerAddress) &&
+                            !openNeverSpends(peerAddress) &&
+                            !zchatPreferences.isSelfAddress(peerAddress)
+                    // ZC-2882: a withdrawn setup is asked first even with a relay route (its Pay goes over the relays first).
+                    if (asks && (!freeRoute || zchatPreferences.isAutomaticSetupWithdrawn(peerAddress))) {
+                        askTapZbootPrice(peerAddress) { reconnectTapZboot(peerAddress, ZbootOnChainRule.STANDING_CONSENT, it) }
+                        return@launch
+                    }
+                    startsAgain()
+                    reconnectTapZboot(
+                        peerAddress,
+                        if (asks) ZbootOnChainRule.RELAY_ONLY else ZbootOnChainRule.STANDING_CONSENT,
+                    )
                 } else if (openNeverSpends(peerAddress)) {
                     // ZC-1473: an Open chat has no key exchange to send again (Open never pays); the bootstrap only
                     // repeats a free relay announce of a rotated key. Say so, and claim no re-sent key.
+                    startsAgain()
                     ensureNostrBootstrapSent(peerAddress, force = true)
                     val text = noteCopy.get(R.string.chat_note_reconnect_open)
                     emitSystemNote(peerAddress, setupNoteId(peerAddress, "reconnect"), text)
@@ -2501,10 +3191,22 @@ class ChatViewModel(
                         _sendMessageState.value = SendMessageState.Success(reconnectCooldownMessage(wait))
                         return@launch
                     }
+                    // ZC-2350 (W-212): after a first-contact Cancel the tap asks the key exchange's price; its Pay taps again.
+                    if (askHeldKeyExchangePrice(peerAddress) { reSendOurIdentity(peerAddress, heldKexAnswer(peerAddress)) }) {
+                        return@launch
+                    }
+                    // ZC-2878 (owner W-262): a KEX this tap would pay on-chain under the standing consent asks its price
+                    // first; its Pay taps again with that answer as the consent of that one key exchange.
+                    if (kexAnswered == null && tapPaysOwnKexUnderConsent(peerAddress)) {
+                        askTapKexPrice(peerAddress) { answer -> reSendOurIdentity(peerAddress, answer) }
+                        return@launch
+                    }
+                    // ZC-2910: nothing lifted here: the bootstrap's KEX lifts a withdrawn setup only at the consent gate's PROCEED
+                    // (a Pay answer, [kexAnswered], lifts it at the bootstrap's start).
                     // Torn / first-contact: run the full bootstrap incl. a fresh KEX to re-establish.
                     // ZC-1473: the result is told once the KEX send ended, never at the tap.
                     val kexEnded = CompletableDeferred<KexEnd?>()
-                    startNostrBootstrap(peerAddress, force = true, switch = null, kexEnded = kexEnded)
+                    startNostrBootstrap(peerAddress, force = true, switch = null, kexEnded = kexEnded, kexAnswered = kexAnswered)
                     val end = kexEnded.await()
                     when {
                         end != null && end.sentNow ->
@@ -2521,6 +3223,56 @@ class ChatViewModel(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _sendMessageState.value = SendMessageState.Error(e.toZchatUserMessage(ChatSendCopy.RECONNECT_FAILED))
+            }
+        }
+    }
+
+    /**
+     * The Reconnect tap's ZBOOT under [rule]: the tap's own sender, re-armed over the marker it leaves standing (ZC-2923),
+     * its result told in the chat ([reportZbootReconnect]). ZC-2873: a [ZbootOnChainRule.RELAY_ONLY] send the relays took nothing of
+     * asks the on-chain price instead ([askTapZbootPrice]); its Pay sends again on that answer ([payment]).
+     */
+    private fun reconnectTapZboot(
+        peerAddress: String,
+        rule: ZbootOnChainRule,
+        payment: OwnSetupPayment? = null,
+    ) {
+        // ZC-2883: the marker re-armed here is the one a failed re-delivery puts back (frame.rearmedMarker).
+        // ZC-2923: it is not cleared here: the frame carries the re-arm ([ZbootFrame.rearms]) and only the sender replaces
+        // it with its own write, so a kill or an early exit before that write leaves our delivered identity's marker.
+        val rearmed = zchatPreferences.getSentNostrBootPubkey(peerAddress)
+        // ZC-1473: the result is told once the send ended (over the relays, on-chain with what it paid, or
+        // nothing), as a note that stays in the chat; never at the tap.
+        val report = ZbootReport()
+        // ZC-792: the tap's own sender is not stopped by a history pass that reads this identity mined.
+        val frame = registerZbootFrame(peerAddress, rule, resumeOwed = false)
+        val job =
+            frame?.let {
+                it.reconnectTap = true
+                it.rearms = true
+                it.rearmedMarker = rearmed
+                sendNostrBootHandshake(
+                    peerAddress,
+                    rule,
+                    resumeOwed = false,
+                    frame = it,
+                    result = report.result,
+                    onRelay = report::relayed,
+                    payment = payment,
+                    priceSink = report.sink,
+                    userInitiated = true,
+                )
+            }
+        if (rule != ZbootOnChainRule.RELAY_ONLY || frame == null || job == null) {
+            reportZbootReconnect(peerAddress, job, report)
+            return
+        }
+        processSendScope().launch(Dispatchers.Main.immediate) {
+            job.join()
+            if (!report.result.isCompleted && tapZbootRelayMissed(peerAddress, frame, report.viaRelay)) {
+                askTapZbootPrice(peerAddress) { reconnectTapZboot(peerAddress, ZbootOnChainRule.STANDING_CONSENT, it) }
+            } else {
+                reportZbootReconnect(peerAddress, job, report)
             }
         }
     }
@@ -2663,12 +3415,15 @@ class ChatViewModel(
             }
             userStartsSetupAgain(peerAddress)
             if (!resetEncryptionPaysOnChain(peerAddress)) {
+                // ZC-2350 (W-212): a Reset removes the first-contact hold (the paid Reset ends it at its Pay).
+                // ZC-2373: also a hold only the store holds (written by an earlier process).
+                endFirstContactHold(peerAddress)
                 val skippedOnChainStep = zchatPreferences.getPeerNostrPubkey(peerAddress) == null
                 wipeAndReestablishSecureSession(peerAddress)
                 if (skippedOnChainStep) _sendMessageState.value = SendMessageState.Success(ChatSendCopy.OPEN_NO_ONCHAIN_STEP)
                 return@launch
             }
-            askBeforePaying(PaidAction.RESET_ENCRYPTION, onChainMessages = 2) {
+            askBeforePaying(PaidAction.RESET_ENCRYPTION, onChainMessages = 2, peer = peerAddress) {
                 // ZC-285: the process-wide scope, not this screen's: leaving the chat never cancels the paid reset.
                 processSendScope().launch(Dispatchers.Main.immediate) {
                     try {
@@ -2702,6 +3457,10 @@ class ChatViewModel(
             _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
             return
         }
+        // ZC-1274 (2.6), ZC-2302 item 10: the confirmed Reset replaces the key a first contact in one transaction carried;
+        // its set goes as a pair only once the Reset's own writes were confirmed (a refused write leaves the set as it was,
+        // so the chain still decides it). The wipe below deletes it too, for the unpaid reset.
+        deleteBundleSets(peerAddress)
         kexOwedPeers.add(peerAddress)
         wipeAndReestablishSecureSession(peerAddress, kexOwed = true)
         payQuotedOwedKex(peerAddress, "Reset")
@@ -2737,6 +3496,9 @@ class ChatViewModel(
                 if (result.error.isKeystoneRefusal()) {
                     // The account changed after the caller's check; the KEX stays owed for the account that confirmed it.
                     _sendMessageState.value = SendMessageState.Error(ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP)
+                } else if (saplingDepositMessageOf(result.error) != null) {
+                    // ZC-4069 (Fable F5, final round): this refusal drops the mark; no later block or chat open pays it.
+                    Log.w("KEX", "$what KEX refused as a Sapling deposit: not sent, not kept owed (Retry or a new Reset sends one)")
                 } else {
                     Log.w("KEX", "$what KEX not sent yet (${result.error.javaClass.simpleName}); a later block or chat open pays it")
                 }
@@ -2839,6 +3601,8 @@ class ChatViewModel(
             wipeSessionPrefs(peerAddress, ownBootSent = kexOwed, keepOurKeys = false, keepRefusal = false)
             bumpPeerSessionEpoch(peerAddress)
         }
+        // ZC-1274 (2.6): the identity a first contact in one transaction carried moved on; its set goes as a pair.
+        deleteBundleSets(peerAddress)
         Log.d("ZCHAT_E2E", "Reset secure session for ${peerAddress.take(16)}… — re-running first-contact handshake")
         // B6 FIX 1 — re-establish with a SINGLE KEX. ensureNostrBootstrapSent(force=true) already fires
         // the KEX (leg 1); the old code ALSO called sendKEXMessage directly right before it, so two KEX
@@ -2893,6 +3657,14 @@ class ChatViewModel(
         zchatPreferences.setOwnBootSent(peerAddress, ownBootSent)
         if (!keepSentBoot) zchatPreferences.setSentNostrBootPubkey(peerAddress, null)
         zchatPreferences.setSentKexAckPubkey(peerAddress, null)
+        // ZC-2926: a Reset starts its own exchange (we are its initiator): the contact's earlier KEX we answered no longer makes
+        // us a responder, so its same-key KEXACK cannot lead the responder retry to pay an unquoted KEXACK. The accept of a
+        // contact's new key ([keepOurKeys]) keeps it: that KEX is the one we answer. ZC-2928: a mark an earlier build's Reset
+        // left goes when the contact's KEXACK of that key is stored ([voidReceivedKexAnsweredByKexAck]).
+        if (!keepOurKeys) {
+            zchatPreferences.setReceivedKexPubkey(peerAddress, null)
+            zchatPreferences.setReceivedKexConvId(peerAddress, null)
+        }
         // B6 FIX 2 — do NOT wipe the peer's NOSTR transport identity here. Resetting E2E TRUST is not
         // the same as resetting the TRANSPORT: keeping the peer's NOSTR pubkey/relay preserves inbound
         // DM attribution (NostrChatBridge.dispatch) and the TUNNEL delivery channel THROUGHOUT the
@@ -2995,7 +3767,7 @@ class ChatViewModel(
         ) {
             // ZC-1822: the timer stays as it is.
             if (refusedByTheSpendableMargin(paidActionConfirmation(PaidAction.DISAPPEARING_TIMER, 1).totalCost)) return
-            askBeforePaying(PaidAction.DISAPPEARING_TIMER, onChainMessages = 1) {
+            askBeforePaying(PaidAction.DISAPPEARING_TIMER, onChainMessages = 1, peer = peerAddress) {
                 setDisappearingTtl(peerAddress, ttlSeconds, costConfirmed = true)
             }
             return
@@ -3242,7 +4014,7 @@ class ChatViewModel(
         if (!costConfirmed && modeChangeGoesOnChain(peerAddress, newMode)) {
             // ZC-1822: the mode stays as it is.
             if (refusedByTheSpendableMargin(paidActionConfirmation(PaidAction.MODE_CHANGE, 1).totalCost)) return
-            askBeforePaying(PaidAction.MODE_CHANGE, onChainMessages = 1) {
+            askBeforePaying(PaidAction.MODE_CHANGE, onChainMessages = 1, peer = peerAddress) {
                 changeConversationMode(peerAddress, newMode, costConfirmed = true)
             }
             return
@@ -3531,7 +4303,7 @@ class ChatViewModel(
                 paidActionConfirmation(PaidAction.MODE_CHANGE, plan.onChain).copy(includesChatSetup = plan.includesSetup)
             // ZC-1835: the picker's one-transaction switch applies the margin rule too; the mode stays as it is.
             if (plan.onChain == 1 && refusedByTheSpendableMargin(confirmation.totalCost)) return
-            askBeforePaying(confirmation) {
+            askBeforePaying(confirmation, peer = peerAddress) {
                 viewModelScope.launch { planModeSwitch(peerAddress, newMode, pick, quoted = plan.onChain) }
             }
             return
@@ -3602,7 +4374,8 @@ class ChatViewModel(
                     co.electriccoin.zcash.ui.screen.chat.model.ModeAdoption.movesToPaid(
                         newMode,
                         exchangeComplete,
-                        ourZbootSent = zchatPreferences.getSentNostrBootPubkey(peerAddress) != null,
+                        // ZC-2843: a marker a live sender wrote before its relay publish returned is not a sent ZBOOT.
+                        ourZbootSent = ourZbootDelivered(peerAddress),
                     )
                 zchatPreferences.setModeMovedToPaidByPeer(peerAddress, movesToPaid)
                 if (movesToPaid && !modeMovedToPaidByPeer(peerAddress)) {
@@ -3984,7 +4757,10 @@ class ChatViewModel(
      */
     fun retryKexAckIfResponder(peerAddress: String) {
         viewModelScope.launch {
-            if (!askHeldKexAnswerPrice(peerAddress) && !askHeldOwnSetupPrice(peerAddress)) retryKexAckOnce(peerAddress)
+            // ZC-2837: an Accept the user tapped for this key reports its outcome line (a plain responder retry stays quiet).
+            if (!askHeldKexAnswerPrice(peerAddress) && !askHeldOwnSetupPrice(peerAddress)) {
+                retryKexAckOnce(peerAddress, reportAccept = true)
+            }
         }
     }
 
@@ -4001,6 +4777,8 @@ class ChatViewModel(
         val onAttemptFailed: (Exception) -> Unit,
         // ZC-1338: an Accept tap says so at each wait for a block.
         val onBlockWait: (() -> Unit)? = null,
+        // ZC-2823: an Accept tap's: the funds gate's reason for a stop ([automaticHandshakeSpendAllowed]).
+        val onGateStop: ((AcceptStop) -> Unit)? = null,
     )
 
     /**
@@ -4013,6 +4791,9 @@ class ChatViewModel(
         val onAbove: ((Zatoshi) -> Unit)? = null,
         // ZC-1272: the KEX leg of the question this pays on, used up before anything is paid.
         val coveredKexLeg: Long? = null,
+        // ZC-2251: and the account and owner row of that question's record, captured with the leg.
+        val coveredKexAccount: String? = null,
+        val coveredKexOwnerRow: String? = null,
     )
 
     /** ZC-1235 — [ourKey] is the key of ours the setup carries or is signed with; [actual] what its build would cost. */
@@ -4066,21 +4847,24 @@ class ChatViewModel(
         payAt: (KexAnswerPrice) -> Unit,
     ) {
         when (refusal) {
-            is KexAnswerRefusal.TooLittle ->
-                _sendMessageState.value =
-                    // ZC-1343: never below what one answer costs: the SDK's figure can be for one small note.
-                    SendMessageState.Error(
-                        refusal.need?.let { need ->
-                            ChatSendCopy.kexAnswerShortfall(Zatoshi(maxOf(need.value, onChainSendMinimumCost().value)))
-                        } ?: ChatSendCopy.INSUFFICIENT_BALANCE_SHORT,
-                    )
-            is KexAnswerRefusal.AboveItsPrice -> askKexAnswerTruePrice(refusal.actual, PaidAction.KEX_ANSWER_TRUE_PRICE, payAt)
+            is KexAnswerRefusal.TooLittle -> _sendMessageState.value = SendMessageState.Error(kexAnswerShortfallText(refusal))
+            is KexAnswerRefusal.AboveItsPrice -> askKexAnswerTruePrice(refusal.actual, PaidAction.KEX_ANSWER_TRUE_PRICE, payAt = payAt)
         }
     }
+
+    /**
+     * ZC-1343 — what a build refused for too little ZEC needs, never below what one answer costs (the SDK's figure can be
+     * for one small note).
+     */
+    private fun kexAnswerShortfallText(refusal: KexAnswerRefusal.TooLittle): String =
+        refusal.need?.let { need ->
+            ChatSendCopy.kexAnswerShortfall(Zatoshi(maxOf(need.value, onChainSendMinimumCost().value)))
+        } ?: ChatSendCopy.INSUFFICIENT_BALANCE_SHORT
 
     private fun askKexAnswerTruePrice(
         actual: Zatoshi,
         action: PaidAction,
+        peer: String? = null,
         payAt: (KexAnswerPrice) -> Unit,
     ) {
         val outputs = CreateChunkedMessageProposalUseCase.totalCost(1, CreateChunkedMessageProposalUseCase.DEFAULT_AMOUNT_PER_OUTPUT)
@@ -4092,6 +4876,7 @@ class ChatViewModel(
                 exact = true,
                 networkFee = Zatoshi((actual.value - outputs.value).coerceAtLeast(0L)),
             ),
+            peer = peer,
         ) { payAt(KexAnswerPrice(actual, exact = true)) }
     }
 
@@ -4134,7 +4919,7 @@ class ChatViewModel(
         ) {
             return false
         }
-        askKexAnswerTruePrice(actual, PaidAction.KEX_ANSWER_TRUE_PRICE) { price ->
+        askKexAnswerTruePrice(actual, PaidAction.KEX_ANSWER_TRUE_PRICE, peer = peerAddress) { price ->
             acceptInboundKexRequest(peerAddress, ConfirmedKexAnswer(price, key))
         }
         return true
@@ -4219,7 +5004,9 @@ class ChatViewModel(
                     (!zchatPreferences.isE2EKeyExchangeComplete(peerAddress) && !zchatPreferences.isOwnBootSent(peerAddress))
             }
         if (!due || zchatPreferences.getE2EOurPublicKey(peerAddress) != held.ourKey) return false
-        askKexAnswerTruePrice(held.actual, PaidAction.OWN_SETUP_TRUE_PRICE) { price -> payHeldOwnSetup(peerAddress, held, price) }
+        askKexAnswerTruePrice(held.actual, PaidAction.OWN_SETUP_TRUE_PRICE, peer = peerAddress) { price ->
+            payHeldOwnSetup(peerAddress, held, price)
+        }
         return true
     }
 
@@ -4245,15 +5032,24 @@ class ChatViewModel(
                 when {
                     ourAddress == null || !stands() -> Log.w("KEX", "Pay on our KEX's true price: nothing sent")
                     zchatPreferences.isKexOwed(peerAddress) -> payQuotedOwedKex(peerAddress, "True-price", price)
-                    zchatPreferences.setOwnBootSent(peerAddress, true) ->
+                    zchatPreferences.setOwnBootSent(peerAddress, true) -> {
                         // ZC-1272: this answer replaces the leg the first question covered, which goes when it pays.
+                        // ZC-2251: read once, so the leg, its account and its owner row are of the same record.
+                        val covered = quotedChatSetup(peerAddress)
                         sendKexOnce(
                             peerAddress,
                             ourAddress,
                             stands,
                             retryOf = null,
-                            OwnSetupPayment(price, stands, coveredKexLeg = quotedChatSetup(peerAddress)?.kex),
+                            OwnSetupPayment(
+                                price,
+                                stands,
+                                coveredKexLeg = covered?.kex,
+                                coveredKexAccount = covered?.account,
+                                coveredKexOwnerRow = covered?.ownerRow,
+                            ),
                         )
+                    }
                     else -> Log.e("KEX", "KEX not paid: its bootstrap-sent marker could not be written")
                 }
             } catch (e: Exception) {
@@ -4263,8 +5059,37 @@ class ChatViewModel(
         }
     }
 
+    /** ZC-2928 — [peerAddress]'s KEXACK carrying [key] was stored: a received-KEX mark of that key not answered goes. */
+    private fun voidReceivedKexAnsweredByKexAck(
+        peerAddress: String,
+        key: String,
+    ): Boolean {
+        if (zchatPreferences.getReceivedKexPubkey(peerAddress) != key) return false
+        if (zchatPreferences.getSentKexAckPubkey(peerAddress) == key) return false
+        if (zchatPreferences.getInboundKexAwaitingAccept(peerAddress) != null) return false
+        if (peerAddress in kexAckInFlight) return false
+        zchatPreferences.setReceivedKexPubkey(peerAddress, null)
+        zchatPreferences.setReceivedKexConvId(peerAddress, null)
+        return true
+    }
+
+    /**
+     * ZC-2930 — the read side of [voidReceivedKexAnsweredByKexAck]: where the contact's KEXACK of the stored key is already
+     * stored ([contactKexAckStored]: handled on an earlier build, or its void lost to a kill), a received-KEX mark of that
+     * key goes under the same guards. @return whether the mark went (no answer of ours is owed for it).
+     */
+    private fun voidReceivedKexAnsweredByStoredKexAck(
+        peerAddress: String,
+        key: String,
+    ): Boolean = contactKexAckStored(zchatPreferences, peerAddress) && voidReceivedKexAnsweredByKexAck(peerAddress, key)
+
     /** [retryKexAckIfResponder]'s work, which R9-2's Allow ([grantHandshakeSpendConsent]) also runs for each held KEXACK. */
-    private suspend fun retryKexAckOnce(peerAddress: String) {
+    private suspend fun retryKexAckOnce(
+        peerAddress: String,
+        // ZC-2832: Allow's run (no tap on this chat): an Accept of this key that sent nothing writes its banner line.
+        // ZC-2837: and the chat-open retry ([retryKexAckIfResponder]).
+        reportAccept: Boolean = false,
+    ) {
         val peerKey = zchatPreferences.getE2EPeerPublicKey(peerAddress) ?: return
         // RESPONDER ONLY. We re-ack a peer iff we actually RECEIVED their KEX for this exact key —
         // `getReceivedKexPubkey` is set solely in the received-KEX path, so it (unlike isOwnBootSent,
@@ -4280,14 +5105,46 @@ class ChatViewModel(
         // Cheap pre-check only; payKexAckOnce re-checks it AFTER taking the process-wide claim.
         if (zchatPreferences.getSentKexAckPubkey(peerAddress) == peerKey) return
         val ourAddress = _currentUserAddress.value ?: return
+        // ZC-2832: only an Accept the user tapped for this key reports; a plain responder retry stays quiet as before.
+        val reports = reportAccept && acceptedChatRequests[peerAddress] == peerKey
+        // ZC-2930 (money-path rule 1): the contact's KEXACK of this key is stored, so no answer is owed and none is paid under
+        // the standing consent; the mark goes. An Accept the user tapped for this key keeps its own (quoted) path.
+        if (!reports && voidReceivedKexAnsweredByStoredKexAck(peerAddress, peerKey)) {
+            Log.d("KEX", "Responder retry: the contact's KEXACK of this key is stored — no KEXACK owed, nothing sent")
+            return
+        }
+        var stop: AcceptStop? = null
+        var refused = false
         try {
-            val outcome = payKexAckOnce(peerAddress, peerKey, ourAddress, consumeBudget = false) { answerConversationId(peerAddress) }
+            val outcome =
+                if (reports) {
+                    payKexAckOnce(
+                        peerAddress,
+                        peerKey,
+                        ourAddress,
+                        consumeBudget = false,
+                        // The same handling as without a handler (an answer above its price is held at it); noted only.
+                        onRefused = { refusal ->
+                            refused = true
+                            if (refusal is KexAnswerRefusal.AboveItsPrice) {
+                                holdKexAnswerAtItsTruePrice(peerAddress, peerKey, refusal.actual)
+                            }
+                            // ZC-2837: a build refused for too little ZEC says what it needs on the banner (no toast).
+                            if (refusal is KexAnswerRefusal.TooLittle) setAcceptReason(peerAddress, kexAnswerShortfallText(refusal))
+                        },
+                        onStop = { stop = laterAcceptStop(stop, it) },
+                    ) { answerConversationId(peerAddress) }
+                } else {
+                    payKexAckOnce(peerAddress, peerKey, ourAddress, consumeBudget = false) { answerConversationId(peerAddress) }
+                }
             if (outcome == KexAckOutcome.SENT) {
                 Log.d("KEX", "Responder re-sent KEXACK for ${peerAddress.take(16)}… (#233 handshake retry)")
             }
+            if (reports && outcome == KexAckOutcome.NOT_SENT && !refused) tellWhyAcceptSentNothing(peerAddress, stop, shown = false)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w("KEX", "retryKexAckIfResponder failed: ${e.message}")
+            if (reports) tellWhyAcceptSentNothing(peerAddress, laterAcceptStop(stop, AcceptStop.Unfinished), shown = false)
         }
     }
 
@@ -4324,6 +5181,39 @@ class ChatViewModel(
          */
         PENDING,
     }
+
+    /**
+     * ZC-2823 — why [payKexAckOnce] sent nothing, as its funds gate ([automaticHandshakeSpendAllowed]) and its sender
+     * ([sendKEXAckMessage]) know it, so an Accept tap says it without reading the state again.
+     */
+    private sealed interface AcceptStop {
+        /** A ChatSendCopy text that names the stop; nothing of this attempt was submitted. */
+        class Says(
+            val text: String,
+        ) : AcceptStop
+
+        /** The funds gate: [account] (as the gate read it) cannot pay one handshake. Nothing was built. */
+        class FundsGate(
+            val account: WalletAccount,
+        ) : AcceptStop
+
+        /** MAY_HAVE_BEEN_SENT: the SDK stored the answer and its submit then failed. Never "nothing paid". */
+        object MayHaveBeenSent : AcceptStop
+
+        /** An error this phone cannot prove sent nothing. No "nothing paid" either. */
+        object Unfinished : AcceptStop
+    }
+
+    /** ZC-2823 — [next] after [current]: a stop that may have paid is never replaced by one that says nothing was. */
+    private fun laterAcceptStop(
+        current: AcceptStop?,
+        next: AcceptStop,
+    ): AcceptStop =
+        when {
+            current === AcceptStop.MayHaveBeenSent -> current
+            current === AcceptStop.Unfinished && next !== AcceptStop.MayHaveBeenSent -> current
+            else -> next
+        }
 
     /**
      * R2-2 (a) — true when [peerAddress] has no chat with us yet: no key of ours for them, E2E never turned on for
@@ -4380,6 +5270,7 @@ class ChatViewModel(
                 val key = zchatPreferences.getE2EPeerPublicKey(peerAddress)
                 zchatPreferences.clearE2EPeerState(peerAddress)
                 if (key != null && zchatPreferences.getInboundKexAwaitingAccept(peerAddress) == key) {
+                    dropAcceptSlotCopy(peerAddress)
                     zchatPreferences.setInboundKexAwaitingAccept(peerAddress, null)
                 }
                 true
@@ -4486,20 +5377,36 @@ class ChatViewModel(
         // or asks the true price. Round 2: a Pay answers the key it asked about; for any other request it pays nothing and
         // that request's own Accept stands.
         confirmed: ConfirmedKexAnswer? = null,
+        // ZC-2374: false for an Accept resumed without a tap on this chat (a block resuming one that waited for the funds,
+        // Allow answering those that waited for the consent): it does not end the first-contact hold.
+        userTap: Boolean = true,
     ) {
         userStartsSetupAgain(peerAddress)
+        // ZC-2350 (W-212): the user's Accept ends a first-contact hold of this chat.
+        if (userTap) endKnownFirstContactHold(peerAddress)
         // ZC-739: no answer is paid while the contact's new key waits for the user; the hold stays and the tap says why.
         if (blockedByKeyChange(peerAddress)) return
+        // ZC-2823: a new tap starts with no reason on the banner; this tap's own end writes the next one.
+        if (userTap) setAcceptReason(peerAddress, null)
         viewModelScope.launch {
-            val waitingKey = zchatPreferences.getInboundKexAwaitingAccept(peerAddress) ?: return@launch
+            // ZC-2802: no tap ends silently; each exit below that sends nothing says why (a resumed run stays quiet).
+            val waitingKey =
+                zchatPreferences.getInboundKexAwaitingAccept(peerAddress) ?: return@launch tellAcceptNotSent(
+                    peerAddress,
+                    ChatSendCopy.ACCEPT_REQUEST_NOT_WAITING,
+                    shown = userTap,
+                )
             if (confirmed != null && confirmed.key != waitingKey) {
                 Log.w("KEX", "Pay on a true-price question: the request changed — nothing sent")
+                // ZC-2823 (Grok 98dc1bc25 Important 1): Pay / Allow on a request that changed says why; nothing was built.
+                if (userTap) tellAcceptNotSent(peerAddress, ChatSendCopy.ACCEPT_REQUEST_KEY_REPLACED)
                 return@launch
             }
             // ZC-1017 (W-57): an Open chat never pays. Its held key exchange is answered only through the Tunnel offer
             // ([acceptOpenChatTunnelOffer]), which switches the chat to Tunnel first; the hold stays.
             if (zchatPreferences.getConversationMode(peerAddress) == ConversationMode.OPEN) {
                 Log.i("KEX", "Accepted chat request in an Open chat — nothing sent (the Tunnel offer answers it)")
+                if (userTap) tellAcceptNotSent(peerAddress, ChatSendCopy.OPEN_NO_ONCHAIN_STEP)
                 return@launch
             }
             // ZC-693: the hold is NOT cleared here. The accept is remembered for this process (the answer of this key
@@ -4508,12 +5415,20 @@ class ChatViewModel(
             acceptedChatRequests[peerAddress] = waitingKey
             // ZC-1047: a new Accept asks the price question again, even after "Not now" to an earlier one.
             dismissedAutomaticSetups.remove(QueuedAutomaticSetup(AutomaticSetupKind.KEXACK, peerAddress))
+            // ZC-2912: the banner's priced Accept is the answer to our KEXACK: an earlier tap Cancel's hold of it ends, so
+            // the Accept asks no Allow a second time. A "Not now" mark of it (ZC1013-X1) is not a tap hold: it stays.
+            if (userTap) AutomaticSetupQueue.endHoldOnly(QueuedAutomaticSetup(AutomaticSetupKind.KEXACK, peerAddress), zchatPreferences)
             val peerKey = zchatPreferences.getE2EPeerPublicKey(peerAddress)?.takeIf { it == waitingKey }
             if (peerKey == null) {
                 Log.w("KEX", "Accepted chat request's key was replaced — nothing sent")
+                if (userTap) tellAcceptNotSent(peerAddress, ChatSendCopy.ACCEPT_REQUEST_KEY_REPLACED)
                 return@launch
             }
-            val ourAddress = _currentUserAddress.value ?: return@launch
+            val ourAddress =
+                _currentUserAddress.value ?: run {
+                    if (userTap) tellAcceptNotSent(peerAddress, ChatSendCopy.ACCEPT_ADDRESS_LOADING)
+                    return@launch
+                }
             // ZC-893 (FC-2B, 5.4b item 2): the key the user accepted is taken on purpose; recorded before its answer is paid.
             zchatPreferences.setKexAskedKey(peerAddress, peerKey)
             // ZC-634 (5.5 item 2): a key this wallet's own mined answer answered with no settled answer stays a claim after
@@ -4526,10 +5441,13 @@ class ChatViewModel(
                     }
                 if (!marked) {
                     Log.w("KEX", "Accepted chat request: its claim mark was not saved — nothing sent")
+                    if (userTap) tellAcceptNotSent(peerAddress, ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
                     return@launch
                 }
             }
             var refusal: KexAnswerRefusal? = null
+            // ZC-2823: why nothing was sent, as the gate and the sender report it.
+            var stop: AcceptStop? = null
             // ZC-1392: the account this tap (or the wait it resumes, run only under that account) pays from.
             val tapAccount = selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf)
             val outcome =
@@ -4550,35 +5468,65 @@ class ChatViewModel(
                         answerPrice = confirmed?.price ?: handshakeAnswerPrice(),
                         onRefused = { refusal = it },
                         onFundsWait = { tellAcceptWaitsForFunds(peerAddress, peerKey, tapAccount) },
+                        onStop = { stop = laterAcceptStop(stop, it) },
                     ) {
                         answerConversationId(peerAddress)
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w("KEX", "Accepted chat request: KEXACK failed: ${e.message}")
+                    // ZC-2823: not proven to have sent nothing (it may follow a submit): no "nothing paid".
+                    stop = laterAcceptStop(stop, AcceptStop.Unfinished)
                     KexAckOutcome.NOT_SENT
                 }
             // ZC-1338: a later tap meets the waiting answer: the same words, and still one answer (kexAckInFlight).
-            if (outcome == KexAckOutcome.IN_FLIGHT) tellAcceptWaitsForFunds(peerAddress, peerKey, tapAccount)
+            // ZC-2803: a tap that meets an answer being sent (no Accept waiting for the funds for this key) says so and arms
+            // no wait.
+            if (outcome == KexAckOutcome.IN_FLIGHT) {
+                if (acceptsWaitingForFunds[peerAddress]?.key == peerKey) {
+                    tellAcceptWaitsForFunds(peerAddress, peerKey, tapAccount)
+                } else {
+                    // ZC-2823: the banner's line says "being sent" from the claim itself; no reason is kept for it.
+                    tellAcceptNotSent(peerAddress, ChatSendCopy.ACCEPT_ANSWER_BEING_SENT, line = false)
+                }
+            }
             offerAcceptAgainIfNothingSent(peerAddress, peerKey, outcome)
             // ZC-1338: this run's waits ended with the funds still confirming: a later block starts the next run, same tap.
             // ZC-1375: and a run of a standing wait that the funds gate stopped before any build (nothing spendable yet, no
             // refusal) is still that wait: it is kept within its limit, and a later block tries again.
+            // ZC-2823: never after an answer that may have been sent (its words would say "nothing paid yet").
+            // ZC-2836 (nit b): nor after one that could not be finished (it may have been sent too).
             val keepsWaiting =
-                (refusal as? KexAnswerRefusal.TooLittle)?.stillConfirming == true ||
-                    (outcome == KexAckOutcome.NOT_SENT && refusal == null && fundsGateStopsWait(peerAddress, peerKey))
+                stop !== AcceptStop.MayHaveBeenSent &&
+                    stop !== AcceptStop.Unfinished &&
+                    (
+                        (refusal as? KexAnswerRefusal.TooLittle)?.stillConfirming == true ||
+                            (outcome == KexAckOutcome.NOT_SENT && refusal == null && fundsGateStopsWait(peerAddress, peerKey))
+                    )
             if (keepsWaiting) tellAcceptWaitsForFunds(peerAddress, peerKey, tapAccount)
             if (!keepsWaiting && outcome != KexAckOutcome.IN_FLIGHT) {
                 // ZC-1391: an earlier process's waits are read first, so this one's end removes it and keeps the others.
                 restoreAcceptWaits()
-                acceptsWaitingForFunds.remove(peerAddress)
+                // ZC-2832: the wait's end clears the kept reason; this run's own end below writes the next one.
+                if (acceptsWaitingForFunds.remove(peerAddress) != null) setAcceptReason(peerAddress, null)
                 storeAcceptWaits()
+                acceptWaitsChanged()
+            }
+            // ZC-2832: every run, tapped or resumed (a block, Allow), writes its banner line; only a tap shows the toast.
+            if (outcome == KexAckOutcome.NOT_SENT && refusal == null && !keepsWaiting) {
+                tellWhyAcceptSentNothing(peerAddress, stop, shown = userTap)
+            }
+            // ZC-2823: our own key exchange answers this key; nothing was built or paid.
+            if (userTap && outcome == KexAckOutcome.ANSWERED_BY_OUR_KEX) {
+                tellAcceptNotSent(peerAddress, ChatSendCopy.ACCEPT_ANSWERED_BY_OUR_KEX)
             }
             refusal?.takeUnless { keepsWaiting }?.let {
                 acceptedChatRequests.remove(peerAddress, peerKey)
                 // Round 2: a question on a request that has changed could only be refused on Pay.
                 if (it is KexAnswerRefusal.TooLittle || kexRequestStands(peerAddress, peerKey)) {
                     tellKexAnswerRefusal(it) { price -> acceptInboundKexRequest(peerAddress, ConfirmedKexAnswer(price, peerKey)) }
+                    // ZC-2823: a refusal's notice (not a question) stays as the banner's line too.
+                    (_sendMessageState.value as? SendMessageState.Error)?.let { shown -> setAcceptReason(peerAddress, shown.message) }
                 }
             }
         }
@@ -4595,17 +5543,19 @@ class ChatViewModel(
         val now = System.currentTimeMillis()
         for ((peer, wait) in acceptsWaitingForFunds) {
             if (now > wait.until || zchatPreferences.getInboundKexAwaitingAccept(peer) != wait.key) {
-                acceptsWaitingForFunds.remove(peer, wait)
+                // ZC-2832: an ended wait (its limit passed, its request gone) leaves no kept reason behind.
+                if (acceptsWaitingForFunds.remove(peer, wait)) setAcceptReason(peer, null)
                 storeAcceptWaits()
             }
         }
+        acceptWaitsChanged()
         // ZC-1392 (money-path rule 2): a wait is run only while the account that tapped Accept is selected; under another
         // account it stays, within its limit, for that one (also after a restart, and after a switch with no restart).
         viewModelScope.launch {
             val selected = selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf)
             for ((peer, wait) in acceptsWaitingForFunds) {
                 if (peer in kexAckInFlight || wait.account != selected) continue
-                acceptInboundKexRequest(peer)
+                acceptInboundKexRequest(peer, userTap = false)
                 return@launch
             }
         }
@@ -4627,14 +5577,90 @@ class ChatViewModel(
                 ?: AcceptFundsWait(peerKey, System.currentTimeMillis() + ACCEPT_FUNDS_WAIT_LIMIT_MS, account)
         }
         storeAcceptWaits()
+        // ZC-2832: the banner draws the waiting text from this live wait (never a kept reason); an older reason goes.
+        setAcceptReason(peerAddress, null)
+        acceptWaitsChanged()
         when (_sendMessageState.value) {
             is SendMessageState.NeedsHandshakeSpendConsent,
             is SendMessageState.NeedsPaidActionConfirmation,
             is SendMessageState.NeedsIronwoodMigration,
             is SendMessageState.NeedsOrchardShielding,
+            // ZC-2823 (Grok 98dc1bc25 Important 3): a send in flight keeps its Sending state.
+            SendMessageState.Sending,
             -> return
             else -> _sendMessageState.value = SendMessageState.Error(ChatSendCopy.KEX_ANSWER_WAITS_FOR_FUNDS)
         }
+    }
+
+    /**
+     * ZC-2802 — an Accept tap that sends nothing says why: [text] is shown unless a question is on screen (a question is
+     * never replaced). Nothing is armed, queued or paid here.
+     * ZC-2823: it is also [peerAddress]'s banner line ([acceptNotices]), kept after the toast ([line] false: the banner says
+     * it from the claim already); and a send in flight keeps its Sending state (the line still says why).
+     */
+    private fun tellAcceptNotSent(
+        peerAddress: String,
+        text: String,
+        // A run resumed without a tap shows no toast (ZC-2832: its banner line is written when [line]).
+        shown: Boolean = true,
+        line: Boolean = shown,
+    ) {
+        if (shown) {
+            when (_sendMessageState.value) {
+                is SendMessageState.NeedsHandshakeSpendConsent,
+                is SendMessageState.NeedsPaidActionConfirmation,
+                is SendMessageState.NeedsIronwoodMigration,
+                is SendMessageState.NeedsOrchardShielding,
+                -> return
+                SendMessageState.Sending -> Unit
+                else -> _sendMessageState.value = SendMessageState.Error(text)
+            }
+        }
+        if (line) setAcceptReason(peerAddress, text)
+    }
+
+    /**
+     * ZC-2802, ZC-2823 — after an Accept tap whose answer was not sent, with no refusal told and no wait kept: why, as
+     * [payKexAckOnce], its gate ([automaticHandshakeSpendAllowed]) and its sender ([sendKEXAckMessage]) reported it ([stop]):
+     * - a stop's own text (no key pair of ours, Keystone, the store paused a paid step);
+     * - the funds gate: the price the question quotes for this answer ([chatRequestAcceptTransactions],
+     *   [handshakeSpendQuote]), what can pay another person now on the account the gate read, and "confirming" only when
+     *   that plus the Ironwood ZEC still confirming covers the price (else add ZEC). ZC-2802 (Fable change 3, W-137): this
+     *   arms nothing; no Accept wait is kept, so ZEC that arrives pays nothing without a new tap;
+     * - MAY_HAVE_BEEN_SENT: it may have been sent and is being checked, never "nothing paid";
+     * - an error not proven to have sent nothing: no "nothing paid" claim;
+     * - no reported stop: every such NOT_SENT stopped before a submit (a gate, a failed build), so nothing was paid.
+     * A question on screen is never replaced. A notice already on screen (the gate's own Keystone notice, the storage notice)
+     * is replaced by the same reason, which also stays as the banner's line.
+     */
+    private suspend fun tellWhyAcceptSentNothing(
+        peerAddress: String,
+        stop: AcceptStop?,
+        // ZC-2832: false for a run without a tap: the banner line only, no toast.
+        shown: Boolean = true,
+    ) {
+        val text =
+            when (stop) {
+                is AcceptStop.Says -> stop.text
+                AcceptStop.MayHaveBeenSent -> ChatSendCopy.ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT
+                AcceptStop.Unfinished -> ChatSendCopy.ACCEPT_ANSWER_UNFINISHED
+                is AcceptStop.FundsGate ->
+                    runCatching {
+                        val account = stop.account
+                        val ironwood = account.unified.ironwood
+                        val price = handshakeSpendQuote(chatRequestAcceptTransactions(peerAddress))
+                        val spendable = account.peerSpendableBalance
+                        val pending = (ironwood.changePending + ironwood.valuePending).value
+                        ChatSendCopy.acceptFundsGate(
+                            price = price,
+                            spendable = spendable,
+                            // ZC-2823 (Fable 98dc1bc25 finding 3): waiting helps only when the confirming ZEC covers the price.
+                            confirming = pending > 0L && spendable.value + pending >= price.value,
+                        )
+                    }.getOrNull()
+                null -> null
+            } ?: ChatSendCopy.ACCEPT_NOT_SENT_TRY_AGAIN
+        tellAcceptNotSent(peerAddress, text, shown = shown, line = true)
     }
 
     /**
@@ -4683,6 +5709,8 @@ class ChatViewModel(
             if (fields.size != 4 || until == null || until < now || until > now + ACCEPT_FUNDS_WAIT_LIMIT_MS) continue
             acceptsWaitingForFunds.putIfAbsent(fields[0], AcceptFundsWait(fields[1], until, fields[3].ifEmpty { null }))
         }
+        // ZC-2832: a restored wait is drawn on the banner as the tap's was.
+        acceptWaitsChanged()
     }
 
     /**
@@ -4815,6 +5843,7 @@ class ChatViewModel(
             }
             zchatPreferences.setConversationMode(peerAddress, ConversationMode.TUNNEL)
             zchatPreferences.setConversationModeExplicit(peerAddress)
+            dropAcceptSlotCopy(peerAddress)
             if (zchatPreferences.getInboundKexAwaitingAccept(peerAddress) != null &&
                 !zchatPreferences.setInboundKexAwaitingAccept(peerAddress, null)
             ) {
@@ -5005,6 +6034,8 @@ class ChatViewModel(
         onRefused: ((KexAnswerRefusal) -> Unit)? = null,
         // ZC-1338: an Accept tap's; see sendKEXAckMessage.
         onFundsWait: (() -> Unit)? = null,
+        // ZC-2823: an Accept tap's: why nothing was sent, as this function, its gate and its sender know it.
+        onStop: ((AcceptStop) -> Unit)? = null,
         convId: suspend () -> String,
     ): KexAckOutcome {
         // ZC-880: no paid answer in Open, and no automatic budget slot consumed for one.
@@ -5048,6 +6079,7 @@ class ChatViewModel(
             // ZC-599 (5.4 item 6): with no key pair of ours for the contact no answer can be built: nothing is spent.
             if (zchatPreferences.getE2EOurPublicKey(peerAddress) == null || zchatPreferences.getE2EPrivateKey(peerAddress) == null) {
                 Log.w("KEX", "KEXACK for ${peerAddress.redactAddress()} not sent: no key pair of ours for this chat")
+                onStop?.invoke(AcceptStop.Says(ChatSendCopy.ACCEPT_NO_KEY_PAIR))
                 return KexAckOutcome.NOT_SENT
             }
             if (consumeBudget &&
@@ -5074,6 +6106,7 @@ class ChatViewModel(
                         confirmedByQuote,
                         answerPrice,
                         onFundsWait,
+                        onStop,
                     ) { refusal ->
                         when {
                             onRefused != null -> onRefused(refusal)
@@ -5084,6 +6117,7 @@ class ChatViewModel(
                 } catch (e: Exception) {
                     if (!mayReArmHandshakeMarker(e)) throw e // may already be on the wire: keep the marker
                     Log.e("KEX", "KEXACK send failed", e)
+                    onStop?.invoke(AcceptStop.Unfinished)
                     KexAckOutcome.NOT_SENT
                 }
             if (outcome == KexAckOutcome.NOT_SENT) {
@@ -5133,11 +6167,38 @@ class ChatViewModel(
         peerKey: String,
     ) {
         acceptedChatRequests.remove(peerAddress, peerKey)
-        if (zchatPreferences.getInboundKexAwaitingAccept(peerAddress) == peerKey &&
-            !zchatPreferences.setInboundKexAwaitingAccept(peerAddress, null)
-        ) {
+        // ZC-2876: the ZBOOT this process kept beside this hold (its Accept slot) goes with the hold; it is handed on below.
+        // After a restart there is no copy: the next pass reads the same ZBOOT from the chain and adopts it, as before.
+        val holdOfThisKey = zchatPreferences.getInboundKexAwaitingAccept(peerAddress) == peerKey
+        val slotBoot =
+            if (holdOfThisKey) {
+                // ZC-2895: read before the hold clears; a copy the stored slot no longer holds (a blocked relay key forgot
+                // it, a hold of another key dropped it) is handed on never.
+                val storedSlot = runCatching { zchatPreferences.getAcceptWaitingBoot(peerAddress) }.getOrNull()
+                synchronized(acceptSlotBootsInProcess) { acceptSlotBootsInProcess[zchatPreferences]?.remove(peerAddress) }
+                    ?.takeIf { it.first == peerKey }
+                    ?.second
+                    ?.takeIf { it == storedSlot }
+            } else {
+                null
+            }
+        if (holdOfThisKey && !zchatPreferences.setInboundKexAwaitingAccept(peerAddress, null)) {
             Log.w("KEX", "Chat request of ${peerAddress.redactAddress()} answered; clearing its hold was not saved")
+        } else if (slotBoot != null && zchatPreferences.getE2EPeerPublicKey(peerAddress) == peerKey) {
+            // ZC-2876: the answered request's held ZBOOT goes through the unchanged gate now, as a claim's released one
+            // (stored.releasedBoot); its reply goes over the relays only, so nothing is paid beside the answer.
+            routeIncomingBoot(peerAddress, slotBoot, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
         }
+        // ZC-2832: the answered request's reason goes, so a later request from this contact opens with no old line.
+        setAcceptReason(peerAddress, null)
+    }
+
+    /**
+     * ZC-2890 — drop this process's copy of [peerAddress]'s Accept slot wherever the stored slot goes (Delete chat, a hold
+     * cleared). A dropped copy only loses the relay-only hand-on; the next pass reads the ZBOOT again, as after a restart.
+     */
+    private fun dropAcceptSlotCopy(peerAddress: String) {
+        synchronized(acceptSlotBootsInProcess) { acceptSlotBootsInProcess[zchatPreferences]?.remove(peerAddress) }
     }
 
     /** Re-arm a KEXACK marker this attempt stamped, without touching one a Reset or another key wrote. */
@@ -5185,6 +6246,37 @@ class ChatViewModel(
          * mined does not stop this sender (the hour rule of the paid record still does); every other sender is stopped.
          */
         var reconnectTap = false
+
+        /**
+         * ZC-2842: no ZBOOT marker stood for the peer when this sender wrote its own (read just before the write): our
+         * relay identity was never delivered to them. A rotation re-delivery over a delivered one is not such a frame.
+         */
+        var noMarkerBefore = false
+
+        /**
+         * ZC-2861: the marker that stood for the peer when this sender wrote its own, when it named another identity of
+         * ours (a rotation's re-delivery); null otherwise. Such a re-delivery is paid on-chain only against a quote.
+         */
+        var otherMarkerBefore: String? = null
+
+        /**
+         * ZC-2883: the marker a Reconnect tap re-armed just before this sender started, so the sender reads the identity it
+         * re-delivers over ([otherMarkerBefore]) and a failed attempt keeps it; null otherwise.
+         */
+        var rearmedMarker: String? = null
+
+        /**
+         * ZC-2923: a Reconnect tap's sender: it re-delivers our identity although the stored marker may name it (the tap
+         * left the marker as it was, [rearmedMarker]); only this sender's own write replaces that marker.
+         */
+        var rearms = false
+
+        /**
+         * ZC-2903: a failed re-delivery of the identity [rearmedMarker] named (the same identity, delivered before the tap)
+         * kept that marker ([finishZbootFrame]) instead of re-arming it; a relay-only tap still asks its price
+         * ([tapZbootRelayMissed]).
+         */
+        @Volatile var keptRearmedMarker = false
     }
 
     private data class ZbootEvidence(
@@ -5263,7 +6355,8 @@ class ChatViewModel(
             withdrawOwnedZbootQuote(scope, work)
             return false
         }
-        return zchatPreferences.isZbootQuoted(scope.peer)
+        // ZC-2216: nor an allowance granted for a row the user deleted (its owner is read only while one stands).
+        return zchatPreferences.isZbootQuoted(scope.peer) && !zbootAllowanceOwnerRefuses(scope.peer)
     }
 
     private fun frameZbootQuoteStands(frame: ZbootFrame): Boolean =
@@ -5318,6 +6411,24 @@ class ChatViewModel(
 
     /** Preserve mined delivery on every exit; stale callbacks cannot rearm a new action's marker. */
     private fun finishZbootFrame(frame: ZbootFrame, rearm: Boolean) {
+        // ZC-2883: every exit of a re-delivery of our rotated identity that pays nothing (a refused automatic sender, a
+        // quoted Rotate or Pay sender whose build failed or whose answer no longer stands) puts back the marker it
+        // replaced, so no later automatic trigger and no restart reads a first delivery and pays it under the consent.
+        // Not while a stored allowance of a confirmed question stands for it: the block retry pays that one on its quote.
+        // ZC-2927: a put-back the store refused leaves the frame's own marker standing; neither clear below drops it to
+        // null, so no later automatic trigger reads a first delivery and pays it (a Reconnect tap re-delivers over it).
+        val putBackRefused =
+            rearm && frame.otherMarkerBefore != null && !frameZbootQuoteStands(frame) && !restoreOtherMarkerBefore(frame)
+        // ZC-2903: and a Reconnect tap's re-delivery of the identity its re-armed marker named (delivered before the tap)
+        // that paid nothing keeps that marker, so no later automatic trigger reads a first delivery and pays it.
+        val keepsRearmed =
+            rearm &&
+                frame.rearmedMarker != null &&
+                frame.rearmedMarker == frame.identity &&
+                !frame.handedOff &&
+                frame.identity !in frame.mined &&
+                !frameZbootQuoteStands(frame)
+        if (keepsRearmed) frame.keptRearmedMarker = true
         val own =
             withZbootFrame(frame) { work ->
                 val identity = frame.identity ?: return@withZbootFrame
@@ -5334,7 +6445,7 @@ class ChatViewModel(
                                 markerPending = identity,
                             )
                     }
-                } else if (rearm && !frame.handedOff && marker == identity) {
+                } else if (rearm && !frame.handedOff && marker == identity && !keepsRearmed && !putBackRefused) {
                     zchatPreferences.setSentNostrBootPubkey(frame.scope.peer, null)
                 }
             }
@@ -5343,7 +6454,8 @@ class ChatViewModel(
         // marker (a Reset has cleared it already), so the new action's ZBOOT is not swallowed as "already delivered".
         // Never after the attempt was handed to the SDK, and never in another wallet's store ([withZbootWork]).
         val identity = frame.identity
-        if (own == null && rearm && !frame.handedOff && identity != null && identity !in frame.mined) {
+        val clearsOwn = rearm && !keepsRearmed && !putBackRefused
+        if (own == null && clearsOwn && !frame.handedOff && identity != null && identity !in frame.mined) {
             withZbootWork(frame.scope, create = false) {
                 if (zchatPreferences.getSentNostrBootPubkey(frame.scope.peer) == identity) {
                     zchatPreferences.setSentNostrBootPubkey(frame.scope.peer, null)
@@ -5558,7 +6670,8 @@ class ChatViewModel(
             withdrawZbootQuote(peerAddress)
             return false
         }
-        return zchatPreferences.isZbootQuoted(peerAddress)
+        // ZC-2216: nor an allowance granted for a row the user deleted (its owner is read only while one stands).
+        return zchatPreferences.isZbootQuoted(peerAddress) && !zbootAllowanceOwnerRefuses(peerAddress)
     }
 
     /**
@@ -5573,14 +6686,21 @@ class ChatViewModel(
         peerAddress: String,
         account: String?,
         protectedSession: Boolean = false,
+        // ZC-2216: the unsent row this allowance is granted for (null: none; a stale owner is cleared either way).
+        ownerRow: String? = null,
         scope: ZbootScope = zbootScope(peerAddress),
         finishGrant: () -> Boolean = { true },
     ): Boolean =
         withZbootWork(scope) { work ->
             val wasQuoted = zchatPreferences.isZbootQuoted(peerAddress)
+            // ZC-2216: the account, then the owner row, then the allowance (ZC-1390's order): a cut-off grant leaves
+            // none.
             val saved =
-                zchatPreferences.setZbootQuotedAccount(peerAddress, account) &&
-                    zchatPreferences.setZbootQuoted(peerAddress, true) &&
+                synchronized(coveredSetupLock) {
+                    zchatPreferences.setZbootQuotedAccount(peerAddress, account) &&
+                        writeZbootQuotedRow(peerAddress, ownerRow, allowanceStands = wasQuoted) &&
+                        zchatPreferences.setZbootQuoted(peerAddress, true)
+                } &&
                     finishGrant()
             if (saved) {
                 work.owner = ZbootOwner(zbootGrantOrder.incrementAndGet(), protectedSession)
@@ -5622,6 +6742,124 @@ class ChatViewModel(
     }
 
     /**
+     * ZC-2830 — our ZBOOT for the user's own tap (a Call or Reconnect tap, a confirmed mode switch): the sender's
+     * [userInitiated] frame, under [rule] (null: as [sendNostrBootHandshake] chooses for a peer).
+     */
+    private fun sendNostrBootHandshakeOnTap(
+        peerAddress: String,
+        rule: ZbootOnChainRule? = null,
+    ) {
+        val chosen =
+            rule ?: if (zbootQuoteStands(peerAddress)) ZbootOnChainRule.QUOTED_IN_SHIELDED else ZbootOnChainRule.STANDING_CONSENT
+        val frame = registerZbootFrame(peerAddress, chosen, resumeOwed = false) ?: return
+        sendNostrBootHandshake(peerAddress, chosen, resumeOwed = false, frame = frame, userInitiated = true)
+    }
+
+    /**
+     * ZC-2873 (owner W-262, money-path rule 1) — whether a Call or Reconnect tap's ZBOOT to [peerAddress] goes free over
+     * the relays now: we hold the contact's relay key and the relays are ready. Otherwise it can only go on-chain.
+     */
+    private fun tapZbootRelayRouteReady(peerAddress: String): Boolean =
+        zchatPreferences.getPeerNostrPubkey(peerAddress) != null && NostrChatBridge.isOutboundReady()
+
+    /**
+     * ZC-2873 (owner W-262) — the priced question (Pay / Cancel) before a Call or Reconnect tap pays our ZBOOT to
+     * [peerAddress] on-chain, also under the standing consent: one on-chain message ([PaidAction.RELAY_IDENTITY_RESEND]).
+     * Pay runs [send] with this answer as the consent of that one sender ([OwnSetupPayment], as the true-price Pay of
+     * [payHeldOwnSetup]): over the relays first (free), else on-chain once at the usual handshake price, while the key of
+     * ours it asked about stands. The answer itself is not stored: it pays that one sender only. ZC-2882: Cancel pays
+     * nothing and holds the contact out of the standing consent, and Pay alone lifts a withdrawn setup
+     * ([askTapSetupPrice]).
+     */
+    private fun askTapZbootPrice(
+        peerAddress: String,
+        send: (OwnSetupPayment) -> Unit,
+    ) {
+        val ourKey = zchatPreferences.getE2EOurPublicKey(peerAddress)
+        askTapSetupPrice(peerAddress, PaidAction.RELAY_IDENTITY_RESEND) {
+            send(OwnSetupPayment(handshakeAnswerPrice(), stands = { zchatPreferences.getE2EOurPublicKey(peerAddress) == ourKey }))
+        }
+    }
+
+    /** ZC-2873 — the Call tap's ZBOOT on the Pay of [askTapZbootPrice]: the tap's own sender, paid on [payment]. */
+    private fun sendTapZbootOnItsAnswer(
+        peerAddress: String,
+        payment: OwnSetupPayment,
+    ) {
+        val rule = ZbootOnChainRule.STANDING_CONSENT
+        val frame = registerZbootFrame(peerAddress, rule, resumeOwed = false) ?: return
+        sendNostrBootHandshake(peerAddress, rule, resumeOwed = false, frame = frame, payment = payment, userInitiated = true)
+    }
+
+    /**
+     * ZC-2873 — a tap's relay-only sender for [frame] ended without the relays taking our identity, and it got as far as
+     * writing its marker, which it re-armed: our ZBOOT can only go on-chain now, so the tap asks its price.
+     */
+    private fun tapZbootRelayMissed(
+        peerAddress: String,
+        frame: ZbootFrame,
+        relayed: Boolean,
+    ): Boolean {
+        if (relayed) return false
+        val identity = frame.identity ?: return false
+        return frame.keptRearmedMarker || zchatPreferences.getSentNostrBootPubkey(peerAddress) != identity
+    }
+
+    /**
+     * ZC-2873 (owner W-262) — our ZBOOT for a Call tap (the forced bootstrap). A ZBOOT a standing allowance covers, or one
+     * that cannot be paid on-chain anyway (an Open chat, our own address, no secure session, our current identity already
+     * delivered), goes as before ([sendNostrBootHandshakeOnTap]). Otherwise it is never paid on-chain under the standing
+     * consent: with the relay route ready it goes over the relays only, and when they take nothing the price is asked; with
+     * no relay route the price is asked first ([askTapZbootPrice]).
+     *
+     * ZC-2882: [liftsWithdrawal] (a tap with no answer yet) — a withdrawn setup is lifted where this sends without a
+     * question, as before; where it asks, only its Pay lifts it, and a withdrawn contact is asked first even with a relay
+     * route (its Pay goes over the relays first).
+     */
+    private suspend fun sendCallTapZboot(
+        peerAddress: String,
+        liftsWithdrawal: Boolean = false,
+    ) {
+        val current = deriveOurNostrIdentity()?.publicKey
+        // ZC-2893: whether our ZBOOT can go at all now (no secure session, our current identity delivered: it sends nothing).
+        val due =
+            !zchatPreferences.isSelfAddress(peerAddress) &&
+                current != null &&
+                zchatPreferences.getE2EPrivateKey(peerAddress) != null &&
+                zchatPreferences.getE2EPeerPublicKey(peerAddress) != null &&
+                zchatPreferences.getSentNostrBootPubkey(peerAddress) != current
+        if (zbootQuoteStands(peerAddress) || openNeverSpends(peerAddress) || !due) {
+            // ZC-2893: a tap whose ZBOOT sends nothing lifts nothing.
+            if (liftsWithdrawal && due) userStartsSetupAgain(peerAddress)
+            sendNostrBootHandshakeOnTap(peerAddress)
+            return
+        }
+        val paid = { payment: OwnSetupPayment -> sendTapZbootOnItsAnswer(peerAddress, payment) }
+        if (!tapZbootRelayRouteReady(peerAddress) ||
+            (liftsWithdrawal && zchatPreferences.isAutomaticSetupWithdrawn(peerAddress))
+        ) {
+            askTapZbootPrice(peerAddress, paid)
+            return
+        }
+        val frame = registerZbootFrame(peerAddress, ZbootOnChainRule.RELAY_ONLY, resumeOwed = false) ?: return
+        // Written by the sender before its job ends; read after the join.
+        var relayed = false
+        val job =
+            sendNostrBootHandshake(
+                peerAddress,
+                ZbootOnChainRule.RELAY_ONLY,
+                resumeOwed = false,
+                frame = frame,
+                onRelay = { relayed = true },
+                userInitiated = true,
+            )
+        processSendScope().launch(Dispatchers.Main.immediate) {
+            job.join()
+            if (tapZbootRelayMissed(peerAddress, frame, relayed)) askTapZbootPrice(peerAddress, paid)
+        }
+    }
+
+    /**
      * Round 10b R10B-1 (F-R9C-1) — when an automatic ZBOOT that cannot go over the relays may be paid on-chain.
      */
     private enum class ZbootOnChainRule {
@@ -5657,6 +6895,131 @@ class ChatViewModel(
          * the last hour). A failure re-arms nothing.
          */
         USER_RETRY,
+    }
+
+    /**
+     * ZC-2814 (money-path rule 1; Fable plan critique v1, change 7) — whether [peer]'s chat is a Tunnel the contact started
+     * and no question priced our ZBOOT in: Tunnel, the contact's key exchange answered by us
+     * ([ZchatPreferences.getSentKexAckPubkey]) and ours never sent ([ZchatPreferences.isOwnBootSent]), and no allowance of a confirmed question for our ZBOOT. That is the chat a
+     * contact's ZBOOT moved to Tunnel ([routeIncomingBoot]'s adoption) after a first-contact Accept, whose banner counted
+     * only the answer (the mode then read Shielded). Our ZBOOT there goes over the relays or not at all, from the reply, the
+     * block retry and a chat open; a Call tap, Reconnect or a confirmed switch still decide as before. Read from stored
+     * state only, so it holds after a restart and for chats from earlier builds (no new stored field).
+     *
+     * ZC-2821: the user's pin is no proof of a quote. The Open-chat Tunnel offer's Accept pins the mode and quotes only its
+     * answer, and a free re-pick of Tunnel pins it with no question at all; only a standing allowance ([zbootQuoteStands])
+     * prices our ZBOOT. So the pin is not read here.
+     *
+     * ZC-2826: a Tunnel that came from the Open-chat Tunnel offer's Accept ([tunnelFromAcceptedOffer]) is such a chat
+     * whatever the two markers say: an earlier own key exchange never answered, the answer still being built, or an answer
+     * that provably sent nothing. That Accept quoted one transaction, its answer.
+     */
+    private fun unpricedTunnelZboot(peer: String): Boolean {
+        if (zchatPreferences.getConversationMode(peer) != co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL) {
+            return false
+        }
+        val answeredTheirs = zchatPreferences.getSentKexAckPubkey(peer) != null
+        return ((answeredTheirs && !zchatPreferences.isOwnBootSent(peer)) || tunnelFromAcceptedOffer(peer)) &&
+            !zbootQuoteStands(peer)
+    }
+
+    /**
+     * ZC-2826 — [peer]'s chat holds the Open-chat Tunnel offer's acceptance of the contact's current key (as
+     * [openChatTunnelOffer] reads it). An unreadable record counts as one, so in doubt our ZBOOT is relay-only.
+     */
+    private fun tunnelFromAcceptedOffer(peer: String): Boolean {
+        val record = runCatching { zchatPreferences.getOpenChatKexOffer(peer) }.getOrElse { return true }
+        val accepted = OpenChatTunnelOffer.acceptedKey(record) ?: return false
+        return zchatPreferences.getE2EPeerPublicKey(peer) == accepted
+    }
+
+    /**
+     * ZC-2826 (Fable nit), ZC-2856, ZC-2860 — the one rule choice of the automatic ZBOOT triggers (the block retry, the
+     * key-decision resume, a chat open): over the relays or not at all in a Tunnel the contact moved this chat into
+     * ([modeMovedToPaidByPeer]), one no question priced our ZBOOT in ([unpricedTunnelZboot]), or one where we hold the
+     * contact's relay key ([tunnelHoldingTheContactsRelayKey]) and our ZBOOT is not yet delivered, unless a confirmed
+     * question's allowance stands. The pin is not read (ZC-2821: a pin is no proof of a quote). A quoted ZBOOT marked owed
+     * ([owed]) keeps its consent.
+     */
+    private fun automaticZbootRelayOnly(
+        peer: String,
+        owed: Boolean,
+    ): Boolean =
+        !owed &&
+            (
+                modeMovedToPaidByPeer(peer) ||
+                    unpricedTunnelZboot(peer) ||
+                    (tunnelHoldingTheContactsRelayKey(peer) && !ourZbootDelivered(peer) && !zbootQuoteStands(peer))
+            )
+
+    /**
+     * ZC-2842, ZC-2856, ZC-2860 (money-path rule 1) — [peer]'s chat is a Tunnel and we hold the contact's relay key. An
+     * automatic sender never pays a first delivery of our ZBOOT on-chain in such a Tunnel unless a confirmed question's
+     * allowance stands; with none it goes over the relays or not at all. The pin is not read (ZC-2821: a pin is no proof
+     * of a quote; it is written where nothing is priced, such as a re-pick, a free switch or an offer's Accept). Our own
+     * first-contact Tunnel does not hold that key until our ZBOOT is delivered, so its on-chain ZBOOT is untouched. Read
+     * from stored state at decision time, so it holds after an update and a restart with no backfill, and for pins an
+     * earlier build wrote.
+     */
+    private fun tunnelHoldingTheContactsRelayKey(peer: String): Boolean =
+        zchatPreferences.getConversationMode(peer) == co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL &&
+            zchatPreferences.getPeerNostrPubkey(peer) != null
+
+    /**
+     * ZC-2843 — our ZBOOT to [peer] is delivered: its marker stands and is not the one a live sender wrote before its relay
+     * publish returned (that sender's ZBOOT may still go nowhere, or on-chain). One handed to the SDK counts as sent.
+     */
+    private fun ourZbootDelivered(peer: String): Boolean {
+        val marker = zchatPreferences.getSentNostrBootPubkey(peer) ?: return false
+        val inFlight =
+            withZbootWork(zbootScope(peer), create = false) { work ->
+                work.frames.any { it.identity == marker && !it.handedOff }
+            } == true
+        return !inFlight
+    }
+
+    /**
+     * ZC-2830, ZC-2834 (money-path rule 1) — an automatic sender's on-chain step for [frame] has no quote: a Tunnel no
+     * question priced our ZBOOT in ([unpricedTunnelZboot]), or a chat the contact moved into a paid mode
+     * ([modeMovedToPaidByPeer]) where this frame's own quote does not stand. Over the relays or not at all.
+     */
+    private fun automaticZbootUnquoted(
+        frame: ZbootFrame,
+        peer: String,
+    ): Boolean =
+        unpricedTunnelZboot(peer) ||
+            // ZC-2842, ZC-2856: and a Tunnel holding the contact's relay key ([tunnelHoldingTheContactsRelayKey], pinned or
+            // not) where this frame found no marker before its own ([ZbootFrame.noMarkerBefore]; at this step the marker is
+            // the frame's, ZC-2843) and its quote does not stand. A rotation re-delivery over a delivered identity keeps its
+            // on-chain fallback.
+            (
+                (
+                    modeMovedToPaidByPeer(peer) ||
+                        (frame.noMarkerBefore && tunnelHoldingTheContactsRelayKey(peer)) ||
+                        // ZC-2861 (owner W-261.3): a re-delivery of our rotated identity (the marker named another one of
+                        // ours) is paid on-chain only against a confirmed quote: Rotate key's count and price
+                        // (rotateNostrIdentity(quotedTransactions)) or another question's. This covers every automatic
+                        // trigger (the rotation's fallback, the reply, the block retry, a chat open, the KEXACK, the
+                        // key-decision resume) and rotations an earlier build left with no quote.
+                        frame.otherMarkerBefore != null
+                ) &&
+                    !frameZbootQuoteStands(frame)
+            )
+
+    /**
+     * ZC-2861 — after a refused on-chain re-delivery of a rotated identity: the marker the frame wrote goes back to the
+     * identity it replaced (still delivered), only while it is the frame's own. ZC-2883: also after any other exit that
+     * paid nothing ([finishZbootFrame] with a re-arm); never once the attempt was handed to the SDK or read mined.
+     * ZC-2927: false only when the store refused the put-back write (the frame's own marker may still stand).
+     */
+    private fun restoreOtherMarkerBefore(frame: ZbootFrame): Boolean {
+        val before = frame.otherMarkerBefore ?: return true
+        val identity = frame.identity ?: return true
+        if (frame.handedOff || identity in frame.mined) return true
+        return withZbootFrame(frame) {
+            zchatPreferences.getSentNostrBootPubkey(frame.scope.peer) != identity ||
+                zchatPreferences.setSentNostrBootPubkey(frame.scope.peer, before)
+        } ?: true
     }
 
     /** Round 10b R10B-1 — [ZbootOnChainRule.QUOTED_IN_SHIELDED] as the counts see it: may our ZBOOT to [peer] go on-chain. */
@@ -5699,6 +7062,19 @@ class ChatViewModel(
         return sendNostrBootHandshake(peerAddress, rule, resumeOwed, frame, retryOf, result)
     }
 
+    /**
+     * ZC-4069 (Fable F1) — [retryPendingTunnelZboots]'s ZBOOT: as [sendNostrBootHandshake], its attempt carrying
+     * [BlockDrivenAttempt], so a standing Sapling-deposit refusal stops it before anything is built.
+     */
+    private fun sendBlockDrivenZboot(
+        peerAddress: String,
+        rule: ZbootOnChainRule,
+        resumeOwed: Boolean,
+    ): kotlinx.coroutines.Job? {
+        val frame = registerZbootFrame(peerAddress, rule, resumeOwed) ?: return null
+        return sendNostrBootHandshake(peerAddress, rule, resumeOwed, frame, blockDriven = true)
+    }
+
     private fun sendNostrBootHandshake(
         peerAddress: String,
         rule: ZbootOnChainRule,
@@ -5711,12 +7087,25 @@ class ChatViewModel(
         // ZC-1473: told when a relay took it (before [result]), and what an on-chain attempt paid.
         onRelay: (() -> Unit)? = null,
         priceSink: co.electriccoin.zcash.ui.screen.chat.usecase.ProposalPriceSink? = null,
+        // ZC-4069 (Fable F1): a block's own retry; its coroutine carries [BlockDrivenAttempt].
+        blockDriven: Boolean = false,
+        // ZC-2830: the user's own tap started this sender (a Call or Reconnect tap, a confirmed mode switch). The notice's
+        // Retry ([ZbootOnChainRule.USER_RETRY]) and a true-price Pay ([payment]) count as such by themselves.
+        userInitiated: Boolean = false,
     ): kotlinx.coroutines.Job {
         // F8: a Retry is a Retry of one failed state; without it the rule pays nothing.
         val userRetry = rule == ZbootOnChainRule.USER_RETRY
+        // ZC-2830 (money-path rule 1): a sender no tap started (the KEXACK receipt, the reply, the block retry, a chat open, a
+        // key-decision resume, a rotation) pays our ZBOOT on-chain only where a question priced it: in a Tunnel no question
+        // priced it in ([unpricedTunnelZboot]) it goes over the relays or not at all. Read at the on-chain step and again
+        // before every attempt, not when the sender starts: an Accept while the relay publish waits, or a late KEXACK after
+        // it, never pays an unquoted ZBOOT.
+        val automatic = !userInitiated && !userRetry && payment == null
         val job =
             try {
-                processSendScope().launch(Dispatchers.Main.immediate) {
+                processSendScope().launch(
+                    if (blockDriven) Dispatchers.Main.immediate + BlockDrivenAttempt() else Dispatchers.Main.immediate,
+                ) {
                     // Atomic claim taken INSIDE the coroutine (mirrors retryKexAckIfResponder): if a ZBOOT send to
                     // this peer is already in flight, bail so the N concurrent inbound-handler invocations don't
                     // each launch a duplicate on-chain send (single-note contention / transient-failure storm).
@@ -5726,6 +7115,7 @@ class ChatViewModel(
                     // finally-remove below.
                     if (!nostrBootInFlight.add(peerAddress)) {
                         Log.d("ZCHAT_NOSTR", "ZBOOT send already in flight for ${peerAddress.take(16)}… — skipping duplicate")
+                        // ZC-2923: a Reconnect tap's marker was never cleared: nothing to put back.
                         return@launch
                     }
                     try {
@@ -5784,7 +7174,13 @@ class ChatViewModel(
                             resumeOwed && zchatPreferences.isZbootOwed(peerAddress) && frameZbootQuoteStands(frame)
                         // F8: not for the notice's Retry either: the marker stands for a ZBOOT that never reached the chain.
                         if (userRetry && retryOf == null) return@launch
-                        if (!resumesOwed && !userRetry && zchatPreferences.getSentNostrBootPubkey(peerAddress) == ourNostrPub) {
+                        // ZC-2923: a Reconnect tap's sender re-delivers over its own marker (the tap no longer clears it).
+                        // The same predicate as the re-arm read of the marker below: only the marker the tap re-armed.
+                        if (!resumesOwed &&
+                            !userRetry &&
+                            !(frame.rearms && frame.rearmedMarker == ourNostrPub) &&
+                            zchatPreferences.getSentNostrBootPubkey(peerAddress) == ourNostrPub
+                        ) {
                             // ZC-536 (a): the ZBOOT an allowance counted needs no payment, so the allowance goes. Not while the
                             // mark of ZC-534 says the marker is stale (the block retry pays that ZBOOT), and not while the
                             // action that wrote the allowance is still at its key exchange (a Reset before its wipe, a
@@ -5818,7 +7214,17 @@ class ChatViewModel(
                         // kill lets the next trigger pay for the same identity again, so nothing is sent at all when
                         // the write is not confirmed; the marker is re-armed by definition (nothing was written).
                         if (withZbootFrame(frame) {
-                                if (ourNostrPub in frame.mined) false else zchatPreferences.setSentNostrBootPubkey(peerAddress, ourNostrPub)
+                                if (ourNostrPub in frame.mined) {
+                                    false
+                                } else {
+                                    val stored = zchatPreferences.getSentNostrBootPubkey(peerAddress)
+                                    // ZC-2923: the marker a Reconnect tap re-arms (left in place) reads as re-armed, as when the
+                                    // tap cleared it; a marker another sender wrote since is read as before.
+                                    val before = stored.takeUnless { frame.rearms && it == frame.rearmedMarker }
+                                    frame.noMarkerBefore = before == null
+                                    frame.otherMarkerBefore = (before ?: frame.rearmedMarker)?.takeIf { it != ourNostrPub }
+                                    zchatPreferences.setSentNostrBootPubkey(peerAddress, ourNostrPub)
+                                }
                             } != true
                         ) {
                             finishZbootFrame(frame, rearm = false)
@@ -5858,11 +7264,20 @@ class ChatViewModel(
                                 withdrawFrameZbootQuote(frame)
                                 // F8: delivered by another route: a failed on-chain attempt of this identity needs no
                                 // Retry any more (its NOT_SENT entry goes; a LIVE or MINED one is the chain's to settle).
-                                runCatching {
-                                    sendAttempts?.ledger?.settleDelivered(
-                                        SendAttemptLedgerRules.key(SendAttemptKind.ZBOOT, peerAddress, ourNostrPub),
-                                    )
-                                }
+                                // ZC-1274 (2.6): a bundle's ZBOOT entry is not deleted by it: deliveredByRelay is written on it,
+                                // before the relay-copy mark is noted. A flag that is not written keeps the mark.
+                                val zbootKey = SendAttemptLedgerRules.key(SendAttemptKind.ZBOOT, peerAddress, ourNostrPub)
+                                val ledger = sendAttempts?.ledger
+                                val bundleEntry = runCatching { ledger?.get(zbootKey) }.getOrNull()?.reason == BundleAttemptPayload.REASON
+                                val flagKept =
+                                    if (bundleEntry) {
+                                        runCatching { ledger?.markDeliveredByRelay(zbootKey) == true }.getOrDefault(false)
+                                    } else {
+                                        // F8: delivered by another route: a failed on-chain attempt of this identity needs no
+                                        // Retry any more (its NOT_SENT entry goes; a LIVE or MINED one is the chain's to settle).
+                                        runCatching { ledger?.settleDelivered(zbootKey) }
+                                        true
+                                    }
                                 onRelay?.invoke()
                                 result?.complete(MemoSendOutcome.SENT)
                                 Log.d(
@@ -5871,7 +7286,9 @@ class ChatViewModel(
                                 )
                                 // ZC-420: a relay every version reads took it, so the mark goes; only a public one, so the mark
                                 // names this copy and the repair delivers it again for free.
-                                NostrChatBridge.noteRelayCopy(RelayCopySlots.identity(peerAddress), published, extra = ourNostrPub)
+                                if (flagKept) {
+                                    NostrChatBridge.noteRelayCopy(RelayCopySlots.identity(peerAddress), published, extra = ourNostrPub)
+                                }
                                 return@launch // marker already set above — our identity is delivered
                             }
                             Log.w("ZCHAT_NOSTR", "NOSTR ZBOOT publish 0-ack for ${peerAddress.take(16)}… — falling back to on-chain")
@@ -5890,6 +7307,19 @@ class ChatViewModel(
                             Log.d(
                                 "ZCHAT_NOSTR",
                                 "ZBOOT to ${peerAddress.take(16)}… not paid on-chain: the switch did not quote it — re-armed",
+                            )
+                            return@launch
+                        }
+                        // ZC-2830: an automatic sender in a Tunnel no question priced our ZBOOT in: relays only, re-armed.
+                        // ZC-2834: so is one in a Tunnel the contact moved this chat into, unless this frame's quote stands.
+                        if (automatic && automaticZbootUnquoted(frame, peerAddress)) {
+                            // ZC-2861: a refused re-delivery of a rotated identity puts back the marker it replaced, so the
+                            // next automatic trigger still reads a re-delivery (and not a first delivery) and refuses too.
+                            restoreOtherMarkerBefore(frame)
+                            finishZbootFrame(frame, rearm = true)
+                            Log.d(
+                                "ZCHAT_NOSTR",
+                                "ZBOOT to ${peerAddress.take(16)}… not paid on-chain: no question priced it — re-armed",
                             )
                             return@launch
                         }
@@ -5926,6 +7356,8 @@ class ChatViewModel(
                         // ZC-1432: the account the used allowance named, read just before the stamp uses it up (which drops
                         // it), so an unstamp that puts the allowance back puts it back for that account and no other.
                         var allowanceOwner: String? = null
+                        // ZC-2216: the allowance's owner row, read before it is used up and written back with it.
+                        var allowanceRow: String? = null
                         val marker =
                             HandshakeMarkerGuard(
                                 alreadyDelivered = {
@@ -5943,6 +7375,12 @@ class ChatViewModel(
                                         withZbootFrame(frame) { work ->
                                             // ZC-1432: the allowance's account is read here, before it is used up; ZC-1433: an account that cannot be read is not the allowance's account (it pays nothing).
                                             allowanceOwner = zchatPreferences.getZbootQuotedAccount(peerAddress).takeIf { usesAllowance }
+                                            allowanceRow =
+                                                if (usesAllowance) {
+                                                    zchatPreferences.getZbootQuotedRow(peerAddress)
+                                                } else {
+                                                    null
+                                                }
                                             ourNostrPub !in frame.mined &&
                                                 work.evidence == null &&
                                                 (!usesAllowance || zbootAllowanceIsOf(peerAddress, selectedNow)) &&
@@ -5965,7 +7403,11 @@ class ChatViewModel(
                                                 // written back while it is Open; the used allowance stays used.
                                                 if (usesAllowance &&
                                                     !openNeverSpends(peerAddress) &&
-                                                    !zchatPreferences.restoreQuotedZbootAsOwed(peerAddress, allowanceOwner)
+                                                    !restoreAllowanceWithItsRow(
+                                                        peerAddress,
+                                                        allowanceRow,
+                                                        allowanceOwner,
+                                                    )
                                                 ) {
                                                     Log.w("ZCHAT_NOSTR", "ZBOOT allowance and owed restoration was not saved")
                                                 }
@@ -5980,7 +7422,10 @@ class ChatViewModel(
                                     if (own == null && (ourNostrPub !in frame.mined || !frame.handedOff)) paid.unstamp()
                                 },
                                 deferred = {
-                                    !processHistoryRead.get() || withZbootFrame(frame) { it.evidence != null } != false
+                                    !processHistoryRead.get() ||
+                                        withZbootFrame(frame) { it.evidence != null } != false ||
+                                        // ZC-2830: re-read before every attempt, a block wait included.
+                                        (automatic && automaticZbootUnquoted(frame, peerAddress))
                                 },
                             )
                         // R10B-1: the confirmed question is the consent for a quoted ZBOOT (as R9-2's owed KEX), re-read before
@@ -6103,6 +7548,11 @@ class ChatViewModel(
         val unstamp: () -> Unit,
         /** P2b — true while this leg must not pay yet (nothing is sent; the caller re-arms, no prompt). */
         val deferred: () -> Boolean = { false },
+        /**
+         * ZC-2910 — a Call or Reconnect tap's leg: a withdrawn setup (ZC-1352) does not stop it before the consent
+         * question; the withdrawal is lifted only once the attempt passes the consent gate (its answer given).
+         */
+        val liftsWithdrawal: Boolean = false,
     )
 
     /**
@@ -6150,78 +7600,135 @@ class ChatViewModel(
         kexAnswer: KexAnswerAttempt? = null,
     ): MemoSendOutcome {
         val setup = QueuedAutomaticSetup(kind, destination, scope)
-        return sendMemoWithBlockRetry(
-            destination = destination,
-            sender = sender,
-            memo = memo,
-            beforeAttempt = {
-                kexAnswer?.onAttemptStarting?.invoke()
-                when {
-                    // ZC-880: direct-chat handshakes stop before quotes, consent and stamps. Groups keep their rules.
-                    // ZC-1096: out of the queue only; a stored "Not now" mark stays (a declined setup stays declined).
-                    kind in OPEN_NEVER_SPENDS_KINDS && openNeverSpends(destination) -> {
-                        AutomaticSetupQueue.stoppedInOpenChat(setup)
-                        MemoAttemptGate.STOP
+        // ZC-2910: a Call or Reconnect tap's attempt ([HandshakeMarkerGuard.liftsWithdrawal]). ZC-2919: one-shot: once its
+        // lift is saved, a later attempt (a block wait's retry) reads the withdrawal again, so a deletion meanwhile stops it.
+        var liftsWithdrawal = marker?.liftsWithdrawal == true
+        var depositRefusal: String? = null
+        // ZC-4069 (GPT r3 item B): the state this attempt was built in; a refusal is recorded against it, never later state.
+        var attemptState: SaplingDepositBlock? = null
+        val outcome =
+            sendMemoWithBlockRetry(
+                destination = destination,
+                sender = sender,
+                memo = memo,
+                beforeAttempt = {
+                    kexAnswer?.onAttemptStarting?.invoke()
+                    when {
+                        // ZC-880: direct-chat handshakes stop before quotes, consent and stamps. Groups keep their rules.
+                        // ZC-1096: out of the queue only; a stored "Not now" mark stays (a declined setup stays declined).
+                        kind in OPEN_NEVER_SPENDS_KINDS && openNeverSpends(destination) -> {
+                            AutomaticSetupQueue.stoppedInOpenChat(setup)
+                            MemoAttemptGate.STOP
+                        }
+                        // T2-extra (a), rule (E): no automatic setup is ever paid to one of our own addresses, and no
+                        // question is asked for one. Nothing is sent; the caller re-arms as for any unsent attempt.
+                        zchatPreferences.isSelfAddress(destination) -> {
+                            AutomaticSetupQueue.done(setup, zchatPreferences)
+                            Log.w("KEX", "$kind to one of our own addresses not sent")
+                            MemoAttemptGate.STOP
+                        }
+                        // ZC-739-R1: read again before EVERY attempt, a block wait included: a direct-chat set-up that passed
+                        // its sender's test before the contact's new key arrived pays nothing while that key waits for the
+                        // user. Stopped before any stamp, so the caller re-arms its marker; an allowance or owed mark stays.
+                        kind in OPEN_NEVER_SPENDS_KINDS && zchatPreferences.isE2EKeyChanged(destination) -> {
+                            Log.d("KEX", "$kind to ${destination.redactAddress()} held: the contact's new key waits for the user")
+                            MemoAttemptGate.STOP
+                        }
+                        // ZC-1352: read before every attempt: a run waiting for a block when the user deleted the row stops here.
+                        kind in SETUP_KINDS_A_DELETED_ROW_WITHDRAWS &&
+                            !liftsWithdrawal &&
+                            zchatPreferences.isAutomaticSetupWithdrawn(destination) -> {
+                            Log.d("KEX", "$kind to ${destination.redactAddress()} withdrawn: the user deleted the first message it was for")
+                            MemoAttemptGate.STOP
+                        }
+                        marker?.alreadyDelivered?.invoke() == true -> {
+                            AutomaticSetupQueue.done(setup, zchatPreferences)
+                            MemoAttemptGate.ALREADY_DELIVERED
+                        }
+                        marker?.deferred?.invoke() == true -> MemoAttemptGate.STOP
+                        // ZC-4069 (Fable F5, F1 and nit 2 on 8c0c069bd0): a leg to this contact was refused as a ZIP 219
+                        // Sapling deposit in the state that still stands. Only a block's own automatic attempt
+                        // ([BlockDrivenAttempt]) stops here: the same refusal would come on every block. Nothing is built,
+                        // asked or paid; the user was told once. An Accept, a Retry, a group grant and every other tap runs.
+                        // Final round nit N3: the block ends on a send to the contact, a new key on either side, another
+                        // selected account, a change in the spendable pools, or the user's Retry ([saplingDepositStillBlocks]).
+                        !liftsWithdrawal &&
+                            currentCoroutineContext()[BlockDrivenAttempt] != null &&
+                            saplingDepositStillBlocks(destination) -> {
+                            Log.d("KEX", "$kind to ${destination.redactAddress()} not built: refused as a Sapling deposit")
+                            MemoAttemptGate.STOP
+                        }
+                        // R2-2 (a): no automatic key-exchange leg is paid towards a stranger whose chat request
+                        // the user has not accepted (no consent prompt either: Accept is the question).
+                        // ZC-693: except the answer to the key the user accepted in this process.
+                        kind in STRANGER_HELD_KINDS &&
+                            zchatPreferences.getInboundKexAwaitingAccept(destination).let { held ->
+                                held != null && !(kind == AutomaticSetupKind.KEXACK && acceptedChatRequests[destination] == held)
+                            } ->
+                            MemoAttemptGate.STOP
+                        // Round 10b R10B-1: a leg a confirmed question quoted is paid on that answer while it stands, and
+                        // never under the standing consent once it is gone.
+                        confirmedByQuote != null && !confirmedByQuote() -> MemoAttemptGate.STOP
+                        confirmedByQuote == null && !automaticHandshakeSpendAllowed(setup, kexAnswer?.onGateStop) -> MemoAttemptGate.STOP
+                        // ZC-2910 (ZC-1352): the tap's attempt passed the consent gate (its answer given): only now is its
+                        // withdrawn setup started again; a lift that was not saved pays nothing.
+                        liftsWithdrawal &&
+                            kind in SETUP_KINDS_A_DELETED_ROW_WITHDRAWS &&
+                            run {
+                                userStartsSetupAgain(destination)
+                                zchatPreferences.isAutomaticSetupWithdrawn(destination).also { stillWithdrawn ->
+                                    if (!stillWithdrawn) liftsWithdrawal = false
+                                }
+                            } -> {
+                            Log.w("KEX", "$kind not paid: the tap's setup stays withdrawn (the lift was not saved)")
+                            MemoAttemptGate.STOP
+                        }
+                        // R4-1: the durable marker goes down BEFORE the submit, and only a marker the store
+                        // confirmed may be paid against. Without it a restart inside the cooldown pays this leg
+                        // a second time, so nothing is sent and the caller re-arms as for any unsent attempt.
+                        marker != null && !marker.stamp() -> {
+                            Log.e("KEX", "$kind not paid: its durable paid marker could not be written")
+                            MemoAttemptGate.STOP
+                        }
+                        else -> {
+                            // A group step is never a block's own attempt, so it records no block (and reads no keys).
+                            if (kind !in SAPLING_GROUP_STEP_KINDS) attemptState = saplingDepositState(destination, "")
+                            AutomaticSetupQueue.done(setup, zchatPreferences)
+                            MemoAttemptGate.PROCEED
+                        }
                     }
-                    // T2-extra (a), rule (E): no automatic setup is ever paid to one of our own addresses, and no
-                    // question is asked for one. Nothing is sent; the caller re-arms as for any unsent attempt.
-                    zchatPreferences.isSelfAddress(destination) -> {
-                        AutomaticSetupQueue.done(setup, zchatPreferences)
-                        Log.w("KEX", "$kind to one of our own addresses not sent")
-                        MemoAttemptGate.STOP
+                },
+                afterNothingSent = { marker?.unstamp?.invoke() },
+                beforeSubmit = beforeSubmit,
+                onFailure = { e ->
+                    if (e is UserFacingSendRefusal && e.message == ChatSendCopy.STORAGE_PAUSED_PAID_STEP) {
+                        kexAnswer?.onLedgerRefusal?.invoke()
                     }
-                    // ZC-739-R1: read again before EVERY attempt, a block wait included: a direct-chat set-up that passed
-                    // its sender's test before the contact's new key arrived pays nothing while that key waits for the
-                    // user. Stopped before any stamp, so the caller re-arms its marker; an allowance or owed mark stays.
-                    kind in OPEN_NEVER_SPENDS_KINDS && zchatPreferences.isE2EKeyChanged(destination) -> {
-                        Log.d("KEX", "$kind to ${destination.redactAddress()} held: the contact's new key waits for the user")
-                        MemoAttemptGate.STOP
-                    }
-                    // ZC-1352: read before every attempt: a run waiting for a block when the user deleted the row stops here.
-                    kind in SETUP_KINDS_A_DELETED_ROW_WITHDRAWS && zchatPreferences.isAutomaticSetupWithdrawn(destination) -> {
-                        Log.d("KEX", "$kind to ${destination.redactAddress()} withdrawn: the user deleted the first message it was for")
-                        MemoAttemptGate.STOP
-                    }
-                    marker?.alreadyDelivered?.invoke() == true -> {
-                        AutomaticSetupQueue.done(setup, zchatPreferences)
-                        MemoAttemptGate.ALREADY_DELIVERED
-                    }
-                    marker?.deferred?.invoke() == true -> MemoAttemptGate.STOP
-                    // R2-2 (a): no automatic key-exchange leg is paid towards a stranger whose chat request
-                    // the user has not accepted (no consent prompt either: Accept is the question).
-                    // ZC-693: except the answer to the key the user accepted in this process.
-                    kind in STRANGER_HELD_KINDS &&
-                        zchatPreferences.getInboundKexAwaitingAccept(destination).let { held ->
-                            held != null && !(kind == AutomaticSetupKind.KEXACK && acceptedChatRequests[destination] == held)
-                        } ->
-                        MemoAttemptGate.STOP
-                    // Round 10b R10B-1: a leg a confirmed question quoted is paid on that answer while it stands, and
-                    // never under the standing consent once it is gone.
-                    confirmedByQuote != null && !confirmedByQuote() -> MemoAttemptGate.STOP
-                    confirmedByQuote == null && !automaticHandshakeSpendAllowed(setup) -> MemoAttemptGate.STOP
-                    // R4-1: the durable marker goes down BEFORE the submit, and only a marker the store
-                    // confirmed may be paid against. Without it a restart inside the cooldown pays this leg
-                    // a second time, so nothing is sent and the caller re-arms as for any unsent attempt.
-                    marker != null && !marker.stamp() -> {
-                        Log.e("KEX", "$kind not paid: its durable paid marker could not be written")
-                        MemoAttemptGate.STOP
-                    }
-                    else -> {
-                        AutomaticSetupQueue.done(setup, zchatPreferences)
-                        MemoAttemptGate.PROCEED
+                    // ZC-4069: the attempt's Sapling-deposit refusal, acted on once the outcome is known (Fable nit 1).
+                    depositRefusal = saplingDepositMessageOf(e)
+                    kexAnswer?.onAttemptFailed?.invoke(e)
+                },
+                attempt = attempt,
+                kexAnswerPrice = kexAnswer?.price,
+                onBlockWait = kexAnswer?.onBlockWait,
+            )
+        when (outcome) {
+            // ZC-4069 (Fable F1): a send to this contact ends its block.
+            MemoSendOutcome.SENT -> endSaplingDepositBlock(destination)
+            // Fable nit 1: recorded and told only when this send provably sent nothing. GPT r2 item 3: an earlier step
+            // of this setup may have been paid, so the notice names the contact and this step, never "Nothing was paid".
+            // Final round (Fable F1): an Accept tap says it as its own stop (AcceptStop.Says); every other attempt tells it
+            // here, a block's own attempt once per contact and sentence.
+            MemoSendOutcome.NOTHING_SENT ->
+                depositRefusal?.let { text ->
+                    attemptState?.let { recordSaplingDepositBlockAt(destination, text, it) }
+                    if (kexAnswer?.onGateStop == null) {
+                        tellSaplingStepRefused(destination, text, group = kind in SAPLING_GROUP_STEP_KINDS)
                     }
                 }
-            },
-            afterNothingSent = { marker?.unstamp?.invoke() },
-            beforeSubmit = beforeSubmit,
-            onFailure = { e ->
-                if (e is UserFacingSendRefusal && e.message == ChatSendCopy.STORAGE_PAUSED_PAID_STEP) kexAnswer?.onLedgerRefusal?.invoke()
-                kexAnswer?.onAttemptFailed?.invoke(e)
-            },
-            attempt = attempt,
-            kexAnswerPrice = kexAnswer?.price,
-            onBlockWait = kexAnswer?.onBlockWait,
-        )
+            MemoSendOutcome.MAY_HAVE_BEEN_SENT, MemoSendOutcome.PENDING -> Unit
+        }
+        return outcome
     }
 
     /**
@@ -6363,7 +7870,11 @@ class ChatViewModel(
      * over the blocked setups and the Tunnel peers whose ZBOOT is due), and after "Not now" it is not raised
      * again while every queued setup is one the user already declined.
      */
-    private suspend fun automaticHandshakeSpendAllowed(setup: QueuedAutomaticSetup): Boolean {
+    private suspend fun automaticHandshakeSpendAllowed(
+        setup: QueuedAutomaticSetup,
+        // ZC-2823: an Accept tap's: the gate's own reason for a stop that raises no question (Keystone, the funds gate).
+        onStop: ((AcceptStop) -> Unit)? = null,
+    ): Boolean {
         // Round 8 P1 (PHONE_TRIAGE F3): a group join is never paid under the standing consent, and never queued or
         // quoted by its question. A reply that cannot go free waits for Join (joinGroupInvite), which is its question.
         if (setup.kind == AutomaticSetupKind.GROUP_ACCEPT) return false
@@ -6387,6 +7898,7 @@ class ChatViewModel(
                 Log.w("KEX", "Automatic chat setup not asked about: a Keystone account is selected — nothing sent")
                 _sendMessageState.value = SendMessageState.Error(ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP)
             }
+            onStop?.invoke(AcceptStop.Says(ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP))
             return false
         }
         // M3 (ZC-110, KI-96): a wallet that cannot pay one handshake is not asked. Its Allow would be a standing consent
@@ -6398,6 +7910,8 @@ class ChatViewModel(
             if (unfundedSetupWaitLogged.add(setup)) {
                 Log.i("KEX", "${setup.kind} kept queued: the wallet cannot pay one handshake yet — not asking, nothing sent")
             }
+            // A null account is asked as before (below), so the account here is the one that cannot pay.
+            account?.let { onStop?.invoke(AcceptStop.FundsGate(it)) }
             return false
         }
         unfundedSetupWaitLogged.remove(setup)
@@ -6417,18 +7931,35 @@ class ChatViewModel(
             is HandshakeSpendDecision.NeedsConsent -> {
                 Log.w("KEX", "Automatic handshake needs spend consent (${decision.pendingPeers} transaction(s)) — not sending")
                 if (!dismissedAutomaticSetups.containsAll(asking)) {
-                    _sendMessageState.value =
-                        // Round 8 P1: groupJoins stays 0 (R6-4's group-join line is no longer produced).
-                        SendMessageState.NeedsHandshakeSpendConsent(
-                            pendingPeers = decision.pendingPeers,
-                            estimatedCost = decision.estimatedCost,
-                        )
+                    // Round 8 P1: groupJoins stays 0 (R6-4's group-join line is no longer produced). ZC-2617: stamped as
+                    // it opens; the same question raised again keeps its id and its open time.
+                    val question = handshakeQuestion(decision.pendingPeers, decision.estimatedCost)
+                    // ZC-2899: its Allow clears only the marks and holds of what it counted.
+                    AutomaticSetupQueue.recordAsked(question.questionId, countedSetups(asking, due))
+                    _sendMessageState.value = question
                 }
             }
 
             HandshakeSpendDecision.Allowed -> Unit
         }
         return false
+    }
+
+    /**
+     * ZC-2899 — the setups a consent question over [asking] and the due ZBOOTs of [due] counts, as
+     * [automaticSetupTransactions] counts them: each setup, and the ZBOOT of every peer due or implied by its KEX or KEXACK
+     * where it may go on-chain ([zbootMayPayOnChain]).
+     */
+    private fun countedSetups(
+        asking: Set<QueuedAutomaticSetup>,
+        due: Collection<String>,
+    ): Set<QueuedAutomaticSetup> {
+        val implied =
+            asking
+                .filter { it.kind == AutomaticSetupKind.KEX || it.kind == AutomaticSetupKind.KEXACK }
+                .map { it.target }
+                .filter(::zbootMayPayOnChain)
+        return asking + (implied + due).map { QueuedAutomaticSetup(AutomaticSetupKind.ZBOOT, it) }
     }
 
     /**
@@ -6485,11 +8016,10 @@ class ChatViewModel(
                 val transactions = automaticSetupTransactions(asking, zbootDuePeers(), ::zbootMayPayOnChain)
                 val decision = decideHandshakeSpend(consentGranted = false, pendingPeers = transactions)
                 if (decision !is HandshakeSpendDecision.NeedsConsent) return@launch
-                val question =
-                    SendMessageState.NeedsHandshakeSpendConsent(
-                        pendingPeers = decision.pendingPeers,
-                        estimatedCost = decision.estimatedCost,
-                    )
+                // ZC-2617: stamped as it opens; an Allow inside the guard window grants nothing.
+                val question = handshakeQuestion(decision.pendingPeers, decision.estimatedCost)
+                // ZC-2899: its Allow clears only the marks and holds of what it counted.
+                AutomaticSetupQueue.recordAsked(question.questionId, countedSetups(asking, zbootDuePeers()))
                 if (_sendMessageState.compareAndSet(SendMessageState.Idle, question)) {
                     unfundedSetupWaitLogged.removeAll(asking)
                     Log.w("KEX", "Automatic handshake needs spend consent (${decision.pendingPeers} transaction(s)): funds spendable now")
@@ -7196,6 +8726,8 @@ class ChatViewModel(
                     } else {
                         message
                     }
+                // ZC-2350 (W-212): a message the user sends, free over the relays too, ends its first-contact hold.
+                if (!ZBootMessage.isBootMessage(message)) endKnownFirstContactHold(peerAddress)
                 publishNostrAndRenderLocal(peerAddress, peerPub, message, wirePayload = wire, retryPendingId = retryPendingId)
                 return true
             }
@@ -7224,6 +8756,8 @@ class ChatViewModel(
                     return true
                 }
                 if (peerPub != null) {
+                    // ZC-2350 (W-212): a message the user sends, free over the relays too, ends its first-contact hold.
+                    if (!ZBootMessage.isBootMessage(message)) endKnownFirstContactHold(peerAddress)
                     publishNostrAndRenderLocal(peerAddress, peerPub, message, retryPendingId = retryPendingId)
                     return true
                 }
@@ -7241,6 +8775,8 @@ class ChatViewModel(
                 // (NOT an on-chain pending — no tx, no fee, no block-time timer), and (d) report
                 // HANDLED (true) so sendMessage/sendReply stop before the shielded on-chain send.
                 // flushTunnelPendingPayloads() publishes the queue over NOSTR once peerPub arrives.
+                // ZC-2287 (W-205): the user sent a message; a cancelled first contact's hold ends here.
+                endFirstContactHold(peerAddress)
                 ensureNostrBootstrapSent(peerAddress)
                 // compute() = atomic enqueue on the PROCESS-WIDE queue (companion) — see its decl.
                 // HIGH-006: the waiting bubble persists the payload to the ENCRYPTED pending store
@@ -7497,6 +9033,8 @@ class ChatViewModel(
         broadcastLocal: Boolean = false,
         retryPendingId: String? = null,
     ) {
+        // ZC-2374: the first-contact hold is ended by the user's own send that calls this (handleNostrRouteIfApplicable,
+        // sendZattAttachment), never here: a queue flush (flushTunnelPendingPayloads) is no user act.
         val now = Instant.now()
         val localId = retryPendingId ?: "nostr-out-${System.nanoTime()}"
         // ZC-421 (Z13): the stored row holds its rumor's second and id before the rumor is published. A Retry hands over the
@@ -7619,47 +9157,52 @@ class ChatViewModel(
                 // can only react AFTER the send resolves, so the id is settled by then. Drop the old persisted
                 // row and re-persist under the new id to keep storage consistent.
                 val finalId = result?.messageId?.takeIf { it.isNotEmpty() }?.let { "nmsg-$it" } ?: localId
+                // ZC-2798: the user's own copy already under finalId (the same rumor) takes the result; no second row.
+                // ZC-2820: a row of another message under finalId stays, this row keeps localId; a merge never turns a
+                // delivered row FAILED. The store takes the row as resolved (id, status, reason).
+                var resolvedRow: ChatMessage? = null
                 pendingMessages.update { list ->
-                    list.map { m ->
-                        if (m.id == localId) {
-                            m.copy(id = finalId, isPending = false, status = finalStatus, failureReason = failureReason)
-                        } else {
-                            m
-                        }
-                    }
+                    RowIds
+                        .rekeyed(list, localId, finalId, target = localMsg) { m ->
+                            m.copy(isPending = false, status = finalStatus, failureReason = failureReason)
+                        }.also { resolvedRow = it.resolved }
+                        .rows
                 }
+                val storeId = resolvedRow?.id ?: finalId
+                val storeStatus = resolvedRow?.status ?: finalStatus
+                val storeReason = resolvedRow.let { if (it != null) it.failureReason else failureReason }
                 // Update the persisted copy to its resolved state (under finalId) so a restart shows the
                 // right status (SENT/FAILED) AND the same correlatable id instead of a perpetual "SENDING".
                 zchatPreferences.addPendingMessage(
                     ZchatPreferences.PendingMessageData(
-                        id = finalId,
+                        id = storeId,
                         text = localMsg.text,
                         timestampMillis = now.toEpochMilli(),
                         peerAddress = peerAddress,
                         isOutgoing = true,
                         isPending = false,
-                        status = finalStatus.name,
+                        status = storeStatus.name,
                         submitTracked = true,
                         replyToId = localReplyTo,
                         replyToPreview = localReplyPreview,
                         fileZfileContent = localMsg.fileZfileContent,
-                        failureReason = failureReason,
+                        failureReason = storeReason,
                         relayRumorAtSec = sent.atSec,
                         relayRumorId = sent.rumorId,
                     )
                 )
-                if (finalId != localId) {
+                if (storeId != localId) {
                     zchatPreferences.removePendingMessage(localId)
-                    storedAs = finalId
+                    storedAs = storeId
                 }
                 if (broadcastLocal) {
                     // After the id is settled + the row persisted: hand the resolved bubble to every other
                     // ChatViewModel instance (observeLocalMessages id-dedups, incl. in this emitter).
                     co.electriccoin.zcash.ui.nostr.NostrChatBridge.emitLocalMessage(
-                        localMsg.copy(id = finalId, isPending = false, status = finalStatus, failureReason = failureReason)
+                        localMsg.copy(id = storeId, isPending = false, status = storeStatus, failureReason = storeReason)
                     )
                 }
-                Log.d("ZCHAT_NOSTR", "published to $acks relay(s) for ${peerAddress.take(16)}… (id=$finalId)")
+                Log.d("ZCHAT_NOSTR", "published to $acks relay(s) for ${peerAddress.take(16)}… (id=$storeId)")
             }
         publish.invokeOnCompletion { LiveSenders.release(localId, this@ChatViewModel, replacedBy = storedAs) }
     }
@@ -7956,10 +9499,12 @@ class ChatViewModel(
     /**
      * One stored pending row as this screen shows it (the loader's mapping; ZC-1071: also a row another screen let go).
      * [rehydrateTunnelWait]: a tunnel-wait row is put back into the process-wide tunnel queue (the loader only).
+     * [sentElsewhereNow] (ZC-2954): another screen of this process is sending the row right now, so it is not orphaned.
      */
     private fun storedPendingRowAsShown(
         data: ZchatPreferences.PendingMessageData,
         rehydrateTunnelWait: Boolean,
+        sentElsewhereNow: Boolean = false,
     ): ChatMessage {
         // Re-derive the file/voice bubble fields from the persisted raw "ZFILE|…" memo, mirroring
         // the live NOSTR send/receive parse so a restored voice/image row renders as a media card
@@ -8010,6 +9555,7 @@ class ChatViewModel(
                 !isTunnelWait &&
                 data.submittedTxIds.isEmpty() &&
                 !isSendLiveInThisProcess(data.id) &&
+                !sentElsewhereNow &&
                 // ZC-1271: an accepted first message waits for its funds on purpose and resumes at a later block.
                 !data.waitsForFunds()
         // P2a: an on-chain row from an older build recorded nothing about its submit, and it was
@@ -8232,6 +9778,57 @@ class ChatViewModel(
             }
         }
 
+    /**
+     * ZC-2954: a row another screen stored after this view model loaded the store (New Chat's paid first contact, whose
+     * `pending_` row is written to the store only) reaches [pendingMessages], the pass's input, as the loader would show
+     * it: the chat list stays alive under New Chat and loads the store once, so without this the new chat was not listed
+     * until the list was built again. Follows [ZchatPreferences.pendingRowsVersion] beside [followStoredSends], which
+     * keeps the settled relay sends it takes. A row this view model holds itself is never touched; a row it took follows
+     * the store's later version and leaves when the store drops it (or it is hidden). A row whose send attempt is in
+     * flight in this process is shown in flight, never as an orphan. Display path only: no row is written, retried or paid.
+     */
+    private fun followStoredPendingRows(): Job =
+        viewModelScope.launch {
+            var taken: Set<String> = emptySet()
+            // Every row this view model held or took: one it dropped itself while the store keeps it is not taken again.
+            val seen = HashSet<String>()
+            ZchatPreferences.pendingRowsVersion.collect {
+                val heldNow = pendingMessages.value.mapTo(HashSet()) { it.id }
+                val takenNow = taken
+                val seenBefore = HashSet(seen)
+                seen += heldNow
+                val built =
+                    withContext(storeReadDispatcher ?: Dispatchers.IO) {
+                        val hidden = zchatPreferences.getHiddenMessageIds()
+                        zchatPreferences
+                            .getPendingMessages()
+                            .filter { it.id !in hidden }
+                            .filter {
+                                if (it.id in takenNow) {
+                                    it.id in heldNow
+                                } else {
+                                    it.id !in heldNow && it.id !in seenBefore && !StoredRelaySends.isSettledOwnRelaySend(it)
+                                }
+                            }.associate {
+                                it.id to
+                                    storedPendingRowAsShown(
+                                        it,
+                                        rehydrateTunnelWait = false,
+                                        sentElsewhereNow = SendAttemptProcess.isInFlight(it.id),
+                                    )
+                            }
+                    }
+                var nowTaken: Set<String> = taken
+                pendingMessages.update { current ->
+                    val merge = StoredRelaySends.merge(current, taken, built)
+                    nowTaken = merge.taken
+                    merge.rows
+                }
+                taken = nowTaken
+                seen += nowTaken
+            }
+        }
+
     /** ZC-946 part 4: a settled relay send as the loader shows it (loadPendingMessagesFromPrefs' fields for such a row). */
     private fun storedRelaySendRow(data: ZchatPreferences.PendingMessageData): ChatMessage {
         // ZC-1474: a stored free attachment (ZATT) line restores as its file card too.
@@ -8413,8 +10010,18 @@ class ChatViewModel(
                         if (cause?.toZchatUserMessage(unchecked) == update) update else unchecked
                     }
                 }
-            else -> if (row) ChatSendCopy.FIRST_MESSAGE_PLAN_UNFUNDABLE_ROW else ChatSendCopy.FIRST_MESSAGE_PLAN_UNFUNDABLE
+            // ZC-2984 (W-276): a wallet whose ZEC is all transparent or Sapling is told to shield it, not to add ZEC.
+            else ->
+                when {
+                    needsShieldingFirst() && row -> ChatSendCopy.FIRST_MESSAGE_PLAN_SHIELD_NEEDED_ROW
+                    needsShieldingFirst() -> ChatSendCopy.FIRST_MESSAGE_PLAN_SHIELD_NEEDED
+                    row -> ChatSendCopy.FIRST_MESSAGE_PLAN_UNFUNDABLE_ROW
+                    else -> ChatSendCopy.FIRST_MESSAGE_PLAN_UNFUNDABLE
+                }
         }
+
+    /** ZC-2984: [shieldedFundsRefusal]'s shielding case: nothing in Ironwood or Orchard, something transparent or Sapling. */
+    private fun needsShieldingFirst(): Boolean = shieldedFundsRefusal() is SendMessageState.NeedsOrchardShielding
 
     /**
      * FC-ID (ZC-892; FIRST-CONTACT-SPEC 5.3a item 4) — where a send that pays our KEX is planned and priced, before its
@@ -8691,6 +10298,31 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * ZC-2956 — a row waiting for its funds is retried when the selected account's spendable Ironwood rises, not only at
+     * a new tip: the wallet often scans the block that makes the funds spendable after the tip arrived. Only a rise
+     * retries; [resumeFundsWaitRows] claims each row once (fundsWaitClaims), so a tip and a rise together pay once.
+     */
+    private fun observeSpendableFunds() {
+        viewModelScope.launch {
+            try {
+                var last: Long? = null
+                accountDataSource.selectedAccount
+                    .map { account -> if (account == null) null else account.unified.ironwood.available.value }
+                    .distinctUntilChanged()
+                    .collect { spendable ->
+                        val before = last
+                        last = spendable
+                        if (spendable != null && before != null && spendable > before) resumeFundsWaitRows()
+                    }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // The tip still retries the rows (onChainTip).
+                Log.w("ChatViewModel", "spendable follow stopped: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     /** The work each new chain tip (about once per block) drives; see [observeBlockHeight]. */
     private fun onChainTip(height: Long?) {
         // Round 8 P1 (PHONE_TRIAGE F3): no tip sends a group reply. The first tip after a start turns each reply an
@@ -8794,7 +10426,14 @@ class ChatViewModel(
                     if (zchatPreferences.isE2EKeyChanged(peerAddress)) return
                     val peerKey = zchatPreferences.getPeerNostrPubkey(peerAddress) ?: return
                     if (markedFor != ourPub) NostrChatBridge.beginRelayCopy(slot, extra = ourPub)
-                    val outcome = NostrChatBridge.repairRelayCopy(slot, peerKey) { ownZbootMemo(peerAddress) }
+                    // ZC-1274 (2.6, ZC-2289): deliveredByRelay is written on a standing bundle ZBOOT entry before the
+                    // repair removes or replaces the mark; a flag not written keeps the mark.
+                    val outcome =
+                        NostrChatBridge.repairRelayCopyAfter(
+                            slot,
+                            peerKey,
+                            beforeMarkChanges = { flagBundleZbootDeliveredByRelay(peerAddress) },
+                        ) { ownZbootMemo(peerAddress) }
                     Log.d("ZCHAT_NOSTR", "RelayCopy: zb repair for ${peerAddress.take(16)}…: $outcome")
                 }
             }
@@ -8805,6 +10444,16 @@ class ChatViewModel(
             nostrBootInFlight.remove(peerAddress)
         }
     }
+
+    /**
+     * ZC-1274 (2.6 "Where deliveredByRelay is written") — our relay identity reached [peerAddress] over the relays:
+     * every standing (not mined) BUNDLE ZBOOT entry of the contact gets deliveredByRelay. True when there is none or
+     * every flag was written; false (also: the ledger could not be read) keeps the caller's relay-copy mark.
+     */
+    private fun flagBundleZbootDeliveredByRelay(peerAddress: String): Boolean =
+        (bundleEntriesOf(peerAddress) ?: return false)
+            .filter { it.kind == SendAttemptKind.ZBOOT && it.state != SendAttemptState.MINED }
+            .all { entry -> runCatching { sendAttempts?.ledger?.markDeliveredByRelay(entry.key) == true }.getOrDefault(false) }
 
     /**
      * ZC-420 — our current relay identity for [peerAddress], as the relay-first ZBOOT carries it (version 3, signed with
@@ -8825,15 +10474,7 @@ class ChatViewModel(
         ourNostrPub: String,
         ourRelay: String,
         epoch: Long,
-    ): String {
-        val signedData =
-            co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
-                .signedDataFor(convId, ourNostrPub, ourRelay, epoch)
-        val sig = E2EEncryption.sign(ourPriv, signedData)
-        return co.electriccoin.zcash.ui.screen.chat.model
-            .ZBootMessage(convId, ourNostrPub, ourRelay, sig, epoch = epoch)
-            .serialize()
-    }
+    ): String = FirstContactBundleBuilder.zbootMemo(convId, ourPriv, ourNostrPub, ourRelay, epoch)
 
     /**
      * Anchor the remote-kill floor (see [ZchatPreferences.getRemoteKillArmedHeight]) when none is
@@ -8888,6 +10529,27 @@ class ChatViewModel(
     /** R3-2 (2) — what [dismissPaidAction] undoes for the waiting tap (a first message's typed text); null for none. */
     @Volatile private var pendingPaidDecline: (() -> Unit)? = null
 
+    /** ZC-2350 (W-212) — the contact whose chat the waiting question is in: its Pay ends that chat's first-contact hold. */
+    @Volatile private var pendingPaidPeer: String? = null
+
+    /**
+     * ZC-2579 — the id of the question [pendingPaidAction] answers ([SendMessageState.NeedsPaidActionConfirmation.questionId]);
+     * 0 when nothing waits. Only a Pay that names it runs the waiting tap.
+     */
+    @Volatile private var pendingPaidQuestionId: Long = 0L
+
+    /**
+     * ZC-2614 — when the waiting question opened ([paidQuestionNowMs]); null when nothing waits. A Pay that names it
+     * inside [PAID_QUESTION_REPLACE_GUARD_MS] after that is refused and the question stays open: every question, the
+     * first of a chat, a replacement (ZC-2579) and a re-ask however long after its Pay (ZC-2608), is read before it pays.
+     */
+    @Volatile private var pendingPaidOpenedAtMs: Long? = null
+
+    // ZC-2579 round 2: the clock the replacement guard reads; null = the monotonic clock. Only tests set it.
+    @Volatile private var paidQuestionClock: (() -> Long)? = null
+
+    private fun paidQuestionNowMs(): Long = paidQuestionClock?.invoke() ?: (System.nanoTime() / NANOS_PER_MILLI)
+
     /** R3-2 (2) — text a cancelled cost prompt hands back to the chat input of [peerAddress]. */
     data class RestoredTypedText(
         val peerAddress: String,
@@ -8912,8 +10574,9 @@ class ChatViewModel(
     private fun askBeforePaying(
         action: PaidAction,
         onChainMessages: Int,
+        peer: String? = null,
         pay: () -> Unit,
-    ) = askBeforePaying(paidActionConfirmation(action, onChainMessages), pay = pay)
+    ) = askBeforePaying(paidActionConfirmation(action, onChainMessages), peer = peer, pay = pay)
 
     /**
      * ZC-1822 (QA2 k1c), ZC-1834/ZC-1836 (QA2 k1c2) — the ZC-1417 margin rule before a price question for one on-chain
@@ -8959,14 +10622,23 @@ class ChatViewModel(
     private fun askBeforePaying(
         confirmation: PaidActionConfirmation,
         onDecline: (() -> Unit)? = null,
+        // ZC-2350: the chat's contact, whose first-contact hold this question's Pay ends; null outside a chat.
+        peer: String? = null,
         pay: () -> Unit,
     ) {
         // SR-A (R-A4): a question an attachment is waiting on that this one replaces reads as Cancel (nothing uploaded).
         swapPaidAnswer(null)?.complete(false)
         val replacedDecline = pendingPaidDecline
+        // ZC-2614: every question is guarded from the moment it opens against a Pay inside the window (a tap aimed at
+        // the question it replaced, the second tap of a double-tap, a Pay before its price could be read).
+        // ZC-2579: every question gets its own id; a Pay that names a replaced one pays nothing.
+        val questionId = PAID_QUESTION_IDS.incrementAndGet()
+        pendingPaidOpenedAtMs = paidQuestionNowMs()
         pendingPaidAction = pay
         pendingPaidDecline = onDecline
-        _sendMessageState.value = SendMessageState.NeedsPaidActionConfirmation(confirmation)
+        pendingPaidPeer = peer
+        pendingPaidQuestionId = questionId
+        _sendMessageState.value = SendMessageState.NeedsPaidActionConfirmation(confirmation, questionId)
         if (replacedDecline != null && replacedDecline !== onDecline) replacedDecline()
     }
 
@@ -8982,10 +10654,13 @@ class ChatViewModel(
      * resets the state, another notice takes its place), and leaving the chat (the coroutine is cancelled; the
      * cancellation is rethrown to the caller, which treats it as Cancel too). Nothing is paid here.
      */
-    private suspend fun awaitPaidAnswer(confirmation: PaidActionConfirmation): Boolean {
+    private suspend fun awaitPaidAnswer(
+        confirmation: PaidActionConfirmation,
+        peer: String? = null,
+    ): Boolean {
         val answer = CompletableDeferred<Boolean>()
         val pay: () -> Unit = { answer.complete(true) }
-        askBeforePaying(confirmation, onDecline = { answer.complete(false) }, pay = pay)
+        askBeforePaying(confirmation, onDecline = { answer.complete(false) }, peer = peer, pay = pay)
         swapPaidAnswer(answer)
         val asked = _sendMessageState.value
         return try {
@@ -9003,17 +10678,52 @@ class ChatViewModel(
             if (pendingPaidAction === pay) {
                 pendingPaidAction = null
                 pendingPaidDecline = null
+                pendingPaidPeer = null
+                pendingPaidQuestionId = 0L
+                pendingPaidOpenedAtMs = null
             }
             synchronized(paidAnswerLock) { if (pendingPaidAnswer === answer) pendingPaidAnswer = null }
             if (_sendMessageState.value === asked) _sendMessageState.value = SendMessageState.Idle
         }
     }
 
-    /** R2-2 (b) — the user accepted the quoted cost: run the waiting paid tap once. */
-    fun confirmPaidAction() {
+    /**
+     * ZC-2579 — a Pay that names no question answers the one waiting now, whichever it is. The chat screen's dialogs never
+     * call it: they name the question they show ([confirmPaidAction] with its id).
+     */
+    @androidx.annotation.VisibleForTesting
+    fun confirmPaidAction() = confirmPaidQuestion(pendingPaidQuestionId, guarded = false)
+
+    /**
+     * R2-2 (b) — the user accepted the quoted cost: run the waiting paid tap once. ZC-2579 (money-path rule 1): only when
+     * [questionId] is the question that waits; a Pay for a question another one replaced pays nothing and leaves the open
+     * question as it is. ZC-2614: a Pay inside [PAID_QUESTION_REPLACE_GUARD_MS] after the waiting question opened pays
+     * nothing either and leaves it open (the price was not yet read, or the tap was aimed at the question it replaced).
+     */
+    fun confirmPaidAction(questionId: Long) = confirmPaidQuestion(questionId, guarded = true)
+
+    private fun confirmPaidQuestion(
+        questionId: Long,
+        guarded: Boolean,
+    ) {
         val pay = pendingPaidAction ?: return
+        if (questionId == 0L || questionId != pendingPaidQuestionId) {
+            Log.w("ZCHAT_SEND", "ZC-2579: a Pay for a question no longer open: nothing paid")
+            return
+        }
+        val openedAt = pendingPaidOpenedAtMs
+        if (guarded && openedAt != null && paidQuestionNowMs() - openedAt < PAID_QUESTION_REPLACE_GUARD_MS) {
+            Log.w("ZCHAT_SEND", "ZC-2614: a Pay inside the guard window after its question opened: nothing paid, it stays")
+            return
+        }
         pendingPaidAction = null
         pendingPaidDecline = null
+        pendingPaidQuestionId = 0L
+        pendingPaidOpenedAtMs = null
+        // ZC-2350 (W-212): every Pay in a chat ends its first-contact hold, before the Pay's own work reads it (ZC-2347's
+        // read in payOwedKex included).
+        pendingPaidPeer?.let(::endKnownFirstContactHold)
+        pendingPaidPeer = null
         // ZC-1272: the user read and accepted a price: the one-time cost notice has nothing to add, now or later. A key
         // change marks it when its work has run ([confirmKeyChangeReconnect]): nothing is written before that work's own
         // first write, so a process that ends at the tap leaves exactly what the accept's rules cover.
@@ -9032,6 +10742,9 @@ class ChatViewModel(
         val decline = pendingPaidDecline
         pendingPaidDecline = null
         pendingPaidAction = null
+        pendingPaidPeer = null
+        pendingPaidQuestionId = 0L
+        pendingPaidOpenedAtMs = null
         if (_sendMessageState.value is SendMessageState.NeedsPaidActionConfirmation) {
             _sendMessageState.value = SendMessageState.Idle
         }
@@ -9064,10 +10777,56 @@ class ChatViewModel(
             !(queuedAutomaticSetups.isNotEmpty() && dismissedAutomaticSetups.containsAll(queuedAutomaticSetups))
 
     /**
+     * ZC-2617 — the consent question for [pendingPeers] transactions of [estimatedCost]: the open one when it asks exactly
+     * that and is still asking ([isHandshakeSpendQuestionOpen]; it keeps its id and open time), else a new one with a new
+     * id, stamped with the moment it opens ([paidQuestionNowMs]). ZC-2620: the id and open time are part of the state's
+     * equality, so a new question is a new state even with equal figures.
+     */
+    private fun handshakeQuestion(
+        pendingPeers: Int,
+        estimatedCost: Zatoshi,
+    ): SendMessageState.NeedsHandshakeSpendConsent {
+        val open = _sendMessageState.value as? SendMessageState.NeedsHandshakeSpendConsent
+        val sameQuestion =
+            open != null &&
+                open.questionId != 0L &&
+                open.pendingPeers == pendingPeers &&
+                open.estimatedCost == estimatedCost &&
+                open.groupJoins == 0 &&
+                isHandshakeSpendQuestionOpen()
+        if (sameQuestion) return open
+        return SendMessageState.NeedsHandshakeSpendConsent(
+            pendingPeers = pendingPeers,
+            estimatedCost = estimatedCost,
+            questionId = PAID_QUESTION_IDS.incrementAndGet(),
+            openedAtMs = paidQuestionNowMs(),
+        )
+    }
+
+    /**
+     * ZC-2617 (money-path rule 2) — the Allow of the dialog that showed consent question [questionId]. It grants only that
+     * question while it is open, and not inside [PAID_QUESTION_REPLACE_GUARD_MS] after it opened: then no consent is
+     * written, nothing is sent and the question stays open (the finger may have come down on Allow as it appeared).
+     */
+    fun grantHandshakeSpendConsent(questionId: Long) {
+        val open = _sendMessageState.value as? SendMessageState.NeedsHandshakeSpendConsent
+        if (open == null || questionId == 0L || open.questionId != questionId) {
+            Log.w("KEX", "ZC-2617: an Allow for a consent question no longer open: nothing granted")
+            return
+        }
+        if (paidQuestionNowMs() - open.openedAtMs < PAID_QUESTION_REPLACE_GUARD_MS) {
+            Log.w("KEX", "ZC-2617: an Allow inside the guard window after the consent question opened: nothing granted, it stays")
+            return
+        }
+        grantHandshakeSpendConsent()
+    }
+
+    /**
      * The user agreed to pay for automatic handshakes. Persist it and clear the prompt. R9-2: the KEXACKs held for this
      * answer are sent at once, with no chat open; the other queued sends resume on the next block tick or chat open,
-     * which is what re-armed their markers.
+     * which is what re-armed their markers. ZC-2617: the screens call [grantHandshakeSpendConsent] with the question's id.
      */
+    @androidx.annotation.VisibleForTesting
     fun grantHandshakeSpendConsent() {
         // R5-2: this call releases EVERY queued automatic spend at once, so the consent they are paid under
         // must be on disk first. A write that was not confirmed releases nothing, instead of the app spending
@@ -9087,8 +10846,10 @@ class ChatViewModel(
             queuedAutomaticSetups
                 .filter { it.kind == AutomaticSetupKind.KEXACK }
                 .mapTo(linkedSetOf()) { it.target }
-        // ZC1013-X1: with the queue, the setups that kept asking under the standing consent are answered.
-        AutomaticSetupQueue.clearAllStored(zchatPreferences)
+        // ZC1013-X1: with the queue, the setups that kept asking under the standing consent are answered. ZC-2899: only
+        // those this question counted; every other declined mark or tap hold keeps asking.
+        val answered = (_sendMessageState.value as? SendMessageState.NeedsHandshakeSpendConsent)?.questionId
+        AutomaticSetupQueue.answerAllow(answered, zchatPreferences)
         if (_sendMessageState.value is SendMessageState.NeedsHandshakeSpendConsent) {
             _sendMessageState.value = SendMessageState.Idle
         }
@@ -9102,8 +10863,8 @@ class ChatViewModel(
         val heldAccepts = synchronized(acceptsAwaitingConsent) { acceptsAwaitingConsent.remove(zchatPreferences)?.keys?.toSet() }.orEmpty()
         if (heldKexAcks.isNotEmpty() || heldAccepts.isNotEmpty()) {
             processSendScope().launch(Dispatchers.Main.immediate) {
-                for (peer in heldAccepts) acceptInboundKexRequest(peer)
-                for (peer in heldKexAcks - heldAccepts) retryKexAckOnce(peer)
+                for (peer in heldAccepts) acceptInboundKexRequest(peer, userTap = false)
+                for (peer in heldKexAcks - heldAccepts) retryKexAckOnce(peer, reportAccept = true)
             }
         }
         // Round 8 P1 (PHONE_TRIAGE F3): the consent no longer releases any group reply (R2-2 (d) sent each held one
@@ -9134,7 +10895,7 @@ class ChatViewModel(
      * spent as the quote it is. Still one ZBOOT per tick.
      */
     private fun retryPendingTunnelZboots(height: Long?) {
-        viewModelScope.launch {
+        viewModelScope.launch(BlockDrivenAttempt()) {
             // ZC-1364 (money-path rule 2): a ZBOOT another account's question covered is not paid by the account selected
             // now; its leg stays for the account that answered (as coveredSetupIsOf does for the KEX leg, ZC-1348).
             val selected = selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf)
@@ -9171,9 +10932,14 @@ class ChatViewModel(
             // ZBOOT already quoted); with no allowance a Tunnel chat's ZBOOT is decided by the standing consent, as before.
             // ZC-1507 (M1): a Tunnel the contact moved this chat into sends our ZBOOT over the relays or not at all (as
             // startNostrBootstrap does); a quoted ZBOOT marked owed keeps its own consent.
+            // ZC-2814: and so does a Tunnel chat no question priced our ZBOOT in (a first contact's Accept quotes its answer only).
             val rule =
-                if (peer !in owed && modeMovedToPaidByPeer(peer)) ZbootOnChainRule.RELAY_ONLY else ZbootOnChainRule.QUOTED_IN_SHIELDED
-            sendNostrBootHandshake(peer, rule, resumeOwed = peer in owed)
+                if (automaticZbootRelayOnly(peer, owed = peer in owed)) {
+                    ZbootOnChainRule.RELAY_ONLY
+                } else {
+                    ZbootOnChainRule.QUOTED_IN_SHIELDED
+                }
+            sendBlockDrivenZboot(peer, rule, resumeOwed = peer in owed)
         }
     }
 
@@ -9386,14 +11152,8 @@ class ChatViewModel(
 
                     // Add peer statuses, drafts, and E2E status to conversations
                     val drafts = zchatPreferences.getAllDrafts()
-                    val conversationsWithStatus = conversations.map { conversation ->
-                        withLiveStatus(
-                            conversation = conversation,
-                            draft = drafts[conversation.peerAddress],
-                            lastRead = readMarkerMap[conversation.peerAddress] ?: 0L,
-                            nowMs = nowMs,
-                        )
-                    }
+                    // ZC-1893: the Team aliases are read once for the whole list (this re-runs every second), not per chat.
+                    val conversationsWithStatus = conversationsWithLiveStatus(conversations, drafts, readMarkerMap, nowMs)
                     val balance = walletAccount?.displayTotalBalance ?: Zatoshi(0)
                     // C-5: the Payment dialog's budget. Only Ironwood can pay a peer; the headline total
                     // above is unchanged.
@@ -9733,6 +11493,55 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * ZC-2805 (owner test 24 Nov, O3) — set [ChatMessage.preSession] on a chat's received rows mined at or below the height
+     * of the contact's mined key exchange that carries the key held for it now, or in that key exchange's own transaction
+     * ([MessageAuthentication.markAtOrBeforeContactKex]): no session could have signed them, as a one-transaction first
+     * contact's own message. Only while no KEXACK of the chat is mined below that height (a first contact, never an older
+     * session's rows); a chat whose id maps to no peer, or whose key no sighting carries, keeps every row as it was.
+     * ZC-2877: a chat with no key stored yet takes the one key all its sightings carry (the key this pass's KEX handler
+     * stores after the marking); the transactions exempted are those at the key exchange's height.
+     */
+    private fun markRowsBeforeContactKex(
+        sightings: List<ReceivedKexSighting>,
+        ackSightings: List<KexAckSighting>,
+        messagesByPeer: MutableMap<String, MutableList<ChatMessage>>,
+    ) {
+        val ackHeights = if (ackSightings.isEmpty()) emptyMap() else kexAckHeightsByPeer(ackSightings)
+        val seen = HashMap<String, MutableList<ReceivedKexSighting>>()
+        for (sighting in sightings) {
+            val peer = runCatching { zchatPreferences.getPeerByConversationId(sighting.convId) }.getOrNull() ?: continue
+            seen.getOrPut(peer) { mutableListOf() } += sighting
+        }
+        val byPeer = HashMap<String, List<ReceivedKexSighting>>()
+        for ((peer, all) in seen) {
+            // ZC-2877: with no key stored yet (a first contact: this pass's KEX handler stores it after this marking), the
+            // one key every sighting of the chat carries; sightings of two keys mark nothing until one is stored.
+            // ZC-2897: a failed read is not "no key stored"; that chat marks nothing this pass.
+            val stored = runCatching { zchatPreferences.getE2EPeerPublicKey(peer) }
+            if (stored.isFailure) continue
+            val key =
+                stored.getOrNull()
+                    ?: all.map { it.payloadPub }.distinct().singleOrNull()
+                    ?: continue
+            val own = all.filter { it.payloadPub == key }
+            if (own.isNotEmpty()) byPeer[peer] = own
+        }
+        for ((peer, own) in byPeer) {
+            val rows = messagesByPeer[peer] ?: continue
+            val kexHeight = own.minOf { it.height }
+            val earliestAck = ackHeights[peer]?.let { (it.first + it.second).minOrNull() }
+            if (earliestAck != null && earliestAck < kexHeight) continue
+            // ZC-2877 (Fable): only the transactions of that key exchange's own height.
+            val kexTxIds = own.filter { it.height <= kexHeight }.mapTo(HashSet()) { it.txId }
+            val marked =
+                co.electriccoin.zcash.ui.screen.chat.model.MessageAuthentication
+                    .markAtOrBeforeContactKex(rows, kexHeight, kexTxIds)
+            rows.clear()
+            rows.addAll(marked)
+        }
+    }
+
     private suspend fun convertToConversations(
         transactions: List<Transaction>,
         userAddress: String,
@@ -9745,6 +11554,8 @@ class ChatViewModel(
         val pass = beginZbootHistoryPass()
         // ZC-022 (KI-25 R9): the pass takes its number, and reads the wallet generation, before its loop.
         val historyPass = beginHistoryPass()
+        // ZC-691 (KI-408): before the loop, the groups whose stored admin key the phone can now prove.
+        proveCreatorKeysBeforeLoop(historyPass)
         // ZC-704 (KI-25 R19): before the loop, so a removal of this phone the pass applies finds the invite to offer.
         handOverKeptReinvitesBeforeLoop(historyPass)
         return try {
@@ -10093,6 +11904,17 @@ class ChatViewModel(
         }
     }
 
+    /** ZC-1274: a unit of [ZMSGProtocol.splitMemosByKind] that is a key exchange, an answer or a relay identity. */
+    private fun isHandshakeUnit(unit: List<String>): Boolean =
+        unit.isNotEmpty() &&
+            unit.all { memo ->
+                val text = memo.trim()
+                ZMSGProtocol.isKEXMessage(text) ||
+                    ZMSGProtocol.isKEXAckMessage(text) ||
+                    co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
+                        .isBootMessage(text)
+            }
+
     private suspend fun convertToConversationsInPass(
         transactions: List<Transaction>,
         userAddress: String,
@@ -10140,6 +11962,10 @@ class ChatViewModel(
         // Inbound KEX memos, handled AFTER the loop so our own KEX/KEXACK later in this pass
         // (key recovery, acked-key evidence) is read first: memo, txid, mined height (null = not mined yet; KI-24).
         val inboundKeyOffers = mutableListOf<Triple<String, String, Long?>>()
+        // ZC-2805: the visible received ZBOOT units this pass could not attribute, by txid. A one-transaction first contact's
+        // ZBOOT is read before the KEX beside it is handled (after the loop), so its key is not stored yet; the KEX handler
+        // hands these on once it stored the key (see handleKEXMessage).
+        val unattributedBootsByTx = HashMap<String, MutableList<String>>()
         // ZC-599 (5.4 item 2): this wallet's own MINED key exchanges read so far (id, height, the addresses they paid), and
         // the received mined answers the loop could not judge yet (judged again after it, before the inbound key offers).
         val ownMinedKexSent = mutableListOf<OwnMinedKex>().also { ownMinedKexInPass = it }
@@ -10265,6 +12091,8 @@ class ChatViewModel(
         val receivedMinedKex = mutableListOf<UnfiledKexCandidate>()
         // Round 10b R10B-2 (F-R9C-3): every mined KEXACK this pass saw (both directions), for each chat's session height.
         val kexAckSightings = mutableListOf<KexAckSighting>()
+        // ZC-2805 (O3): every mined, verified key exchange received this pass, for the rows mined with or before it.
+        val receivedKexSightings = mutableListOf<ReceivedKexSighting>()
         // ZC-1792 F2/F3: the ratchet failures and fresh opens of this pass, settled after the loop against the KEXACK heights.
         val decryptOutcomes = DecryptOutcomes()
 
@@ -10285,6 +12113,8 @@ class ChatViewModel(
 
         // ZC-1279: one reading per transaction; a transaction of mixed memo kinds puts its other units right behind this one.
         val memoReads = ArrayDeque(sortedTransactions.map { it to null as List<String>? })
+        // ZC-1274 (SPEC draft 3 2.3): the hidden transactions whose handshake units this pass put back for reading.
+        val hiddenHandshakeTxIds = HashSet<String>()
         while (memoReads.isNotEmpty()) {
             val (tx, memoUnit) = memoReads.removeFirst()
             diagTotal++
@@ -10293,11 +12123,36 @@ class ChatViewModel(
             val height = tx.overview.minedHeight?.value ?: -1L
             if (txType == "SEND") diagOutgoing++ else diagIncoming++
             Log.d("ZCHAT_THREADING", "Processing tx: $messageId, type=$txType, height=$height")
+            // ZC-1274: a handshake unit (KEX, KEXACK or ZBOOT) of a hidden transaction, read below with no row of its own.
+            val hiddenUnit = memoUnit != null && messageId in hiddenHandshakeTxIds
 
             // Skip hidden messages
-            if (messageId in hiddenMsgIds) {
+            if (messageId in hiddenMsgIds && !hiddenUnit) {
                 // Round 8 P2: a hidden own payment is not read here, so it could be a fulfil.
                 ownFulfils.noteUnread(tx)
+                // ZC-1274 (SPEC draft 3 2.3): our own hidden sends, and received ones mined after the upgrade height, still have
+                // their handshake units read; the message unit is dropped right after the split, before the remote-kill
+                // check and the status, reaction and group handlers. The pre-upgrade branch below is unchanged.
+                val readsHandshakeUnits =
+                    tx is co.electriccoin.zcash.ui.common.repository.SendTransaction ||
+                        (height > 0 && !minedAtOrBeforeUpgrade(height))
+                if (readsHandshakeUnits && messageId !in hiddenTxIdsWithoutHandshake) {
+                    val hiddenMemos =
+                        try {
+                            transactionRepository.getMemos(tx)
+                        } catch (e: Exception) {
+                            Log.w("ZCHAT_FLOW", "getMemos failed for hidden $messageId: ${e.message}")
+                            null
+                        }
+                    val handshakeUnits = hiddenMemos?.let(ZMSGProtocol::splitMemosByKind)?.filter(::isHandshakeUnit).orEmpty()
+                    if (handshakeUnits.isNotEmpty()) {
+                        hiddenHandshakeTxIds += messageId
+                        memoReads.addAll(0, handshakeUnits.map { tx to it })
+                    } else if (hiddenMemos?.any { it.isNotBlank() } == true) {
+                        // Read, and no handshake unit in it: not read again by this ViewModel. Nothing read is not remembered.
+                        hiddenTxIdsWithoutHandshake += messageId
+                    }
+                }
                 // ZC-1121: a hidden received transaction could be an old answer this pass does not judge. ZC-1128: its memo is
                 // read (nothing of it is shown or handled): only a key-exchange answer, judged after the loop, or a memo that
                 // cannot be read raises the flag; a hidden plain chat message brings no key and does not.
@@ -10374,7 +12229,7 @@ class ChatViewModel(
             }
 
             // Check for remote kill signal on incoming (received) transactions
-            if (tx is co.electriccoin.zcash.ui.common.repository.ReceiveTransaction) {
+            if (tx is co.electriccoin.zcash.ui.common.repository.ReceiveTransaction && !hiddenUnit) {
                 checkForRemoteKill(
                     amountZatoshi = tx.amount.value,
                     memo = memoText,
@@ -10461,6 +12316,17 @@ class ChatViewModel(
                         scanKexFull?.publicKey
                             ?: scanAck?.second?.let { E2EEncryption.parseKEXAckPayloadFull(it, null)?.publicKey }
                     val scanPeer = convId?.let { zchatPreferences.getPeerByConversationId(it) }
+                    // ZC-1274: our own mined KEX to this contact and its key, for a bundle's mark and its set.
+                    if (tx !is co.electriccoin.zcash.ui.common.repository.ReceiveTransaction) {
+                        noteOwnMinedKex(
+                            scanPeer,
+                            scanKex?.second,
+                            scanPayloadPub,
+                            userAddress,
+                            tx.overview.minedHeight?.value,
+                            historyPass.walletGeneration,
+                        )
+                    }
                     if (scanPayloadPub != null) {
                         if (tx !is co.electriccoin.zcash.ui.common.repository.ReceiveTransaction) {
                             // A5 — our own key, seen on chain: key generation never hands it to another chat,
@@ -10473,6 +12339,9 @@ class ChatViewModel(
                             // filed; judged after the loop (attributeUnfiledKex) by its verified sender and key.
                             scanKexFull?.senderAddress?.let { sender ->
                                 receivedMinedKex += UnfiledKexCandidate(convId, txIdStr, sender, scanPayloadPub)
+                            }
+                            tx.overview.minedHeight?.value?.let { kexHeight ->
+                                receivedKexSightings += ReceivedKexSighting(convId, txIdStr, kexHeight, scanPayloadPub)
                             }
                         }
                     }
@@ -11286,7 +13155,8 @@ class ChatViewModel(
                         // attributeBoot verifies the ZBOOT against each established peer's stored E2E key and
                         // RETURNS the real peer it belongs to. routeIncomingBoot stays the SOLE trust gate
                         // (no relaxed check, no new bind site); a non-matching peer is side-effect-free.
-                        val bootPeer = attributeBoot(incomingContent)
+                        // ZC-1274 (SPEC draft 3 2.3): a hidden transaction's ZBOOT writes and refreshes no held slot.
+                        val bootPeer = attributeBoot(incomingContent, fromRelay = false, mayHold = !hiddenUnit)
                         if (bootPeer != null) {
                             // Re-key the row onto the resolved real peer: it joins the actual conversation
                             // (valid u1/zs address \u2192 isValidAddress \u2192 NO banner, reply ENABLED), and
@@ -11304,6 +13174,14 @@ class ChatViewModel(
                             // stored (routeIncomingBoot only dedups a ZBOOT it actually VERIFIED, so this
                             // stays retriable across re-scans).
                             Log.d("ZCHAT_NOSTR", "On-chain ZBOOT unattributable this scan (convId ${resolvedPeerAddress.take(12)}\u2026) \u2014 dropping render, will retry")
+                            // ZC-2876 (Fable): only the E2E-signed units (version < 4) can wait for Accept beside the KEX.
+                            val e2eSigned =
+                                co.electriccoin.zcash.ui.screen.chat.model.ZBootMessage
+                                    .parse(incomingContent)
+                                    ?.let { it.version < 4 } == true
+                            if (!hiddenUnit && e2eSigned) {
+                                unattributedBootsByTx.getOrPut(messageId) { mutableListOf() } += incomingContent
+                            }
                             ""
                         }
                     } else {
@@ -11338,6 +13216,11 @@ class ChatViewModel(
 
             // ZC-1279: a transaction has one row, whose id is its txid: an earlier unit (a ZBOOT's note) leaves it to the last.
             if (memoReads.firstOrNull()?.first === tx) continue
+            // ZC-1274: a hidden transaction shows nothing; its handshake units were read above.
+            if (hiddenUnit) {
+                diagSkipHidden++
+                continue
+            }
 
             if (displayMessage.isBlank()) {
                 diagSkipBlank++
@@ -11677,6 +13560,8 @@ class ChatViewModel(
 
         // Round 10b R10B-2 (F-R9C-3): the rows mined before each chat's key exchange completed carry no unverified chip.
         if (kexAckSightings.isNotEmpty()) markPreSessionRows(kexAckSightings, messagesByPeer)
+        // ZC-2805 (O3): and the contact's rows mined with or before the key exchange that brought its current key.
+        if (receivedKexSightings.isNotEmpty()) markRowsBeforeContactKex(receivedKexSightings, kexAckSightings, messagesByPeer)
         // ZC-1792 F2/F3: honest bubbles and banner for rows mined before the key exchange finished.
         settleDecryptOutcomes(decryptOutcomes, kexAckSightings, messagesByPeer)
 
@@ -11796,6 +13681,7 @@ class ChatViewModel(
             if (zchatPreferences.getInboundKexAwaitingAccept(peer) == ackedKey &&
                 answerIsSettled(peer, ackedKey, ownMinedKexSent, minedAnswers)
             ) {
+                dropAcceptSlotCopy(peer)
                 if (zchatPreferences.setInboundKexAwaitingAccept(peer, null)) {
                     Log.d("KEX", "Hold of ${peer.redactAddress()} dropped: this wallet's own mined answer settled its key")
                 }
@@ -11969,7 +13855,14 @@ class ChatViewModel(
                     )
             // ZC-941 (5.4 item 7): an unmined key exchange waits for its own mining, which starts a pass by itself.
             if (!mayAct && kexMinedHeight != null) waitingHistoricalHandshakes++
-            handleKEXMessage(memo, userAddress, txId, mayActOnInboundHandshake = mayAct, minedHeight = kexMinedHeight)
+            handleKEXMessage(
+                memo,
+                userAddress,
+                txId,
+                mayActOnInboundHandshake = mayAct,
+                minedHeight = kexMinedHeight,
+                bundleBoots = unattributedBootsByTx[txId].orEmpty().toList(),
+            )
         }
 
         // Converge without waiting for an unrelated transaction: one more pass shortly, a bounded number of
@@ -12113,12 +14006,17 @@ class ChatViewModel(
                 // was sent no earlier than it, so this is the order they were sent in. Comparing its missing tx index
                 // (Int.MAX_VALUE) against a real one put an older relay row BELOW the next block's reply. The
                 // single key keeps the comparator a total order; mined-vs-mined is unchanged.
-                val sortedMessages = messages.sortedWith(
-                    compareBy<ChatMessage> { it.minedHeight ?: bucketByRow.getValue(it) }
-                        .thenBy { if (it.minedHeight == null) -1 else it.txIndex ?: Int.MAX_VALUE }
-                        .thenBy { it.timestamp }
-                        .thenBy { it.txId?.txIdString() ?: it.id }
-                )
+                // ZC-2798: one id is one row (a stored and a live copy of one message are one; two messages that
+                // share an id are both kept), or the chat screen's LazyColumn throws on the repeated key.
+                val sortedMessages =
+                    RowIds.unique(
+                        messages.sortedWith(
+                            compareBy<ChatMessage> { it.minedHeight ?: bucketByRow.getValue(it) }
+                                .thenBy { if (it.minedHeight == null) -1 else it.txIndex ?: Int.MAX_VALUE }
+                                .thenBy { it.timestamp }
+                                .thenBy { it.txId?.txIdString() ?: it.id },
+                        ),
+                    )
                 // Look up nickname (from preferences) or contact name (from contact book)
                 // Nickname takes priority over contact book name
                 val nickname = zchatPreferences.getNickname(peerAddress)
@@ -12784,12 +14682,36 @@ class ChatViewModel(
             // transport — so they're placeable whenever we hold the peer's NOSTR pubkey,
             // even in a VAULT chat. Mirrors startCall's own peerPub != null gate.
             hasNostrCallChannel = zchatPreferences.getPeerNostrPubkey(conversation.peerAddress) != null,
+            // ZC-1885: the chat screen's Team test is the receive gate's (aliases both ways, the old Team by its hash).
+            isTeamChat = TeamCallBlock.isTeamPeer(conversation.peerAddress, zchatPreferences),
             // Round 8 D9 (DECISIONS_NIGHT §3): the ⋮ menu's encryption row follows the send path.
             appLayerE2EPending = appLayerE2EPending(conversation.peerAddress),
             // W-72 (SPEC_F R8): re-read at every redraw (the handshake tick the mark's release bumps is one of its triggers).
             keyNotConfirmed = zchatPreferences.getLegacyKeyMark(conversation.peerAddress) != null,
         )
     }
+
+    /**
+     * The chat list's per-chat step (loadConversations runs it on every emission, once a second): [withLiveStatus] for
+     * each chat, inside one [TeamCallBlock.onePass] so the Team aliases are read once for the whole list (ZC-1893). Its
+     * own function so a test can drive it over a counting store (ZC-1898).
+     */
+    private fun conversationsWithLiveStatus(
+        conversations: List<Conversation>,
+        drafts: Map<String, String>,
+        readMarkers: Map<String, Long>,
+        nowMs: Long,
+    ): List<Conversation> =
+        TeamCallBlock.onePass(zchatPreferences) {
+            conversations.map { conversation ->
+                withLiveStatus(
+                    conversation = conversation,
+                    draft = drafts[conversation.peerAddress],
+                    lastRead = readMarkers[conversation.peerAddress] ?: 0L,
+                    nowMs = nowMs,
+                )
+            }
+        }
 
     /**
      * Round 8 P4 (F6): the chat of a contact that already has one but has no visible messages (the user hid the
@@ -13124,7 +15046,9 @@ class ChatViewModel(
         val confirmation =
             paidActionConfirmation(action, plan.count)
                 .copy(contactIsOlder = isLegacyContact(peerAddress))
-        askBeforePaying(confirmation) { confirmKeyChangeReconnect(peerAddress, quoted = plan.count, accepted = accepted) }
+        askBeforePaying(confirmation, peer = peerAddress) {
+            confirmKeyChangeReconnect(peerAddress, quoted = plan.count, accepted = accepted)
+        }
     }
 
     /**
@@ -13582,7 +15506,17 @@ class ChatViewModel(
             if (!paidLegs) return
             retryOwedKeyExchange(peerAddress)
             retryKexAckIfResponder(peerAddress)
-            if (zchatPreferences.getConversationMode(peerAddress) == ConversationMode.TUNNEL) sendNostrBootHandshake(peerAddress)
+            if (zchatPreferences.getConversationMode(peerAddress) == ConversationMode.TUNNEL) {
+                // ZC-2821: the block retry's rule choice (retryPendingTunnelZboots): a Tunnel the contact moved this chat into,
+                // or one no question priced our ZBOOT in, sends it over the relays or not at all; a quoted ZBOOT marked owed
+                // keeps its own consent.
+                val owed = zchatPreferences.isZbootOwed(peerAddress) && zbootQuoteStands(peerAddress)
+                if (automaticZbootRelayOnly(peerAddress, owed)) {
+                    sendNostrBootHandshake(peerAddress, ZbootOnChainRule.RELAY_ONLY)
+                } else {
+                    sendNostrBootHandshake(peerAddress)
+                }
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w("KEX", "Held work after the key decision not started now (${e.javaClass.simpleName}); the next block retries it")
@@ -13593,10 +15527,10 @@ class ChatViewModel(
      * ZC-535 — our ZBOOT of a confirmed key-change reconnect, when the exchange is complete. A contact that already acked
      * our key answers our KEX with nothing, so no KEXACK would ever trigger the ZBOOT the question quoted. Only while
      * the reconnect's allowance stands and no ZBOOT to this contact is in flight. The delivered-identity marker is
-     * re-armed first, as the Reconnect tap does ([reSendOurIdentity]): the user asked for our identity again, and the
-     * marker would otherwise swallow it. The sender then decides as always: over the relays first (free, the allowance
-     * withdrawn), else on-chain once against the allowance, never within the hour of a paid ZBOOT. With an incomplete
-     * exchange nothing happens here: the contact's KEXACK is the trigger.
+     * cleared first ([registerZbootFrame] rearmQuoted; the Reconnect tap [reSendOurIdentity] instead re-delivers over it,
+     * ZC-2923): the user asked for our identity again, and the marker would otherwise swallow it. The sender then decides
+     * as always: over the relays first (free, the allowance withdrawn), else on-chain once against the allowance, never
+     * within the hour of a paid ZBOOT. With an incomplete exchange nothing happens here: the contact's KEXACK is the trigger.
      */
     private fun fireReconnectZbootIfDue(peerAddress: String) {
         if (!zbootQuoteStands(peerAddress)) return
@@ -13621,7 +15555,58 @@ class ChatViewModel(
      * local state; a seed-only restore returns to index 0 and peers re-learn the key via the same signed
      * announcement (no value at risk — the on-chain wallet recovers from seed as always).
      */
-    fun rotateNostrIdentity(): Int {
+    fun rotateNostrIdentity(): Int = rotateNostrIdentity(quotedTransactions = 0)
+
+    /**
+     * ZC-2861 (owner W-261.3) — the contacts whose re-sync of our rotated identity Rotate key may pay on-chain: Tunnel
+     * contacts (an Open contact's fallback never goes on-chain, a Shielded one is not announced to) whose secure session
+     * stands (both E2E keys), that are not one of our own addresses and whose automatic setup the user did not withdraw.
+     * In the order [rotateNostrIdentity] goes through them.
+     */
+    private fun rotationOnChainPeers(): List<String> =
+        zchatPreferences.getAllPeerToConvIdMappings().keys.filter {
+            zchatPreferences.getConversationMode(it) == ConversationMode.TUNNEL &&
+                zchatPreferences.getE2EPrivateKey(it) != null &&
+                zchatPreferences.getE2EPeerPublicKey(it) != null &&
+                !zchatPreferences.isSelfAddress(it) &&
+                !zchatPreferences.isAutomaticSetupWithdrawn(it)
+        }
+
+    /**
+     * ZC-2861 (owner W-261.3) — the count the Rotate key confirmation shows: how many on-chain re-syncs of our rotated
+     * identity it may pay (one per contact of [rotationOnChainPeers], each when the relays cannot carry its announce). The
+     * confirmation prices it with handshakeSpendQuote and passes it to [rotateNostrIdentity].
+     */
+    fun rotationConfirmTransactions(): Int = runCatching { rotationOnChainPeers().size }.getOrDefault(0)
+
+    /**
+     * ZC-2861 (owner W-261.3) — the on-chain fallback of a rotation for [peer], a contact its confirmed quote priced: our
+     * ZBOOT of the new identity, over the relays first (free), else on-chain once on that answer ([OwnSetupPayment], as the
+     * true-price Pay of [payHeldOwnSetup]) while rotation [index] and the key of ours it is signed with stand. The answer
+     * is not stored: it is this one sender's. ZC-2883: a sender that pays nothing (its build fails, its answer no longer
+     * stands) puts back the marker it replaced ([finishZbootFrame]), so no later automatic trigger and no restart pays the
+     * re-delivery under the standing consent either.
+     */
+    private fun sendRotationZbootOnItsQuote(
+        peer: String,
+        index: Int,
+    ) {
+        val ourKey = zchatPreferences.getE2EOurPublicKey(peer)
+        val stands = {
+            zchatPreferences.getNostrRotationIndex() == index && zchatPreferences.getE2EOurPublicKey(peer) == ourKey
+        }
+        val rule = ZbootOnChainRule.STANDING_CONSENT
+        val frame = registerZbootFrame(peer, rule, resumeOwed = false) ?: return
+        sendNostrBootHandshake(peer, rule, resumeOwed = false, frame = frame, payment = OwnSetupPayment(handshakeAnswerPrice(), stands))
+    }
+
+    /**
+     * ZC-2861 (owner W-261.3) — [rotateNostrIdentity] after the user confirmed [quotedTransactions] on-chain re-syncs with
+     * their price: up to that many contacts of [rotationOnChainPeers] may have their re-sync paid on-chain, once each, when
+     * the relays cannot carry the announce. Every other contact's re-sync goes over the relays or not at all; the
+     * no-argument call quotes none.
+     */
+    fun rotateNostrIdentity(quotedTransactions: Int): Int {
         val next = zchatPreferences.getNostrRotationIndex() + 1
         // Bump the index FIRST so every derivation (getOurNostrPubkey, the on-chain ZBOOT) yields the NEW
         // pubkey. The live PUBLISHER still signs as the OLD identity until requestInboxRotation() below —
@@ -13645,6 +15630,12 @@ class ChatViewModel(
                     zchatPreferences.getConversationMode(it) !=
                         co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT
                 }
+                // ZC-2861: the contacts whose on-chain re-sync the confirmed quote priced, at most as many as it counted.
+                val quotedHere =
+                    runCatching { rotationOnChainPeers() }
+                        .getOrDefault(emptyList())
+                        .take(quotedTransactions.coerceAtLeast(0))
+                        .toSet()
                 var announced = 0
                 peers.forEach { peer ->
                     // Allow the on-chain ZBOOT fallback to re-fire the new identity if NOSTR can't carry it.
@@ -13664,7 +15655,9 @@ class ChatViewModel(
                         // down), the grace-window re-subscribe + retry-on-next-NOSTR-contact recovers it (#250).
                         if (zchatPreferences.getConversationMode(peer) !=
                             co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN) {
-                            sendNostrBootHandshake(peer)
+                            // ZC-2861 (W-261.3): on-chain only for a contact the confirmed quote priced, once, on that
+                            // answer; any other goes over the relays or not at all (automaticZbootUnquoted).
+                            if (peer in quotedHere) sendRotationZbootOnItsQuote(peer, next) else sendNostrBootHandshake(peer)
                         }
                     }
                 }
@@ -13694,41 +15687,48 @@ class ChatViewModel(
      * our reply goes over the relays only, so the tap pays nothing in any chat mode.
      */
     fun markE2EVerified(peerAddress: String) {
-        // W-72 (SPEC_F R7): the pre-update mark goes with the tap, the verified flag in the same commit, and the ZBOOT it held
-        // back is handed on (after a claim mark's release below, when one stands too).
-        var legacyHeld: String? = null
-        if (zchatPreferences.getLegacyKeyMark(peerAddress) != null) {
-            // One store section removes the mark and hands back the ZBOOT it held ("" when none).
-            legacyHeld =
-                zchatPreferences.releaseLegacyKeyWithBoot(peerAddress, verified = true)?.takeIf { it.isNotEmpty() } ?: run {
-                    if (zchatPreferences.getLegacyKeyMark(peerAddress) != null) {
-                        Log.w("KEX", "Mark as verified: the pre-update mark was not removed — nothing changed")
-                        return
+        try {
+            // W-72 (SPEC_F R7): the pre-update mark goes with the tap, the verified flag in the same commit, and the ZBOOT it held
+            // back is handed on (after a claim mark's release below, when one stands too).
+            var legacyHeld: String? = null
+            if (zchatPreferences.getLegacyKeyMark(peerAddress) != null) {
+                // One store section removes the mark and hands back the ZBOOT it held ("" when none).
+                legacyHeld =
+                    zchatPreferences.releaseLegacyKeyWithBoot(peerAddress, verified = true)?.takeIf { it.isNotEmpty() } ?: run {
+                        if (zchatPreferences.getLegacyKeyMark(peerAddress) != null) {
+                            Log.w("KEX", "Mark as verified: the pre-update mark was not removed — nothing changed")
+                            return
+                        }
+                        null
                     }
-                    null
-                }
-        }
-        if (zchatPreferences.getKeyClaim(peerAddress) == null) {
-            zchatPreferences.setE2EVerified(peerAddress, true)
-            if (legacyHeld != null) {
-                routeIncomingBoot(peerAddress, legacyHeld, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
             }
-            return
-        }
-        // Review of part B, finding 3: the held ZBOOT comes back from the call that removes the mark (one section).
-        // Recheck of the review fixes, item 1: under peerKeyMonitor, so a proof being stored never interleaves with the tap.
-        val held =
-            synchronized(peerKeyMonitor) { zchatPreferences.releaseKeyClaim(peerAddress, verified = true) } ?: run {
-                Log.w("KEX", "Mark as verified: the claim mark was not removed — nothing changed")
-                // Review of 3426ade7d, finding 6: the pre-update mark's ZBOOT is not lost; the claim that stands holds it.
+            if (zchatPreferences.getKeyClaim(peerAddress) == null) {
+                zchatPreferences.setE2EVerified(peerAddress, true)
                 if (legacyHeld != null) {
                     routeIncomingBoot(peerAddress, legacyHeld, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
                 }
                 return
             }
-        // Review of 3426ade7d, finding 6: the claim's held ZBOOT, or else the one the pre-update mark held.
-        val handOn = held.takeIf { it.isNotEmpty() } ?: legacyHeld
-        if (handOn != null) routeIncomingBoot(peerAddress, handOn, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
+            // Review of part B, finding 3: the held ZBOOT comes back from the call that removes the mark (one section).
+            // Recheck of the review fixes, item 1: under peerKeyMonitor, so a proof being stored never interleaves with the tap.
+            val held =
+                synchronized(peerKeyMonitor) { zchatPreferences.releaseKeyClaim(peerAddress, verified = true) } ?: run {
+                    Log.w("KEX", "Mark as verified: the claim mark was not removed — nothing changed")
+                    // Review of 3426ade7d, finding 6: the pre-update mark's ZBOOT is not lost; the claim that stands holds it.
+                    if (legacyHeld != null) {
+                        routeIncomingBoot(peerAddress, legacyHeld, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
+                    }
+                    return
+                }
+            // Review of 3426ade7d, finding 6: the claim's held ZBOOT, or else the one the pre-update mark held.
+            val handOn = held.takeIf { it.isNotEmpty() } ?: legacyHeld
+            if (handOn != null) routeIncomingBoot(peerAddress, handOn, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
+        } finally {
+            // ZC-691 (spec draft 4, 2.2 writer 3): the tap writes no group record itself. It raises the pass signal, and
+            // the next pass's sweep proves the groups whose admin's chat this was; the flag is on the disk, so a kill
+            // after the tap loses nothing.
+            historyPassSignal.update { it + 1 }
+        }
     }
 
     /** W-72 (SPEC_F R8) — this chat's key carries a pre-update mark: the banner says "Not confirmed". */
@@ -14658,6 +16658,7 @@ class ChatViewModel(
                                         zchatPreferences.isE2EEnabled(senderAddress)
                                 )
                         if ((firstContact || awaited) && zchatPreferences.getSentKexAckPubkey(senderAddress) != peerPublicKey) {
+                            val heldBefore = zchatPreferences.getInboundKexAwaitingAccept(senderAddress)
                             // GPT-6 F3: a hold that was not saved is gone after a restart while the key stored
                             // below would stay, and the KEXACK would then be paid with no Accept. Store nothing.
                             if (!zchatPreferences.setInboundKexAwaitingAccept(senderAddress, peerPublicKey)) {
@@ -14665,6 +16666,8 @@ class ChatViewModel(
                                 return KeyOfferOutcome.Ignored
                             }
                             holdSetNow = true
+                            // ZC-2846: a new key replaces the hold: the old key's kept Accept line goes with it.
+                            if (heldBefore != null && heldBefore != peerPublicKey) setAcceptReason(senderAddress, null)
                             Log.d("KEX", "First-contact KEX from ${senderAddress.redactAddress()} — waits for Accept, nothing paid")
                         }
                     }
@@ -14967,6 +16970,10 @@ class ChatViewModel(
      * relays only. Nothing is paid.
      */
     private fun clearLegacyMarkByAnswer(peerAddress: String) {
+        // ZC-691 (spec draft 4, 2.2 writer 4): the answer proves the groups whose admin's chat this is, BEFORE the mark
+        // goes; a kill in between leaves the proof written and the mark standing, and the next pass reads the answer
+        // again. ZC-2322: a group the answer proves whose write was refused keeps the mark and its probe record.
+        if (!proveGroupsByAnswer(peerAddress)) return
         val held =
             zchatPreferences.releaseLegacyKeyWithBoot(peerAddress, verified = false) ?: run {
                 Log.w("KEX", "The answer to our probe was read; the pre-update mark was not removed (the next pass tries again)")
@@ -15062,6 +17069,20 @@ class ChatViewModel(
         receivedTxId: String?,
         mayActOnInboundHandshake: Boolean,
         minedHeight: Long?,
+    ) = handleKEXMessage(memoText, ourAddress, receivedTxId, mayActOnInboundHandshake, minedHeight, bundleBoots = emptyList())
+
+    /**
+     * [handleKEXMessage]; [bundleBoots]: the ZBOOTs of the KEX's own transaction the pass could not attribute (ZC-2805).
+     * When this KEX's key is stored and waits for Accept, they go through [routeIncomingBoot] once, which keeps them in the
+     * Accept-waiting slot (or the claim slot) and binds nothing; any other outcome leaves them to a later pass, as before.
+     */
+    private fun handleKEXMessage(
+        memoText: String,
+        ourAddress: String,
+        receivedTxId: String?,
+        mayActOnInboundHandshake: Boolean,
+        minedHeight: Long?,
+        bundleBoots: List<String>,
     ) {
         // W-72 (review of 3426ade7d, finding 1): decided here, on the caller's thread, before the work is queued: the pass
         // records the complete read at its end, before the main thread runs what it queued.
@@ -15139,6 +17160,13 @@ class ChatViewModel(
                         if (!zchatPreferences.isE2EEnabled(senderAddress)) {
                             zchatPreferences.setE2EEnabled(senderAddress, true)
                         }
+                        // ZC-2805: a one-transaction first contact's ZBOOT, read by the pass before this key was stored, is
+                        // held beside the Accept hold now (display only: no relay key, no mode, no reply, nothing paid).
+                        if (bundleBoots.isNotEmpty() && zchatPreferences.getInboundKexAwaitingAccept(senderAddress) == peerPublicKey) {
+                            for (boot in bundleBoots) {
+                                routeIncomingBoot(senderAddress, boot, sealedByBoundKey = false, ZbootOnChainRule.QUOTED_IN_SHIELDED)
+                            }
+                        }
 
                         // BUG-4 one-tap calling: if the KEX carried the peer's NOSTR pubkey + relay,
                         // store them now (TOFU-bound to the just-verified E2E key) so calls connect
@@ -15173,6 +17201,11 @@ class ChatViewModel(
                             )
                                 as? KeyOfferOutcome.Stored ?: return@launch
                         val senderAddress = stored.peer
+                        // ZC-2928: the contact's KEXACK answers our KEX, so no answer of ours is owed for the key it carries.
+                        // A received-KEX mark of that key we never answered (an earlier build's Reset left it) is voided, so
+                        // the responder retry and the owed-setup count cannot pay an unquoted KEXACK from it. A new KEX of the
+                        // contact writes the mark again; a key waiting for Accept keeps it (its Accept is quoted).
+                        voidReceivedKexAnsweredByKexAck(senderAddress, stored.key)
 
                         // BUG-4 one-tap calling: store peer NOSTR pubkey + relay if the KEXACK carried
                         // them (TOFU-bound to the verified E2E key). On first contact the KEXACK can't
@@ -15195,6 +17228,17 @@ class ChatViewModel(
                             stored.releasedBoot?.let {
                                 routeIncomingBoot(senderAddress, it, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
                             } == true
+                        // ZC-1274 (SPEC draft 3 2.4): the relay ZBOOTs that came before this answer, kept while no contact key
+                        // was stored, go through the unchanged gate now that it is (oldest first); their reply is relay only.
+                        var handedOnEarly = false
+                        for (early in runCatching { zchatPreferences.getAnswerWaitBoots(senderAddress) }.getOrDefault(emptyList())) {
+                            val adopted =
+                                routeIncomingBoot(senderAddress, early, sealedByBoundKey = false, replyRule = ZbootOnChainRule.RELAY_ONLY)
+                            if (adopted) handedOnEarly = true
+                        }
+                        if (!runCatching { zchatPreferences.clearAnswerWaitBoots(senderAddress) }.getOrDefault(false)) {
+                            Log.w("KEX", "relay ZBOOTs kept for the answer: clear not saved")
+                        }
 
                         // We (the KEX initiator) now hold the peer's E2E key → they can verify a ZBOOT
                         // from us. Deliver OUR NOSTR identity in its own memo NOW (sequenced AFTER the
@@ -15205,7 +17249,7 @@ class ChatViewModel(
                         // ZBOOT goes on-chain. In a Shielded chat that is paid only when the confirmed first-message
                         // question quoted it (3 transactions); the standing handshake consent never covers it there.
                         // ZC-634 (5.5 item 9): after a hand-over its reply was our ZBOOT, over the relays only.
-                        if (!handedOn) sendNostrBootHandshake(senderAddress, ZbootOnChainRule.QUOTED_IN_SHIELDED)
+                        if (!handedOn && !handedOnEarly) sendNostrBootHandshake(senderAddress, ZbootOnChainRule.QUOTED_IN_SHIELDED)
 
                         // Log completion
                         if (zchatPreferences.isE2EKeyExchangeComplete(senderAddress)) {
@@ -15234,8 +17278,10 @@ class ChatViewModel(
         ourAddress: String,
         confirmedByQuote: (() -> Boolean)? = null,
         retryOf: Long? = null,
+        // ZC-2910: a Call or Reconnect tap's: a withdrawn setup is lifted at the consent gate's PROCEED only.
+        liftsWithdrawal: Boolean = false,
     ) {
-        viewModelScope.launch { sendKexOnce(peerAddress, ourAddress, confirmedByQuote, retryOf) }
+        viewModelScope.launch { sendKexOnce(peerAddress, ourAddress, confirmedByQuote, retryOf, liftsWithdrawal = liftsWithdrawal) }
     }
 
     /**
@@ -15260,6 +17306,8 @@ class ChatViewModel(
         peerAddress: String,
         ourAddress: String,
         confirmedByQuote: (() -> Boolean)?,
+        // ZC-2910: [sendKEXMessage]'s.
+        liftsWithdrawal: Boolean,
         onEnd: (KexEnd) -> Unit,
     ) {
         viewModelScope.launch {
@@ -15270,7 +17318,10 @@ class ChatViewModel(
                     reached = true
                     paid = price
                 }
-            val outcome = withContext(sink) { sendKexOnce(peerAddress, ourAddress, confirmedByQuote, retryOf = null) }
+            val outcome =
+                withContext(sink) {
+                    sendKexOnce(peerAddress, ourAddress, confirmedByQuote, retryOf = null, liftsWithdrawal = liftsWithdrawal)
+                }
             onEnd(KexEnd(outcome, reached, paid))
         }
     }
@@ -15322,6 +17373,8 @@ class ChatViewModel(
         retryOf: Long?,
         // ZC-1235: a true-price question's answer; null is the one handshake, held for the next chat open when above it.
         payment: OwnSetupPayment? = null,
+        // ZC-2910: a Call or Reconnect tap's: a withdrawn setup is lifted at the consent gate's PROCEED only.
+        liftsWithdrawal: Boolean = false,
     ): MemoSendOutcome? {
         try {
             // Ensure we have keys
@@ -15331,7 +17384,9 @@ class ChatViewModel(
             // put back only when the attempt provably sent nothing.
             val coveredLeg = payment?.coveredKexLeg
             var legUsed = false
-            var legOwner: String? = null
+            // ZC-2251: the record the leg was captured from, by its account and owner row.
+            val legOwner: String? = payment?.coveredKexAccount
+            val legOwnerRow: String? = payment?.coveredKexOwnerRow
 
             if (ourPublicKey == null || ourPrivateKey == null) {
                 // Generate keys (D1-recovery Stage 3a: seed-derived + provenance-marked; the
@@ -15381,8 +17436,24 @@ class ChatViewModel(
                     },
                     stamp = {
                         if (coveredLeg != null) {
-                            legOwner = quotedChatSetup(peerAddress)?.account
-                            legUsed = storeQuotedChatSetup(peerAddress, quotedChatSetup(peerAddress)?.copy(kex = null))
+                            // ZC-2233 (money-path rules 1 and 2): one judged read, under the lock its writers take. Only
+                            // while that record's KEX leg is still the one this payment captured is it used up; a record
+                            // that is gone, refused (its owner row deleted) or holds another leg pays nothing and is
+                            // left as it is. ZC-2251: the same quote, too: its account and owner row are the captured.
+                            legUsed =
+                                synchronized(coveredSetupLock) {
+                                    val now = quotedChatSetup(peerAddress)
+                                    if (now == null ||
+                                        now.kex != coveredLeg ||
+                                        now.account != legOwner ||
+                                        now.ownerRow != legOwnerRow
+                                    ) {
+                                        Log.w("KEX", "Covered KEX not paid: its leg no longer stands as it was quoted")
+                                        false
+                                    } else {
+                                        storeQuotedChatSetup(peerAddress, now.copy(kex = null))
+                                    }
+                                }
                         }
                         (coveredLeg == null || legUsed) && paid.stamp()
                     },
@@ -15390,11 +17461,30 @@ class ChatViewModel(
                         paid.unstamp()
                         if (legUsed) {
                             legUsed = false
-                            // ZC-1348: the used-up leg may have taken the whole record, and its owner, with it.
-                            val now = quotedChatSetup(peerAddress) ?: QuotedChatSetup(account = legOwner)
-                            storeQuotedChatSetup(peerAddress, now.copy(kex = coveredLeg))
+                            // ZC-2233: the same lock as the stamp, so no writer lands between the read and the write.
+                            synchronized(coveredSetupLock) {
+                                // ZC-2252 (money-path rules 1 and 2): the leg goes back only into its own quote (the raw
+                                // record, by account and owner row); any other quote is left as it is. The used-up leg may
+                                // have taken the whole record with it (ZC-1348): it is made again only for an ownerless
+                                // leg or an owner row still on disk; otherwise the leg is dropped (fail closed).
+                                val raw = rawQuotedChatSetup(peerAddress)
+                                val restored =
+                                    when {
+                                        raw != null ->
+                                            raw.takeIf { it.account == legOwner && it.ownerRow == legOwnerRow }
+                                        legOwnerRow == null || ownerRowOnDisk(legOwnerRow) ->
+                                            QuotedChatSetup(account = legOwner, ownerRow = legOwnerRow)
+                                        else -> null
+                                    }
+                                if (restored != null) {
+                                    storeQuotedChatSetup(peerAddress, restored.copy(kex = coveredLeg))
+                                } else {
+                                    Log.w("KEX", "A covered KEX leg not put back: its quote no longer stands")
+                                }
+                            }
                         }
                     },
+                    liftsWithdrawal = liftsWithdrawal,
                 )
             val outcome =
                 sendAutomaticHandshakeMemoOutcome(
@@ -15471,18 +17561,9 @@ class ChatViewModel(
         // seed unavailable) → omitted, and the peer falls back to the existing ZBOOT flow.
         val (ourNostrPub, ourRelay) = getOurNostrPubkey() ?: (null to null)
 
-        // Create signed KEX payload
-        val kexPayload =
-            E2EEncryption.createKEXPayload(
-                ourAddress,
-                ourPublicKey,
-                ourPrivateKey,
-                ourNostrPub,
-                ourRelay
-            )
-
         Log.d("KEX", "Sending KEX to ${peerAddress.redactAddress()} convId=${convId.redactConvId()}")
-        return ZMSGProtocol.createV4KEXMessage(convId, ourAddress, kexPayload)
+        // ZC-1274: the one builder, shared with a first contact in one transaction (output unchanged).
+        return FirstContactBundleBuilder.kexMemo(convId, ourAddress, ourPublicKey, ourPrivateKey, ourNostrPub, ourRelay)
     }
 
     /** R9-2 — what [payOwedKex] did about the KEX owed to one contact. */
@@ -15563,6 +17644,8 @@ class ChatViewModel(
         sendDeadline: SendBuildDeadline? = null,
         // ZC-1975: the message send's row was deleted by the user (read under the claim lock): nothing of this KEX is paid.
         rowDeleted: (() -> Boolean)? = null,
+        // ZC-4069 review round 2 (Fable F1): false for the message send, which shows the refusal as its own error.
+        tellLastingRefusal: Boolean = true,
     ): OwedKex {
         // ZC-880: keep the old mark for a later mode; no plan, key creation, stamp or screen notice in Open.
         if (openNeverSpends(peerAddress)) return OwedKex.KeptForAnotherMode
@@ -15577,6 +17660,18 @@ class ChatViewModel(
         try {
             // ZC-1289: settled by its limit while it waited for the lock: nothing of this run may pay now.
             if (sendDeadline?.expired == true) return OwedKex.NotSent(SendBuildExpiredException())
+            // ZC-1274 (2.5): a reason that cannot be read pays nothing (Busy), for a block and a message send alike; a
+            // `bundle` mark is paid by nothing but its row (bundleMarkAnswer never pays).
+            when (val read = owedKexReasonRead(peerAddress)) {
+                OwedReasonRead.Unreadable -> return OwedKex.Busy
+                is OwedReasonRead.Value ->
+                    if (ZchatPreferences.bundleOwedRow(read.reason) != null &&
+                        (zchatPreferences.isKexOwed(peerAddress) || kexOwedPeers.contains(peerAddress))
+                    ) {
+                        return bundleMarkAnswer(peerAddress)
+                    }
+                OwedReasonRead.None -> Unit
+            }
             // ZC-1271: the first message this KEX belongs to stopped for the user's decision: only its Retry pays it now.
             if (!forSend && firstMessageStoppedForDecision(peerAddress)) return OwedKex.Busy
             // ZC-1992: nor does a block pay a first message's KEX whose every message the user deleted.
@@ -15585,6 +17680,23 @@ class ChatViewModel(
                 !owedKexIsLone(peerAddress) &&
                 runCatching { owedKexWouldPay(peerAddress) }.getOrDefault(true) &&
                 owedKexOnlyForDeletedRows(peerAddress)
+            ) {
+                return OwedKex.Busy
+            }
+            // ZC-2150: nor one whose first message the user deleted when its mark could not go (the setup withdrawn).
+            if (!forSend &&
+                !owedKexIsLone(peerAddress) &&
+                runCatching { owedKexWouldPay(peerAddress) }.getOrDefault(true) &&
+                runCatching { zchatPreferences.isAutomaticSetupWithdrawn(peerAddress) }.getOrDefault(true)
+            ) {
+                return OwedKex.Busy
+            }
+            // ZC-2347 (W-205): nor a first message's KEX after a Cancel on the first-contact question: no block or chat
+            // open pays it until the user's next send or Pay. (A lone Reset or reconnect mark: ZC-2350.)
+            if (!forSend &&
+                !owedKexIsLone(peerAddress) &&
+                runCatching { owedKexWouldPay(peerAddress) }.getOrDefault(true) &&
+                firstContactHeld(peerAddress)
             ) {
                 return OwedKex.Busy
             }
@@ -15605,6 +17717,23 @@ class ChatViewModel(
             if (!owedKexBelongsToSelectedAccount(peerAddress, whenUnknown = forSend)) {
                 Log.d("KEX", "Owed KEX to ${peerAddress.redactAddress()} belongs to another account — not paid now")
                 return OwedKex.OtherAccount
+            }
+            // ZC-4069 review round 2 (GPT 6.3 item 2): this key's KEX was refused as a Sapling deposit and its cleared
+            // mark was not saved. The clear is written again; nothing is built or paid. A newer key (a later Reset)
+            // is its own KEX and goes on.
+            saplingDepositUnclearedKex[peerAddress]?.let { refusedKey ->
+                if (refusedKey == zchatPreferences.getE2EOurPublicKey(peerAddress)) {
+                    if (zchatPreferences.setKexOwed(peerAddress, false)) {
+                        saplingDepositUnclearedKex.remove(peerAddress, refusedKey)
+                        kexOwedPeers.remove(peerAddress)
+                    } else {
+                        Log.w("KEX", "Owed KEX refused as a Sapling deposit: clearing its mark still not saved")
+                    }
+                    return OwedKex.NotSent(
+                        SaplingDepositException(saplingDepositRefusedPeers[peerAddress]?.text ?: SaplingDepositException.MESSAGE),
+                    )
+                }
+                saplingDepositUnclearedKex.remove(peerAddress, refusedKey)
             }
             // M2 (fix-all 2.13.0): a block or a chat open pays an owed KEX alone only when the message after it can be
             // paid too (owedKexPlan). Otherwise nothing is paid or created, the mark stays for a later block, and the
@@ -15662,6 +17791,7 @@ class ChatViewModel(
             var heldForOtherAccount = false
             // ZC-1975: set when an attempt stopped because the message it goes before was deleted.
             var heldForDeletedRow = false
+            var attemptState: SaplingDepositBlock? = null
             val outcome =
                 sendMemoWithBlockRetry(
                     destination = peerAddress,
@@ -15712,7 +17842,11 @@ class ChatViewModel(
                                 Log.e("KEX", "Owed KEX not paid: its durable paid marker could not be written")
                                 MemoAttemptGate.STOP
                             }
-                            else -> MemoAttemptGate.PROCEED
+                            else -> {
+                                // ZC-4069 (GPT r3 item B): the state this attempt is built in.
+                                attemptState = saplingDepositState(peerAddress, "")
+                                MemoAttemptGate.PROCEED
+                            }
                         }
                     },
                     afterNothingSent = {
@@ -15802,6 +17936,38 @@ class ChatViewModel(
                         withdrawZbootQuote(peerAddress)
                         kexOwedPeers.remove(peerAddress)
                     }
+                    // ZC-4069 (NU8, ZIP 219): a payment into the Sapling pool from other funds is refused the same
+                    // way on every later block, so the KEX is not kept owed (no retry loop) and the chat says why.
+                    // Nothing was paid.
+                    // Review round 2: a newer Reset that replaced the key while this one was built keeps its own mark
+                    // (GPT 6.3 item 3, as the SENT branch above); a clear that was not saved is written again by later
+                    // runs, which build nothing (item 2); the notice replaces no other send's state (Fable F1).
+                    val depositText = saplingDepositMessageOf(error)
+                    if (depositText != null) {
+                        val staleRefusal =
+                            zchatPreferences.getE2EOurPublicKey(peerAddress) != sentKey && owedKexIsLone(peerAddress)
+                        if (staleRefusal) {
+                            Log.w("KEX", "Owed KEX refused as a Sapling deposit after a newer Reset: that Reset's KEX stays owed")
+                        } else {
+                            Log.w("KEX", "Owed KEX refused as a ZIP 219 Sapling deposit: lasting, nothing kept owed")
+                            if (zchatPreferences.setKexOwed(peerAddress, false)) {
+                                saplingDepositUnclearedKex.remove(peerAddress)
+                            } else {
+                                Log.w("KEX", "Owed KEX refused as a Sapling deposit: clearing its mark was not saved (written again)")
+                                saplingDepositUnclearedKex[peerAddress] = sentKey
+                            }
+                            withdrawZbootQuote(peerAddress)
+                            kexOwedPeers.remove(peerAddress)
+                        }
+                        // GPT r2 item 2: a stale refusal blocks nothing (the newer Reset's legs go on). GPT r3 item B: the
+                        // block is the state this attempt was built in.
+                        if (!staleRefusal) {
+                            attemptState?.let { recordSaplingDepositBlockAt(peerAddress, depositText, it) }
+                                ?: recordSaplingDepositBlock(peerAddress, depositText)
+                        }
+                        // GPT r3 item A: the notice names the contact and this step, as every automatic step's.
+                        if (tellLastingRefusal) tellSaplingStepRefused(peerAddress, depositText, group = false)
+                    }
                     OwedKex.NotSent(error)
                 }
             }
@@ -15829,6 +17995,103 @@ class ChatViewModel(
         } else {
             owner == GetDefaultUnifiedAddressUseCase.accountKeyOf(selected)
         }
+    }
+
+    /**
+     * ZC-4069 (Fable F1 on 8c0c069bd0) — marks the coroutine of a block's own automatic setup work ([onChainTip]'s
+     * covered KEX leg and Tunnel/owed ZBOOT retries). Only such an attempt stops on a standing Sapling-deposit refusal.
+     */
+    private class BlockDrivenAttempt : kotlin.coroutines.AbstractCoroutineContextElement(BlockDrivenAttempt) {
+        companion object Key : kotlin.coroutines.CoroutineContext.Key<BlockDrivenAttempt>
+    }
+
+    /** ZC-4069 (GPT r2 item 2) — a refused contact's sentence and the state it was refused in. */
+    private data class SaplingDepositBlock(
+        val text: String,
+        val ourKey: String?,
+        val peerKey: String?,
+        val account: String?,
+        val pools: String?,
+    )
+
+    /** ZC-4069 (GPT r2 item 2) — [peer]'s keys, the selected account and its spendable pools now, with [text]. */
+    private fun saplingDepositState(
+        peer: String,
+        text: String,
+    ): SaplingDepositBlock {
+        val account = selectedAccountNow()
+        return SaplingDepositBlock(
+            text = text,
+            ourKey = runCatching { zchatPreferences.getE2EOurPublicKey(peer) }.getOrNull(),
+            peerKey = runCatching { zchatPreferences.getE2EPeerPublicKey(peer) }.getOrNull(),
+            account = account?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf),
+            pools =
+                account?.let {
+                    "${it.unified.balance.available.value}/${it.unified.ironwood.available.value}/" +
+                        "${it.sapling?.balance?.available?.value}"
+                },
+        )
+    }
+
+    /**
+     * ZC-4069 (GPT r2 item 2, GPT r3 item B) — records [peer]'s refusal against [startedIn], the state the refused attempt
+     * was built in (now when unknown): a key, account or balance that changed while it was built is not blocked, since
+     * [saplingDepositStillBlocks] compares with the state then. Telling is separate ([tellSaplingStepRefused]).
+     */
+    private fun recordSaplingDepositBlockAt(
+        peer: String,
+        text: String,
+        startedIn: SaplingDepositBlock?,
+    ) {
+        saplingDepositRefusedPeers[peer] = (startedIn ?: saplingDepositState(peer, text)).copy(text = text)
+    }
+
+    /** ZC-4069 — records [peer]'s refusal against the state now (the attempt's own state unknown). */
+    private fun recordSaplingDepositBlock(
+        peer: String,
+        text: String,
+    ) = recordSaplingDepositBlockAt(peer, text, null)
+
+    /** ZC-4069 (Fable F1, final round) — a send to [peer] or the user's Retry: its block and what was told for it end. */
+    private fun endSaplingDepositBlock(peer: String) {
+        saplingDepositRefusedPeers.remove(peer)
+        saplingDepositTold.removeIf { it.startsWith("$peer\n") }
+    }
+
+    /** ZC-4069 (GPT r2 item 3, Fable N4) — the named notice of a refused automatic step to [peer]; [group]: a group step. */
+    private fun saplingStepNotice(
+        peer: String,
+        depositText: String,
+        group: Boolean,
+    ): String {
+        val name =
+            runCatching { zchatPreferences.getDisplayName(peer) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: peer.redactAddress()
+        return if (group) ChatSendCopy.saplingGroupStepRefused(name, depositText) else ChatSendCopy.saplingStepRefused(name, depositText)
+    }
+
+    /**
+     * ZC-4069 (Fable F1, final round) — tells a refused automatic step to [peer]. A block's own attempt
+     * ([BlockDrivenAttempt]) tells it once per process for the contact and the sentence; any other attempt (a tap, a chat
+     * open, a member's request) always tells its own refusal.
+     */
+    private suspend fun tellSaplingStepRefused(
+        peer: String,
+        depositText: String,
+        group: Boolean,
+    ) {
+        val notice = saplingStepNotice(peer, depositText, group)
+        if (currentCoroutineContext()[BlockDrivenAttempt] != null && !saplingDepositTold.add("$peer\n$notice")) return
+        tellSaplingDepositRefused(notice)
+    }
+
+    /** ZC-4069 (GPT r2 item 2) — whether [peer]'s refusal still stands: the state it was refused in has not changed. */
+    private fun saplingDepositStillBlocks(peer: String): Boolean {
+        val block = saplingDepositRefusedPeers[peer] ?: return false
+        if (saplingDepositState(peer, block.text) == block) return true
+        saplingDepositRefusedPeers.remove(peer, block)
+        return false
     }
 
     /** T1b-1 (D) — the chokepoint's Keystone refusal anywhere in this error's cause chain. */
@@ -15898,7 +18161,12 @@ class ChatViewModel(
         kexOwedPeers.retainAll(owed)
         kexOwedPeers.addAll(owed)
         if (owed.isEmpty()) return
-        val candidates = owed.sorted()
+        // ZC-1274 (2.5): a `bundle` mark takes no turn in the paying rotation; each is only read for its delivery, which
+        // pays nothing (payOwedKex answers it with bundleMarkAnswer).
+        val bundleMarks = owed.filter { bundleMarkRow(it) != null }
+        bundleMarks.forEach(::retryOwedKeyExchange)
+        val candidates = (owed - bundleMarks.toSet()).sorted()
+        if (candidates.isEmpty()) return
         retryOwedKeyExchange(candidates[(height ?: 0L).mod(candidates.size.toLong()).toInt()])
     }
 
@@ -15918,7 +18186,7 @@ class ChatViewModel(
                 return
             }
         if (peers.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(BlockDrivenAttempt()) {
             // ZC-1348: read first; the checks and the marker below stay one main-thread step.
             val selected = selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf)
             val due =
@@ -15935,14 +18203,15 @@ class ChatViewModel(
                     }.sorted()
             if (due.isEmpty()) return@launch
             val peer = due[(height ?: 0L).mod(due.size.toLong()).toInt()]
-            val leg = quotedChatSetup(peer)?.kex ?: return@launch
+            val quoted = quotedChatSetup(peer) ?: return@launch
+            val leg = quoted.kex ?: return@launch
             val ourAddress = _currentUserAddress.value ?: return@launch
             if (!zchatPreferences.setOwnBootSent(peer, true)) {
                 Log.e("KEX", "Covered KEX not paid: its bootstrap-sent marker could not be written")
                 return@launch
             }
             planOwnConversationId(peer)
-            sendQuotedKex(peer, ourAddress, leg)
+            sendQuotedKex(peer, ourAddress, leg, quoted)
         }
     }
 
@@ -15962,11 +18231,21 @@ class ChatViewModel(
         answerPrice: KexAnswerPrice,
         // ZC-1338: an Accept tap's: it waits for the funds and is told at each wait; null keeps the automatic path's waits.
         onFundsWait: (() -> Unit)? = null,
+        // ZC-2823: an Accept tap's: why this sent nothing (or may have sent it), from the gate and from the outcome.
+        onStop: ((AcceptStop) -> Unit)? = null,
         onRefused: (KexAnswerRefusal) -> Unit,
     ): KexAckOutcome {
         try {
-            val ourPublicKey = zchatPreferences.getE2EOurPublicKey(peerAddress) ?: return KexAckOutcome.NOT_SENT
-            val ourPrivateKey = zchatPreferences.getE2EPrivateKey(peerAddress) ?: return KexAckOutcome.NOT_SENT
+            val ourPublicKey =
+                zchatPreferences.getE2EOurPublicKey(peerAddress) ?: run {
+                    onStop?.invoke(AcceptStop.Says(ChatSendCopy.ACCEPT_NO_KEY_PAIR))
+                    return KexAckOutcome.NOT_SENT
+                }
+            val ourPrivateKey =
+                zchatPreferences.getE2EPrivateKey(peerAddress) ?: run {
+                    onStop?.invoke(AcceptStop.Says(ChatSendCopy.ACCEPT_NO_KEY_PAIR))
+                    return KexAckOutcome.NOT_SENT
+                }
 
             // BUG-4 one-tap calling: piggyback OUR NOSTR pubkey + relay onto the KEXACK too, so the
             // initiator learns our NOSTR identity from the handshake reply (no separate ZBOOT).
@@ -16041,6 +18320,7 @@ class ChatViewModel(
                             onAttemptStarting = { lastFailure = null },
                             onAttemptFailed = { lastFailure = it },
                             onBlockWait = onFundsWait,
+                            onGateStop = onStop,
                         ),
                 )
             // ZC-1230, ZC-1233: only an outcome that proves nothing was sent.
@@ -16051,6 +18331,15 @@ class ChatViewModel(
                     // F8: a KEXACK whose ledger entry could not be written sent nothing; the user is told why, as for a
                     // marker that could not be saved.
                     if (markerNotSaved || ledgerRefused) tellStoragePausedKexAck(peerAddress)
+                    // ZC-2823: what an Accept tap says; the storage notice on every tap (the toast above only once).
+                    val deposit = lastFailure?.let(::saplingDepositMessageOf)
+                    when {
+                        outcome == MemoSendOutcome.MAY_HAVE_BEEN_SENT -> onStop?.invoke(AcceptStop.MayHaveBeenSent)
+                        // ZC-4069 (Fable F1, final round): a refused Sapling deposit is this tap's own reason, kept as its line.
+                        deposit != null -> onStop?.invoke(AcceptStop.Says(saplingStepNotice(peerAddress, deposit, group = false)))
+                        markerNotSaved || ledgerRefused -> onStop?.invoke(AcceptStop.Says(ChatSendCopy.STORAGE_PAUSED_PAID_STEP))
+                        lastFailure?.isKeystoneRefusal() == true -> onStop?.invoke(AcceptStop.Says(ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP))
+                    }
                     KexAckOutcome.NOT_SENT
                 }
                 MemoSendOutcome.SENT -> if (submittedHere) KexAckOutcome.SENT else KexAckOutcome.ALREADY_ACKED
@@ -16061,6 +18350,8 @@ class ChatViewModel(
             // chat open paid the same KEXACK again. Same rule as the KEX and ZBOOT senders.
             if (!mayReArmHandshakeMarker(e)) throw e
             Log.e("KEX", "Failed to send KEXACK", e)
+            // ZC-2823: an error here is not proven to have sent nothing: no "nothing paid" for it.
+            onStop?.invoke(AcceptStop.Unfinished)
             return KexAckOutcome.NOT_SENT
         }
     }
@@ -16083,6 +18374,20 @@ class ChatViewModel(
         }
         if (storagePausedKexAckPeers.add(peerAddress)) {
             _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+        }
+    }
+
+    /**
+     * ZC-4069 review round 2 (Fable F1) — an automatic handshake leg was refused as a ZIP 219 Sapling deposit ([text]:
+     * a SaplingDepositException sentence, or the named setup-step notice). Shown as the chat's error only when the chat is
+     * idle or already shows an error (Fable nit 3); a question, a send in flight or any other state keeps it, and the
+     * sentence comes as a one-shot notice instead.
+     */
+    private fun tellSaplingDepositRefused(text: String) {
+        // Fable nit 3: only an idle chat (or one showing an error) takes it as its state; anything else keeps its state.
+        when (_sendMessageState.value) {
+            SendMessageState.Idle, is SendMessageState.Error -> _sendMessageState.value = SendMessageState.Error(text)
+            else -> storageNoticeChannel().trySend(text)
         }
     }
 
@@ -17361,18 +19666,18 @@ class ChatViewModel(
             return
         }
         val mimeType = mime ?: "application/octet-stream"
-        val fileType =
+        val declaredType =
             co.electriccoin.zcash.ui.screen.chat.model.ZFILEType
                 .fromMime(mimeType)
         // Hard cap to keep heap bounded — same envelope as the image flow.
         val maxBytes = 25L * 1024L * 1024L
         val refusal =
             when {
-                fileType == null -> "Unsupported file type: $mimeType (supported: JPEG/PNG/GIF/WebP/PDF/ZIP/TXT)"
+                declaredType == null -> "Unsupported file type: $mimeType (supported: JPEG/PNG/GIF/WebP/PDF/ZIP/TXT)"
                 declaredSize in 1..maxBytes || declaredSize == -1L -> null
                 else -> "File too large (${declaredSize / (1024 * 1024)} MB; max 25 MB)"
             }
-        if (fileType == null || refusal != null) {
+        if (declaredType == null || refusal != null) {
             Log.e("ZCHAT_FILE", "File send refused: $refusal")
             _sendMessageState.value =
                 co.electriccoin.zcash.ui.screen.chat.model.SendMessageState.Error(
@@ -17384,24 +19689,48 @@ class ChatViewModel(
         val optimisticId = "${AttachmentKind.FILE.idPrefix}${System.nanoTime()}"
         viewModelScope.launch {
             try {
-                val rawBytes =
+                // ZC-2658 (W-240): a JPEG/PNG/WebP leaves without its metadata, like a photo; one that cannot be
+                // stripped, or a picture the strip does not handle under any declared type (ZC-2673), is refused
+                // before anything is kept, uploaded or paid. The strip runs on IO with the read, off the main thread.
+                val picked =
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        open()?.use { input ->
-                            java.io
-                                .ByteArrayOutputStream()
-                                .also { out ->
-                                    val buf = ByteArray(8192)
-                                    var total = 0L
-                                    while (true) {
-                                        val n = input.read(buf)
-                                        if (n < 0) break
-                                        total += n
-                                        if (total > maxBytes) throw Exception("File too large (max 25 MB)")
-                                        out.write(buf, 0, n)
-                                    }
-                                }.toByteArray()
+                        val pickedBytes =
+                            open()?.use { input ->
+                                java.io
+                                    .ByteArrayOutputStream()
+                                    .also { out ->
+                                        val buf = ByteArray(8192)
+                                        var total = 0L
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n < 0) break
+                                            total += n
+                                            if (total > maxBytes) throw Exception("File too large (max 25 MB)")
+                                            out.write(buf, 0, n)
+                                        }
+                                    }.toByteArray()
+                            } ?: throw Exception("Cannot read file")
+                        val result = PickedFilePrep.prepare(pickedBytes, declaredType)
+                        // ZC-2658 r3: a picture refusal keeps the picture text; any other file is not its declared type.
+                        val pictureRefusal =
+                            result == PickedFilePrep.Refused && PickedFilePrep.isPictureRefusal(pickedBytes, declaredType)
+                        result to pictureRefusal
+                    }
+                val prepared =
+                    when (val result = picked.first) {
+                        is PickedFilePrep.Send -> result
+                        PickedFilePrep.Refused -> {
+                            Log.w("ZCHAT_FILE", "File send refused: not a cleanable picture or not its declared type")
+                            val refusal =
+                                if (picked.second) R.string.chat_file_picture_not_cleaned else R.string.chat_file_not_its_type
+                            _sendMessageState.value =
+                                co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
+                                    .Error(noteCopy.get(refusal))
+                            return@launch
                         }
-                    } ?: throw Exception("Cannot read file")
+                    }
+                val rawBytes = prepared.bytes
+                val fileType = prepared.type
 
                 uploadProgressTracker.compressed()
 
@@ -17942,6 +20271,8 @@ class ChatViewModel(
                 return false
             }
         pendingMessages.update { list -> list.filterNot { it.id == optimisticId } }
+        // ZC-2350 (W-212): an attachment the user sends over the relays ends its first-contact hold.
+        endKnownFirstContactHold(peerAddress)
         publishNostrAndRenderLocal(peerAddress, peerPub, line)
         uploadProgressTracker.sent()
         // View-once: the sender's plaintext gets the same secure wipe as on the paid path (sendAttachmentBlob).
@@ -18136,7 +20467,7 @@ class ChatViewModel(
         Log.d("ZCHAT_FILE", "SR-A: exact price asked before the upload (${price.quote.transactions} tx, ${price.quote.chunkCount} memos)")
         val paid =
             try {
-                awaitPaidAnswer(price.confirmation)
+                awaitPaidAnswer(price.confirmation, peer = peerAddress)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // Leaving the chat with the question open: nothing uploaded; the row stays FAILED with its retry copy.
                 markAttachmentFailed(optimisticId, kind, null)
@@ -18249,7 +20580,7 @@ class ChatViewModel(
                 } else {
                     price.confirmation
                 }
-            if (!awaitPaidAnswer(confirmation)) return@launch
+            if (!awaitPaidAnswer(confirmation, peer = peerAddress)) return@launch
             if (shieldedPayRefusal(peerAddress, wrappedKey) != null) return@launch
             zchatPreferences.setAcknowledgedMessageCost()
             confirmedShieldedRetryQuotes[messageId] = price.quote
@@ -18745,7 +21076,13 @@ class ChatViewModel(
         // A retry retains its original paid/free lane as well as its amount. In particular a paid
         // file retry must not become a Nostr row still carrying a paid pending_ identity.
         if (retryPendingId == null || !retryPendingId.startsWith(ON_CHAIN_PENDING_PREFIX)) {
-            if (handleNostrRouteIfApplicable(peerAddress, message, retryPendingId)) return true
+            if (handleNostrRouteIfApplicable(peerAddress, message, retryPendingId)) {
+                // ZC-2622 (money-path rules 1 and 2): a Pay's message went to the relays, not on-chain (its chat became
+                // Tunnel or Open while the question was open). The terms and the quoted ZBOOT that Pay left for its send
+                // belong to that send only, so no later send takes them as its own (an allowance, or a mode refusal).
+                if (costConfirmed && !ZBootMessage.isBootMessage(message)) dropTermsOfAReRoutedPay(peerAddress, retryPendingId)
+                return true
+            }
         }
         // ZC-1474 backstop: never on a non-relay route.
         if (zattPayload) {
@@ -18756,6 +21093,15 @@ class ChatViewModel(
         if (retryPendingId != null && !retryPendingId.startsWith(ON_CHAIN_PENDING_PREFIX)) {
             _sendMessageState.value = SendMessageState.Error(RETRY_MODE_CHANGED)
             return false
+        }
+        // ZC-1274 (2.5, site 1 of 2): while a first contact in one transaction has not settled, a second typed on-chain
+        // message is refused before any question: nothing is priced, built or paid; the text stays. The bundle row's own
+        // send and Retry, and control memos, are exempt.
+        if (!isHandshakeControlMemo(message) && !isBundleRow(peerAddress, retryPendingId)) {
+            bundleHold(peerAddress)?.let { hold ->
+                _sendMessageState.value = SendMessageState.Error(ChatSendCopy.bundleHoldText(hold))
+                return false
+            }
         }
         // ZC-1792 F1: a responder whose answer is not paid seals nothing Shielded (a message or an attachment line), before
         // any question or payment; nothing is stored, built or paid, and the caller keeps the text (a Retry keeps its row).
@@ -18825,7 +21171,84 @@ class ChatViewModel(
                 val mayWaitAsAsked = mayWaitForFunds && plan is FirstMessagePlan.WaitForFunds && askedAccount != null
                 if (plan !is FirstMessagePlan.Fundable && !mayWaitAsAsked) {
                     val handsTextBack = onCostDeclined == null && restoreTextOnCancel
-                    _sendMessageState.value = SendMessageState.Error(firstMessagePlanRefusal(plan, row = !handsTextBack))
+                    // ZC-2984 (W-276): a wallet whose ZEC is all transparent or Sapling gets the shield dialog (with its
+                    // Shield action), not "Add ZEC". Nothing is paid either way, and the text goes back the same way.
+                    val shieldRefusal =
+                        (shieldedFundsRefusal() as? SendMessageState.NeedsOrchardShielding)
+                            ?.takeIf { plan is FirstMessagePlan.NotFundable }
+                    _sendMessageState.value =
+                        shieldRefusal ?: SendMessageState.Error(firstMessagePlanRefusal(plan, row = !handsTextBack))
+                    checkState.compareAndSet(PLAN_CHECK_RUNNING, PLAN_CHECK_REFUSED_BEFORE_RETURN)
+                    undo?.invoke()
+                    return@launch
+                }
+                // ZC-1274 (2.1, 2.8): a first contact that may share one transaction is asked as one, at the SDK's exact
+                // price of that transaction (while the funds confirm: the most it may cost). A shape the SDK would put
+                // outside Ironwood, or one it cannot price, takes the classic question below.
+                val bundleShape = bundleShapeFor(peerAddress, message, amountZatoshi, rowId = null)
+                val bundlePrice = bundleShape?.let { priceBundle(peerAddress, memos, it, amountZatoshi) }
+                val bundleWaits = plan is FirstMessagePlan.WaitForFunds
+                if (bundleShape != null && (bundlePrice != null || bundleWaits)) {
+                    val chunkCount = memos + FirstContactBundle.setupMemos(bundleShape)
+                    val total =
+                        bundlePrice?.second ?: FirstContactBundle.minimumCost(memos, bundleShape, Zatoshi(amountZatoshi)).value
+                    val fee = bundlePrice?.first?.fee
+                    // ZC-2287 (W-205): a Cancel here means "not now": no automatic key exchange for this chat until the
+                    // user sends a message or taps Pay.
+                    val declined: () -> Unit = {
+                        firstContactHoldRefused(peerAddress, atCancel = true)
+                        undo?.invoke()
+                    }
+                    // ZC-2350 (W-212): the hold is written when the question opens and ended by its Pay, so a process that ends
+                    // with the question open (or a Cancel whose write fails) pays no automatic key exchange.
+                    // ZC-2580: a hold the store refused is not asked: the notice is on screen and the text is handed back.
+                    if (firstContactHoldRefused(peerAddress, atCancel = false)) {
+                        checkState.compareAndSet(PLAN_CHECK_RUNNING, PLAN_CHECK_REFUSED_BEFORE_RETURN)
+                        undo?.invoke()
+                        return@launch
+                    }
+                    askBeforePaying(
+                        bundleConfirmation(bundleShape, total, fee, chunkCount, bundleWaits),
+                        onDecline = declined,
+                        peer = peerAddress,
+                    ) {
+                        endFirstContactHold(peerAddress)
+                        if (chatClosedForSelectedAccount()) {
+                            refuseClosedChat("a confirmed first contact in one transaction")
+                            undo?.invoke()
+                            return@askBeforePaying
+                        }
+                        bundleMapsWallet()
+                        acceptedBundles[peerAddress] = AcceptedBundle(bundleShape, total, fee?.value?.takeIf { !bundleWaits }, chunkCount)
+                        acceptedFirstMessages[peerAddress] =
+                            AcceptedFirstMessage(
+                                total,
+                                askedAccount,
+                                confirmingAccount,
+                                waits = mayWaitForFunds,
+                                mode = storedModeOf(zchatPreferences.getConversationMode(peerAddress)),
+                            )
+                        val accepted =
+                            sendMessage(
+                                peerAddress,
+                                message,
+                                amountZatoshi,
+                                costConfirmed = true,
+                                restoreTextOnCancel = restoreTextOnCancel,
+                                onCostDeclined = onCostDeclined,
+                                claimPayload = claimPayload,
+                            )
+                        if (!accepted) {
+                            acceptedBundles.remove(peerAddress)
+                            acceptedFirstMessages.remove(peerAddress)
+                            undo?.invoke()
+                        }
+                    }
+                    return@launch
+                }
+                // ZC-2350 (W-212): as for the one-transaction question, the hold stands while this question is open.
+                // ZC-2580: and a hold the store refused is not asked.
+                if (firstContactHoldRefused(peerAddress, atCancel = false)) {
                     checkState.compareAndSet(PLAN_CHECK_RUNNING, PLAN_CHECK_REFUSED_BEFORE_RETURN)
                     undo?.invoke()
                     return@launch
@@ -18842,8 +21265,15 @@ class ChatViewModel(
                         messageLegCost = onChainSendMinimumCost(memos, Zatoshi(amountZatoshi)),
                         waitsForFunds = plan is FirstMessagePlan.WaitForFunds,
                     ),
-                    onDecline = undo,
+                    // ZC-2316 (W-205): the classic first-message question is a first-contact question too; its Cancel
+                    // holds the automatic key exchange (its quote carries our KEX as a setup leg) and its Pay ends the hold.
+                    onDecline = {
+                        firstContactHoldRefused(peerAddress, atCancel = true)
+                        undo?.invoke()
+                    },
+                    peer = peerAddress,
                 ) {
+                    endFirstContactHold(peerAddress)
                     // T1b-1 (B): the account may have changed to a Keystone one while the question was open. Nothing is
                     // stored, the text is handed back, and the Keystone text is shown.
                     if (chatClosedForSelectedAccount()) {
@@ -18857,7 +21287,9 @@ class ChatViewModel(
                     // [takeUnsentZbootQuote]); until then the quote is only remembered here (unsentZbootQuotes). So a
                     // confirmed first message that is never sent (a refusal, a dismissed cost notice, the end of the
                     // process) leaves nothing on disk that a later KEXACK or inbound ZBOOT could pay on.
-                    if (quote.includesZboot) unsentZbootQuotes.add(peerAddress)
+                    // ZC-2622: the entry is this Pay's own quote, so a question that quotes no ZBOOT keeps no older one.
+                    // ZC-2624: it travels with this Pay's terms and is bound to the row of the send that takes them
+                    // ([bindUnsentZbootQuote]): another send of the contact never takes it, nor erases it.
                     // ZC-1271: what this Pay accepted, for the row the send saves if the funds are still confirming.
                     // ZC-1396: and on every path the total the question showed, the message leg's ceiling.
                     acceptedFirstMessages[peerAddress] =
@@ -18867,6 +21299,7 @@ class ChatViewModel(
                             confirmingAccount,
                             waits = mayWaitForFunds,
                             mode = storedModeOf(zchatPreferences.getConversationMode(peerAddress)),
+                            quotesZboot = quote.includesZboot,
                         )
                     val accepted =
                         sendMessage(
@@ -18881,9 +21314,9 @@ class ChatViewModel(
                     if (!accepted) {
                         acceptedFirstMessages.remove(peerAddress)
                         // T1b-1 (B): a confirmed first message refused before anything was queued leaves no quoted ZBOOT
-                        // behind for a later KEXACK to pay.
-                        if (quote.includesZboot) withdrawZbootQuote(peerAddress)
-                        unsentZbootQuotes.remove(peerAddress)
+                        // behind for a later KEXACK to pay. ZC-2635: it wrote none (ZC-590: the allowance is written only
+                        // at a send's take), so the contact's allowance on disk is another send's and stays.
+                        // ZC-2624: a refused send took no terms, so no row holds this Pay's quote (it went with the terms).
                         undo?.invoke()
                     }
                 }
@@ -18916,6 +21349,7 @@ class ChatViewModel(
                         totalCost = shown,
                     ),
                     onDecline = undo,
+                    peer = peerAddress,
                 ) {
                     // ZC-1506 (money-path rule 1): the figure shown is this message's ceiling; a proposal above it stops
                     // with FAILED_ABOVE_ACCEPTED_PRICE and nothing is signed or submitted. No account and no funds wait.
@@ -18951,7 +21385,7 @@ class ChatViewModel(
                     onCostDeclined ?: if (restoreTextOnCancel) ({ restoreTypedText(peerAddress, message) }) else null
                 val confirmation = longMessageConfirmation(memos, amountZatoshi)
                 if (refusedByTheSpendableMargin(confirmation.totalCost)) return false
-                askBeforePaying(confirmation, onDecline = undo) {
+                askBeforePaying(confirmation, onDecline = undo, peer = peerAddress) {
                     val accepted =
                         sendMessage(
                             peerAddress,
@@ -19009,7 +21443,19 @@ class ChatViewModel(
 
         // The SENDING row of a send that does not start at once (queued) or whose quote is bound to its id (SR-A), shown
         // and stored before the send runs. doSendMessage writes it itself for every other send.
-        fun writePendingRow(pendingId: String): AcceptedFirstMessage? {
+        // ZC-2642, ZC-2650 (money-path rule 2): stored on disk (commit) before it returns, as doSendMessage stores a fresh
+        // row, so the send's allowance owner and owed-KEX mark are never written for a row a death would lose. Not saved:
+        // nothing is queued, sent or paid, the storage notice shows (a one-shot notice while another send is Sending, whose
+        // state stays) and the caller keeps the text (false). Round 2: a payload the send claimed from its old row (the
+        // switched row's Retry, [claimPayload]) has nowhere else to go, so it stays in the chat as a FAILED row instead.
+        var writtenFirstMessage: AcceptedFirstMessage? = null
+        // ZC-2642 round 3: a switched row's Retry reserves that row ([SwitchedRowClaim.reserve]) and removes it only once
+        // the new row is stored (here or in doSendMessage); any other claim takes its payload at once.
+        val switchedRow = claimPayload as? SwitchedRowClaim
+
+        fun takePayload(): Boolean = switchedRow?.reserve() ?: (claimPayload?.invoke() != false)
+
+        fun writePendingRow(pendingId: String): Boolean {
             val pendingChatMessage =
                 ChatMessage(
                     id = pendingId,
@@ -19031,8 +21477,10 @@ class ChatViewModel(
             // ZC-1271: a confirmed first message queued behind another send keeps the price its Pay accepted.
             // ZC-1396: a send that may not wait for funds keeps it in its queue entry instead (returned), not on the row.
             val taken = acceptedFirstMessages.remove(peerAddress)
+            // ZC-2624: the ZBOOT this Pay quoted is this row's from now on.
+            bindUnsentZbootQuote(peerAddress, pendingId, taken)
             val accepted = taken?.takeIf { it.waits }
-            zchatPreferences.addPendingMessage(
+            val row =
                 ZchatPreferences.PendingMessageData(
                     id = pendingId,
                     text = message,
@@ -19043,40 +21491,113 @@ class ChatViewModel(
                     acceptedPriceZatoshi = accepted?.priceZatoshi,
                     acceptedAccountKey = accepted?.accountKey,
                 )
-            )
-            return taken
-        }
-
-        // If a send is in progress, queue the message — show it as pending immediately
-        if (_sendMessageState.value is SendMessageState.Sending) {
-            if (retryPendingId != null) return false
-            if (claimPayload?.invoke() == false) return false
-            val pendingId = retryPendingId ?: "pending_${System.nanoTime()}"
-            val firstMessage = writePendingRow(pendingId)
-            // SR-A (C-SRA-2): a queued quoted send keeps its quote, by its pending id and in the queue entry.
-            if (sendQuote != null) pendingSendQuotes[pendingId] = sendQuote
-            synchronized(messageQueue) {
-                messageQueue.add(
-                    QueuedMessage(peerAddress, message, amountZatoshi, pendingId, sendQuote = sendQuote, firstMessage = firstMessage),
-                )
+            if (!commitFreshRow(row)) {
+                unstageUnsentZbootQuote(peerAddress, pendingId)
+                if (switchedRow != null) {
+                    // ZC-2642 round 3: the switched row is still on disk, FAILED with its text: it stays the one copy.
+                    pendingMessages.update { list -> list.filterNot { it.id == pendingId } }
+                    switchedRow.kept()
+                } else if (claimPayload != null) {
+                    keepUnstoredRowFailed(row, pendingChatMessage)
+                } else {
+                    pendingMessages.update { list -> list.filterNot { it.id == pendingId } }
+                }
+                LiveSenders.release(pendingId, this@ChatViewModel)
+                // A send that runs keeps its own state (a later tap is still queued behind it); the notice shows once.
+                if (_sendMessageState.value is SendMessageState.Sending) {
+                    storageNoticeChannel().trySend(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+                } else {
+                    _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+                }
+                return false
             }
-            Log.d("ZCHAT_SEND", "Message queued (${messageQueue.size} in queue): [${message.length} chars]")
+            // ZC-2642 round 3: the new row is on disk; only now does the switched row it replaces go.
+            switchedRow?.replaced()
+            writtenFirstMessage = taken
             return true
         }
 
-        // SR-A (C-SRA-2): the quote is bound to the row's pending id before the send runs (doSendMessage keeps its
-        // signature and reads it there). A fresh quoted send writes its row here, so the id exists first.
-        if (claimPayload?.invoke() == false) return false
-        if (sendQuote != null) {
-            val quotedId = retryPendingId ?: "pending_${System.nanoTime()}".also { writePendingRow(it) }
-            pendingSendQuotes[quotedId] = sendQuote
-            doSendMessage(peerAddress, message, amountZatoshi, existingPendingId = quotedId, expectedSubmitMarker = retryClaimStartedAt)
-            return true
-        }
+        // ZC-2642 round 4 (Fable F5): a throw after a switched row's reservation and before its run starts (a store read,
+        // a write of the preamble) lets the reservation go, so the row stays FAILED and its later Retry sends it once.
+        try {
+            // If a send is in progress, queue the message — show it as pending immediately. ZC-1274: a first contact in one
+            // transaction runs on its own under its claims (its row is written by its send), never from the queue.
+            if (_sendMessageState.value is SendMessageState.Sending && !acceptedBundles.containsKey(peerAddress)) {
+                if (retryPendingId != null) return false
+                if (!takePayload()) return false
+                val pendingId = retryPendingId ?: "pending_${System.nanoTime()}"
+                if (!writePendingRow(pendingId)) return false
+                val firstMessage = writtenFirstMessage
+                // SR-A (C-SRA-2): a queued quoted send keeps its quote, by its pending id and in the queue entry.
+                if (sendQuote != null) pendingSendQuotes[pendingId] = sendQuote
+                synchronized(messageQueue) {
+                    messageQueue.add(
+                        QueuedMessage(peerAddress, message, amountZatoshi, pendingId, sendQuote = sendQuote, firstMessage = firstMessage),
+                    )
+                }
+                Log.d("ZCHAT_SEND", "Message queued (${messageQueue.size} in queue): [${message.length} chars]")
+                return true
+            }
 
-        // User has acknowledged, proceed with sending
-        doSendMessage(peerAddress, message, amountZatoshi, existingPendingId = retryPendingId, expectedSubmitMarker = retryClaimStartedAt)
-        return true
+            // SR-A (C-SRA-2): the quote is bound to the row's pending id before the send runs (doSendMessage keeps its
+            // signature and reads it there). A fresh quoted send writes its row here, so the id exists first.
+            if (!takePayload()) return false
+            if (sendQuote != null) {
+                val quotedId =
+                    retryPendingId ?: "pending_${System.nanoTime()}".also { if (!writePendingRow(it)) return false }
+                pendingSendQuotes[quotedId] = sendQuote
+                doSendMessage(peerAddress, message, amountZatoshi, existingPendingId = quotedId, expectedSubmitMarker = retryClaimStartedAt)
+                return true
+            }
+
+            // User has acknowledged, proceed with sending
+            switchedRowHandOff.set(switchedRow)
+            try {
+                doSendMessage(
+                    peerAddress,
+                    message,
+                    amountZatoshi,
+                    existingPendingId = retryPendingId,
+                    expectedSubmitMarker = retryClaimStartedAt,
+                )
+            } finally {
+                switchedRowHandOff.remove()
+            }
+            return true
+        } catch (e: Throwable) {
+            switchedRow?.kept()
+            throw e
+        }
+    }
+
+    /**
+     * ZC-2581 — this screen's copy of a FAILED on-chain row whose stored row another screen ended as a bundle row (proven
+     * not sent, no submit marker, [ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED]): the copy takes the stored row's reason and
+     * its cleared submit marker, here and on screen. Any other row is returned as it is.
+     */
+    private fun ChatMessage.withStoredPlanChange(messageId: String): ChatMessage {
+        if (!messageId.startsWith(ON_CHAIN_PENDING_PREFIX) || failureReason == ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED) return this
+        val stored =
+            runCatching { zchatPreferences.getPendingMessages().firstOrNull { it.id == messageId } }.getOrNull() ?: return this
+        val endedElsewhere =
+            stored.isOutgoing &&
+                stored.peerAddress == peerAddress &&
+                stored.firstContactBundle == null &&
+                !stored.isPending &&
+                stored.status == MessageStatus.FAILED.name &&
+                stored.failureReason == ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED &&
+                stored.submitStartedAtMillis == null &&
+                stored.submittedTxIds.isEmpty()
+        if (!endedElsewhere) return this
+        val reloaded =
+            copy(
+                failureReason = ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED,
+                submitStartedAtMillis = null,
+                submitAttemptHeight = null,
+                submittedTxIds = emptyList(),
+            )
+        pendingMessages.update { list -> list.map { if (it.id == messageId) reloaded else it } }
+        return reloaded
     }
 
     /**
@@ -19092,10 +21613,38 @@ class ChatViewModel(
         costConfirmed: Boolean = false,
     ): Boolean =
         synchronized(retryClaimLock) {
-            val failed = pendingMessages.value.firstOrNull { it.id == messageId } ?: return@synchronized false
-            if (!failed.isOutgoing || failed.status != MessageStatus.FAILED || failed.peerAddress != peerAddress) {
+            // ZC-2820: two different messages under this id (rows keep their real id): a Retry names the row by id only
+            // and could send (or pay for) the other one. Neither row retries.
+            if (RowIds.ambiguous(pendingMessages.value, messageId)) {
+                _sendMessageState.value = SendMessageState.Error(ChatSendCopy.RETRY_AMBIGUOUS_ID)
                 return@synchronized false
             }
+            // ZC-1274 (2.5, 2.6): a bundle row's Retry is judged by its set, not by the row's own marker: a set that stands
+            // is still being checked, a set proven not sent is settled first (inside the contact's claims), then the row is
+            // asked its new exact price as one transaction. Only that question's Pay comes back here to claim the row.
+            val bundleRow =
+                runCatching { zchatPreferences.getPendingMessages().firstOrNull { it.id == messageId } }
+                    .getOrNull()
+                    ?.takeIf { it.firstContactBundle != null && it.isOutgoing && it.peerAddress == peerAddress }
+            // ZC-2371: a former bundle row keeps its shape until its classic-figure question's Pay claims it here.
+            val formerBundlePaid = costConfirmed && confirmedFormerBundleRetries.remove(messageId)
+            if (bundleRow != null && !formerBundlePaid && !(costConfirmed && confirmedBundleRetries.containsKey(messageId))) {
+                if (_sendMessageState.value is SendMessageState.Sending) return@synchronized false
+                if (isSendLiveInThisProcess(messageId)) {
+                    _sendMessageState.value = SendMessageState.Error(ChatSendCopy.RETRY_ALREADY_CLAIMED)
+                    return@synchronized false
+                }
+                viewModelScope.launch { retryBundleRow(peerAddress, messageId) }
+                return@synchronized true
+            }
+            val shown = pendingMessages.value.firstOrNull { it.id == messageId } ?: return@synchronized false
+            if (!shown.isOutgoing || shown.status != MessageStatus.FAILED || shown.peerAddress != peerAddress) {
+                return@synchronized false
+            }
+            // ZC-2581 (money-path rule 1): another screen's history pass may have settled this bundle row not sent and
+            // ended its set (ZC-2412) after this screen loaded its copy. The stored row decides: this screen's copy takes
+            // what the pass wrote, so the Retry asks its price from scratch (ZC-2344 below) instead of judging the old copy.
+            val failed = shown.withStoredPlanChange(messageId)
             // ZC-1071: a row another screen of this process is still sending is never taken over: nothing is built or paid
             // here. (One whose submit may have started is refused below with the may-have-been-sent reason, as before.)
             if (!failed.sendMayHaveGoneOut && isSendLiveInThisProcess(messageId)) {
@@ -19130,6 +21679,16 @@ class ChatViewModel(
                 messageId.startsWith(ON_CHAIN_PENDING_PREFIX)
             ) {
                 askRetryFigure(peerAddress, failed, rawMessage)
+                return@synchronized true
+            }
+            // ZC-2344 (money-path rule 1): a row that stopped being a bundle row (its plan changed) lost its accepted price:
+            // its Retry plans again and asks its exact price from scratch (one transaction when the new plan is a bundle,
+            // else the classic figure) before anything is claimed or paid.
+            if (!costConfirmed &&
+                failed.failureReason == ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED &&
+                messageId.startsWith(ON_CHAIN_PENDING_PREFIX)
+            ) {
+                viewModelScope.launch { retryBundleRow(peerAddress, messageId) }
                 return@synchronized true
             }
 
@@ -19178,7 +21737,7 @@ class ChatViewModel(
                     val confirmation = longMessageConfirmation(memos, failed.sendAmountZatoshi ?: DEFAULT_MESSAGE_AMOUNT)
                     // ZC-1822: the row stays FAILED.
                     if (refusedByTheSpendableMargin(confirmation.totalCost)) return@synchronized false
-                    askBeforePaying(confirmation) {
+                    askBeforePaying(confirmation, peer = peerAddress) {
                         retryMessage(peerAddress, messageId, costConfirmed = true)
                     }
                     return@synchronized true
@@ -19188,10 +21747,15 @@ class ChatViewModel(
             // A paid pending row must not silently switch transport or defer outside this durable claim.
             // ZC-1306: a row accepted in Tunnel (New Chat) was asked as on-chain, so its own mode is no switch.
             val retryMode = zchatPreferences.getConversationMode(peerAddress)
+            // ZC-2346: so is a bundle row's Retry whose one-transaction question the user just paid in this mode (New Chat
+            // writes its bundle row with no accepted mode).
+            // ZC-2376: and a former bundle row's Retry whose classic-figure question the user just paid in Tunnel.
             val acceptedInThisMode =
-                runCatching {
-                    zchatPreferences.getPendingMessages().firstOrNull { it.id == messageId }?.acceptedMode == retryMode.name
-                }.getOrDefault(false)
+                (costConfirmed && confirmedBundleRetries.containsKey(messageId)) ||
+                    (formerBundlePaid && retryMode == ConversationMode.TUNNEL) ||
+                    runCatching {
+                        zchatPreferences.getPendingMessages().firstOrNull { it.id == messageId }?.acceptedMode == retryMode.name
+                    }.getOrDefault(false)
             if (messageId.startsWith(ON_CHAIN_PENDING_PREFIX) &&
                 (
                     (retryMode.isNostrTransport && !acceptedInThisMode) ||
@@ -19252,9 +21816,18 @@ class ChatViewModel(
                         isPending = true,
                         status = MessageStatus.SENDING.name,
                         submitStartedAtMillis = claimedAt,
+                        // ZC-2254: a claim is no submit; only recordSubmitStarted names an attempt's process and account.
+                        attemptProcessId = null,
+                        attemptAccountHash = null,
                         failureReason = null,
                         acceptedPriceZatoshi = confirmedFigure,
                         acceptedAccountKey = row.acceptedAccountKey.takeIf { confirmedFigure != null },
+                        // ZC-2371 (money-path rule 1): a Pay on a one-transaction price puts its plan on the row with the
+                        // claim, so a send refused before its own re-flag leaves a row that asks again; the Pay on a former
+                        // bundle row's classic figure takes the shape off only now.
+                        firstContactBundle =
+                            confirmedBundleRetries[messageId]?.shape?.takeIf { costConfirmed }
+                                ?: row.firstContactBundle.takeUnless { formerBundlePaid },
                     ),
                 )
                 // Keep both memory and disk payloads until the retry is accepted; never delete before dispatch.
@@ -19321,9 +21894,12 @@ class ChatViewModel(
         peerAddress: String,
         failed: ChatMessage,
         rawMessage: String,
+        // ZC-2344: a row that stopped being a bundle row: always asked, never paid on an earlier figure.
+        formerBundleRow: Boolean = false,
     ) {
         val messageId = failed.id
         viewModelScope.launch {
+            if (formerBundleRow && refusedFormerBundleRetry(peerAddress, messageId)) return@launch
             val amount = Zatoshi(failed.sendAmountZatoshi ?: DEFAULT_MESSAGE_AMOUNT)
             val memos = onChainMemoCount(peerAddress, rawMessage)
             val probe =
@@ -19332,9 +21908,19 @@ class ChatViewModel(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w("ZCHAT_SEND", "A stopped row's new figure was not priced: ${e.javaClass.simpleName}")
-                    _sendMessageState.value = SendMessageState.Error(ChatSendCopy.PRICE_QUOTE_UNAVAILABLE)
-                    return@launch
+                    // ZC-2344: a former bundle row with no probe is asked the formula figure, as a first message's classic
+                    // question is (the figure is the send's limit); a refusal of the door is never priced.
+                    val refusal =
+                        e is co.electriccoin.zcash.ui.screen.chat.usecase.KeystoneChatSendRefusedException ||
+                            e is co.electriccoin.zcash.ui.screen.chat.usecase.OwnAddressChatSendRefusedException ||
+                            e is co.electriccoin.zcash.ui.common.model.NetworkUpgradeRequiredException
+                    if (!formerBundleRow || refusal) {
+                        Log.w("ZCHAT_SEND", "A stopped row's new figure was not priced: ${e.javaClass.simpleName}")
+                        _sendMessageState.value = SendMessageState.Error(ChatSendCopy.PRICE_QUOTE_UNAVAILABLE)
+                        return@launch
+                    }
+                    Log.w("ZCHAT_SEND", "A former bundle row was not probed (${e.javaClass.simpleName}): priced by the formula")
+                    null
                 }
             if (probe is FeeProbe.Built && (probe.usesOrchardInputs || probe.transactionCount != 1)) {
                 _sendMessageState.value = SendMessageState.Error(ChatSendCopy.PRICE_QUOTE_UNAVAILABLE)
@@ -19356,23 +21942,34 @@ class ChatViewModel(
             val pay = {
                 // ZC-1348: the account selected at Pay answered; with none readable the legs are not stored and ask later.
                 (selectedAccountNow() ?: askedAccount)?.let { payer ->
-                    storeQuotedChatSetup(
-                        peerAddress,
-                        QuotedChatSetup(
-                            kex = setupLeg.takeIf { owesKex },
-                            message = messageLeg,
-                            zboot = setupLeg.takeIf { zboot },
-                            account = GetDefaultUnifiedAddressUseCase.accountKeyOf(payer),
-                        ),
-                    )
+                    // ZC-2216: the legs name the retried row; ZC-2231: and keep the account that paid (coveredSetupIsOf).
+                    synchronized(coveredSetupLock) {
+                        storeQuotedChatSetup(
+                            peerAddress,
+                            QuotedChatSetup(
+                                kex = setupLeg.takeIf { owesKex },
+                                message = messageLeg,
+                                zboot = setupLeg.takeIf { zboot },
+                                account = GetDefaultUnifiedAddressUseCase.accountKeyOf(payer),
+                                ownerRow = messageId,
+                            ),
+                        )
+                    }
                 }
-                if (zboot) unsentZbootQuotes.add(peerAddress)
+                // ZC-2622: the entry is this Pay's own quote, so a Retry that quotes no ZBOOT keeps no older one.
+                // ZC-2624: bound to the retried row, so no other send of the contact takes it or erases it.
+                if (zboot) stageUnsentZbootQuote(peerAddress, messageId) else unstageUnsentZbootQuote(peerAddress, messageId)
                 confirmedRetryFigures[messageId] = total
-                retryMessage(peerAddress, messageId, costConfirmed = true)
+                if (formerBundleRow) confirmedFormerBundleRetries.add(messageId)
+                if (!retryMessage(peerAddress, messageId, costConfirmed = true)) {
+                    confirmedFormerBundleRetries.remove(messageId)
+                    // ZC-2624: the Retry was refused (nothing taken, nothing paid): its quote leaves no allowance.
+                    unstageUnsentZbootQuote(peerAddress, messageId)
+                }
                 Unit
             }
             val accepted = acceptedRowOf(messageId)?.acceptedPriceZatoshi
-            if (accepted == total) {
+            if (!formerBundleRow && accepted == total) {
                 pay()
                 return@launch
             }
@@ -19386,9 +21983,40 @@ class ChatViewModel(
                     setupLegCost = Zatoshi(setupLeg),
                     messageLegCost = Zatoshi(messageLeg),
                 ),
+                peer = peerAddress,
                 pay = pay,
             )
         }
+    }
+
+    /**
+     * ZC-2345 — the Retry of a row that is no bundle row any more ends with its own refusal, before any price is asked:
+     * a Keystone account selected, an Open chat the row was not accepted in (in Tunnel the price question is asked here),
+     * a restored history not read yet. True: refused, nothing built or paid; the row stays FAILED.
+     */
+    private suspend fun refusedFormerBundleRetry(
+        peerAddress: String,
+        messageId: String,
+    ): Boolean {
+        if (keystoneAccountSelected()) {
+            refuseClosedChat("the Retry of a first contact")
+            return true
+        }
+        val mode = zchatPreferences.getConversationMode(peerAddress)
+        val acceptedMode =
+            runCatching { zchatPreferences.getPendingMessages().firstOrNull { it.id == messageId }?.acceptedMode }.getOrNull()
+        // ZC-2376: in Tunnel the row is asked its on-chain price next, and that question's Pay is its consent in this mode
+        // (as a bundle row's one-transaction question is, ZC-2346): New Chat writes its Tunnel row with no accepted mode.
+        val askedInThisMode = mode == ConversationMode.TUNNEL
+        if ((mode.isNostrTransport && !askedInThisMode && acceptedMode != mode.name) || !zchatPreferences.hasAcknowledgedMessageCost()) {
+            _sendMessageState.value = SendMessageState.Error(RETRY_MODE_CHANGED)
+            return true
+        }
+        if (seedKeyProvider.isKeyCreationWaitingForHistory(peerAddress)) {
+            _sendMessageState.value = SendMessageState.Error(RESTORE_HISTORY_NOT_READ)
+            return true
+        }
+        return false
     }
 
     /**
@@ -19403,12 +22031,82 @@ class ChatViewModel(
         failed: ChatMessage,
         rawMessage: String,
     ): Boolean {
-        val claim: () -> Boolean = { claimSwitchedRow(peerAddress, failed.id) }
+        val claim = SwitchedRowClaim(peerAddress, failed.id)
         val amount = failed.sendAmountZatoshi ?: DEFAULT_MESSAGE_AMOUNT
         return if (failed.replyToId != null) {
             sendReply(peerAddress, rawMessage, failed.replyToId, failed.replyToPreview.orEmpty(), amount, claimPayload = claim)
         } else {
             sendMessage(peerAddress, rawMessage, amount, restoreTextOnCancel = false, claimPayload = claim)
+        }
+    }
+
+    /**
+     * ZC-2642 round 3 (money-path rule 3) — the claim of the switched row [messageId] a Retry's send takes (SR-B2).
+     * [invoke] takes it at once (removed from the store and the chat), for a path that stores no new row of its own
+     * first. [reserve] only holds it: the row stays on disk, FAILED with its text, until the send's new row is stored
+     * ([replaced] removes it then); a new row the store cannot save leaves it as it is ([kept]), so a death in between
+     * never loses the message and the one copy on disk pays nothing until its Retry.
+     */
+    private inner class SwitchedRowClaim(
+        val peerAddress: String,
+        val messageId: String,
+    ) : () -> Boolean {
+        @Volatile private var replacedOnce = false
+
+        // ZC-2642 round 4: set once [reserve] took the row for this claim, so [kept] never lets go of another tap's hold.
+        @Volatile private var held = false
+
+        override fun invoke(): Boolean = claimSwitchedRow(peerAddress, messageId)
+
+        fun reserve(): Boolean = claimSwitchedRow(peerAddress, messageId, removeNow = false).also { if (it) held = true }
+
+        /**
+         * ZC-2717 (money-path rule 2): whether the reserved row still stands for this send, under [retryClaimLock]: still
+         * held, still on disk and not deleted (hidden or tombstoned) by the user meanwhile. A store that cannot be read
+         * says no: the send stores and pays nothing.
+         */
+        fun stillStanding(): Boolean =
+            synchronized(retryClaimLock) {
+                held &&
+                    !replacedOnce &&
+                    messageId in reservedSwitchedRows &&
+                    storedRowExists(messageId, whenUnreadable = false) &&
+                    !rowIsHidden(messageId)
+            }
+
+        /** The send's new row is on disk: the old row goes from the store and the chat. */
+        @Suppress("TooGenericExceptionCaught")
+        fun replaced() {
+            synchronized(retryClaimLock) {
+                if (replacedOnce || messageId !in reservedSwitchedRows) return
+                replacedOnce = true
+                try {
+                    zchatPreferences.removePendingMessage(messageId)
+                    reservedSwitchedRows.remove(messageId)
+                } catch (e: Exception) {
+                    // Still reserved: this process never sends it again. ZC-2642 round 4 (money-path rule 3): its copy
+                    // left on disk is marked deleted (tombstone and hide, each its own write), so after a restart it is
+                    // not shown and its Retry pays nothing ([claimSwitchedRow]); the new row is the message's one copy.
+                    // ZC-2725: a cancellation gets the same marks (non-suspending) before it is rethrown.
+                    Log.w("ZCHAT_SEND", "SR-B2: the replaced switched row was not removed: ${e.javaClass.simpleName}")
+                    tombstoneDeletedRow(messageId)
+                    val hidden = runCatching { zchatPreferences.hideMessage(messageId) }.getOrDefault(false)
+                    if (!hidden) Log.w("ZCHAT_SEND", "SR-B2: the replaced switched row's hide was not saved")
+                    hiddenMessages.update { it + messageId }
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+                pendingMessages.update { list -> list.filterNot { it.id == messageId } }
+            }
+        }
+
+        /** The send stored no new row: the old row stays FAILED and retryable, on disk and in the chat. */
+        fun kept() {
+            synchronized(retryClaimLock) {
+                if (held && !replacedOnce) {
+                    held = false
+                    reservedSwitchedRows.remove(messageId)
+                }
+            }
         }
     }
 
@@ -19421,6 +22119,7 @@ class ChatViewModel(
     private fun claimSwitchedRow(
         peerAddress: String,
         messageId: String,
+        removeNow: Boolean = true,
     ): Boolean =
         synchronized(retryClaimLock) {
             try {
@@ -19428,13 +22127,19 @@ class ChatViewModel(
                 if (stored == null ||
                     stored.peerAddress != peerAddress ||
                     stored.isPending ||
-                    stored.status != MessageStatus.FAILED.name
+                    stored.status != MessageStatus.FAILED.name ||
+                    messageId in reservedSwitchedRows ||
+                    // ZC-2642 round 4: a row the user deleted, or a replaced row whose removal was not saved, pays nothing.
+                    rowIsHidden(messageId)
                 ) {
                     _sendMessageState.value = SendMessageState.Error(ChatSendCopy.RETRY_ALREADY_CLAIMED)
                     false
-                } else {
+                } else if (removeNow) {
                     zchatPreferences.removePendingMessage(messageId)
                     pendingMessages.update { list -> list.filterNot { it.id == messageId } }
+                    true
+                } else {
+                    reservedSwitchedRows.add(messageId)
                     true
                 }
             } catch (e: Exception) {
@@ -19488,7 +22193,7 @@ class ChatViewModel(
             }
             // ZC-1822: the row stays FAILED.
             if (refusedByTheSpendableMargin(paidActionConfirmation(PaidAction.PAYMENT_REQUEST_RETRY, 1).totalCost)) return false
-            askBeforePaying(PaidAction.PAYMENT_REQUEST_RETRY, onChainMessages = 1) {
+            askBeforePaying(PaidAction.PAYMENT_REQUEST_RETRY, onChainMessages = 1, peer = peerAddress) {
                 retryMessage(peerAddress, failed.id, costConfirmed = true)
             }
             return true
@@ -19663,6 +22368,8 @@ class ChatViewModel(
         val clearsPeerMovedMark: Boolean = false,
         // ZC-1945: the chat mode this Pay was given in, as a row stores it (acceptedMode): null = Shielded.
         val mode: String? = null,
+        // ZC-2624: this Pay's question quoted our ZBOOT; bound to the row of the send that takes these terms.
+        val quotesZboot: Boolean = false,
     )
 
     /** ZC-1290: the row's total limit, armed the first time with [leftMs]; a later run or screen only takes it over. */
@@ -19744,6 +22451,7 @@ class ChatViewModel(
     @Suppress("TooGenericExceptionCaught")
     private fun rowIsHidden(rowId: String): Boolean =
         rowHiddenHere(rowId) ||
+            rowTombstoned(rowId) ||
             try {
                 rowId in zchatPreferences.getHiddenMessageIds()
             } catch (e: Exception) {
@@ -19765,6 +22473,64 @@ class ChatViewModel(
         }
 
     /**
+     * ZC-2642, ZC-2650 — a fresh message's row written to disk before this returns (commit, not apply), so nothing
+     * owed for it is ever written without it. @return false when the store did not save it; a copy it may still hold in
+     * memory is removed then, so this process shows and sends nothing for it either.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun commitFreshRow(row: ZchatPreferences.PendingMessageData): Boolean =
+        try {
+            zchatPreferences.commitPendingMessage(row)
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("ZCHAT_SEND", "A first message's row was not saved, nothing is paid: ${e.javaClass.simpleName}")
+            runCatching { zchatPreferences.removePendingMessage(row.id) }
+            false
+        }
+
+    /**
+     * ZC-2642, ZC-2650 round 2 — [row], which [commitFreshRow] could not save, stays in the chat as FAILED and retryable
+     * with its payload ([shown]: text, ZFILE and amount). Nothing is owed for it (no submit marker, no accepted price: its
+     * Retry asks and pays once), so it is written best effort (apply): a store that cannot save it either keeps it on this
+     * screen only. Round 3: not written at all ([persist] false) when the allowance its take wrote could not be withdrawn.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun keepUnstoredRowFailed(
+        row: ZchatPreferences.PendingMessageData,
+        shown: ChatMessage,
+        persist: Boolean = true,
+    ) {
+        val reason = ChatSendCopy.STORAGE_PAUSED_PAID_STEP
+        val failed =
+            shown.copy(
+                isPending = false,
+                status = MessageStatus.FAILED,
+                submitStartedAtMillis = null,
+                submitAttemptHeight = null,
+                failureReason = reason,
+            )
+        pendingMessages.update { list -> list.filterNot { it.id == row.id } + failed }
+        if (!persist) return
+        try {
+            zchatPreferences.addPendingMessage(
+                row.copy(
+                    isPending = false,
+                    status = MessageStatus.FAILED.name,
+                    submitStartedAtMillis = null,
+                    submitAttemptHeight = null,
+                    acceptedPriceZatoshi = null,
+                    acceptedAccountKey = null,
+                    failureReason = reason,
+                ),
+            )
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w("ZCHAT_SEND", "An unsaved message's FAILED row was not saved either: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
      * ZC-1959: the row this run sent was deleted by the user: nothing of it is written or paid; the queue goes on.
      * ZC-1976 (money-path rule 2): the Delete may have landed before this run wrote the ZBOOT allowance its question quoted
      * ([zbootWrittenByRun]); that allowance goes, and the quote not yet taken with it, unless another unsent row of the
@@ -19783,7 +22549,8 @@ class ChatViewModel(
         val rows = runCatching { zchatPreferences.getPendingMessages() }.getOrNull()
         val hidden = runCatching { zchatPreferences.getHiddenMessageIds() }.getOrDefault(emptySet())
         if (rows != null && !anotherUnsentRowNeedsSetup(peerAddress, rowId, rows, hidden) && !owedKexIsLone(peerAddress)) {
-            unsentZbootQuotes.remove(peerAddress)
+            // ZC-2637: only this row's own quote; a held fresh send of the contact (no row on disk yet) keeps its own.
+            unstageUnsentZbootQuote(peerAddress, rowId)
             val kexOwed =
                 kexOwedPeers.contains(peerAddress) || runCatching { zchatPreferences.isKexOwed(peerAddress) }.getOrDefault(true)
             if (kexOwed && rowId.isUnsentRowId()) {
@@ -19791,11 +22558,11 @@ class ChatViewModel(
                     withdrawKexOwedOnlyFor(peerAddress, rowId, rows, hidden, withdrawSetup = true)
                 } catch (e: Exception) {
                     Log.w("KEX", "A deleted message's owed KEX not withdrawn: ${e.javaClass.simpleName}")
-                    // The allowance this run wrote goes all the same.
-                    if (zbootWrittenByRun) runCatching { withdrawZbootQuote(peerAddress) }
+                    // The allowance this run wrote goes all the same (ZC-2637: while this row still owns it).
+                    if (zbootWrittenByRun) withdrawRowsZbootQuote(peerAddress, rowId)
                 }
             } else if (zbootWrittenByRun) {
-                withdrawZbootQuote(peerAddress)
+                withdrawRowsZbootQuote(peerAddress, rowId)
             }
         }
         _sendMessageState.value = SendMessageState.Idle
@@ -19864,6 +22631,13 @@ class ChatViewModel(
         for (row in rows) {
             // A row a screen is running or holds in its queue is that screen's, with its limit armed.
             if (isSendLiveInThisProcess(row.id)) continue
+            // ZC-2170 (money-path rule 2): a tombstoned row still waiting on disk (its delete's stop was not saved)
+            // ends here, as that stop would have: never paid, and no longer the first message holding its contact's
+            // KEX.
+            if (rowTombstoned(row.id)) {
+                endTombstonedWaitingRow(row.id)
+                continue
+            }
             // ZC-1979 (money-path rule 2): a row the user deleted (its id hidden) whose removal did not reach the disk.
             if (rowIsHidden(row.id)) continue
             val age = (now - row.timestampMillis).coerceAtLeast(0L)
@@ -19873,6 +22647,10 @@ class ChatViewModel(
                 if (liveSendTotals[row.id] === total) settleLiveSendTotal(row.id, total)
                 continue
             }
+            // ZC-2157 (money-path rule 2): nor a row whose contact's setup a Delete withdrew (its hide and its stop
+            // not saved): a resume would lift the mark (userStartsSetupAgain) and pay the deleted message. A mark that
+            // cannot be read: the row waits.
+            if (runCatching { zchatPreferences.isAutomaticSetupWithdrawn(row.peerAddress) }.getOrDefault(true)) continue
             if (fundsWaitClaims.add(row.id)) resumeFundsWaitRow(row.id)
         }
     }
@@ -19896,7 +22674,8 @@ class ChatViewModel(
         val amount = row.sendAmountZatoshi ?: DEFAULT_MESSAGE_AMOUNT
         // ZC-1306: a row New Chat accepted in Tunnel was asked as on-chain and goes on; any other switch stops it.
         if (zchatPreferences.getConversationMode(peer).name != (row.acceptedMode ?: ConversationMode.VAULT.name)) {
-            stopFundsWaitRow(rowId, RETRY_MODE_CHANGED)
+            // ZC-2804: its text comes from the row re-read after the stop (ModeStoppedRow), never from this call.
+            stopFundsWaitRow(rowId, RETRY_MODE_CHANGED, modeStopPeer = peer)
             return
         }
         // Only the account that accepted the price pays it; another account leaves the row waiting.
@@ -19911,6 +22690,18 @@ class ChatViewModel(
         // ZC-1335: before the first history pass of a cold start nothing can say whether a key exchange is owed. The row goes on
         // waiting (nothing written, nothing paid), and a later block asks again, within its total limit.
         if (zchatPreferences.getE2EOurPublicKey(peer) == null && seedKeyProvider.isKeyCreationWaitingForHistory(peer)) return
+        // ZC-1274: a first contact in one transaction waiting for its funds: its own run plans it again (a plan that
+        // changed stops it for the user) and pays at most what the row holds.
+        if (row.firstContactBundle != null) {
+            val plan = checkFirstMessagePlan(peer, onChainMemoCount(peer, row.text), amount)
+            if (plan is FirstMessagePlan.WaitForFunds) return
+            val state = _sendMessageState.value
+            if (state !is SendMessageState.Idle && state !is SendMessageState.Success && state !is SendMessageState.Error) return
+            if (isSendLiveInThisProcess(rowId) || acceptedRowOf(rowId)?.waitsForFunds() != true) return
+            LiveSenders.running(rowId, this)
+            doSendMessage(peer, row.text, amount, existingPendingId = rowId)
+            return
+        }
         val owesKex = messageOwesKexFirst(peer)
         if (owesKex) {
             planOwnConversationId(peer)
@@ -19951,7 +22742,7 @@ class ChatViewModel(
                 stopFundsWaitRow(rowId, ChatSendCopy.FAILED_ABOVE_ACCEPTED_PRICE)
                 return
             }
-            if (quote.includesZboot) unsentZbootQuotes.add(peer)
+            if (quote.includesZboot) stageUnsentZbootQuote(peer, rowId)
         }
         LiveSenders.running(rowId, this)
         pendingMessages.update { list ->
@@ -19969,15 +22760,105 @@ class ChatViewModel(
     private fun stopFundsWaitRow(
         rowId: String,
         reason: String,
+        modeStopPeer: String? = null,
     ) {
         Log.w("ZCHAT_SEND", "An accepted first message stopped for a decision: nothing more paid")
+        // ZC-2804: a setup-paid reason the row held before the stop overwrites it (unreadable: counted as paid).
+        val setupPaidBefore = modeStopPeer != null && setupPaidReasonBeforeStop(rowId)
         keepUnsubmittedFailure(rowId, null, reason)
-        _sendMessageState.value = SendMessageState.Error(reason)
+        val shown = if (modeStopPeer == null) reason else modeStoppedReason(rowId, modeStopPeer, setupPaidBefore)
+        _sendMessageState.value = SendMessageState.Error(shown)
         liveSendTotals[rowId]?.let { finishLiveSendTotal(rowId, it) }
         // Its release reaches the other screens that show it.
         if (!isSendLiveInThisProcess(rowId)) LiveSenders.waiting(rowId, this)
         LiveSenders.release(rowId, this)
     }
+
+    /** ZC-2804: whether [rowId]'s stored reason says a setup step of its run was paid; true when the row cannot be read. */
+    private fun setupPaidReasonBeforeStop(rowId: String): Boolean =
+        runCatching {
+            zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId }?.failureReason in
+                setOf(
+                    ChatSendCopy.FAILED_BUILD_TOO_LONG_KEX_PAID,
+                    ChatSendCopy.FAILED_FUNDS_CONFIRMING_SETUP_PAID,
+                    ChatSendCopy.ACCEPT_FIRST_NOT_SENT_SETUP_PAID,
+                )
+        }.getOrDefault(true)
+
+    /**
+     * ZC-2804 (Fable lane-3-lite, required changes 4 and 5): the text of a funds-wait row the mode change stopped, decided
+     * under [retryClaimLock] from the row re-read after the stop was written ([ModeStoppedRow]). Only a row the stop did
+     * write (FAILED with [RETRY_MODE_CHANGED]) gets the nothing-paid text, stored on the row; anything else, or a store that
+     * cannot be read, keeps [RETRY_MODE_CHANGED].
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun modeStoppedReason(
+        rowId: String,
+        peer: String,
+        setupPaidBefore: Boolean,
+    ): String =
+        synchronized(retryClaimLock) {
+            try {
+                val row =
+                    zchatPreferences
+                        .getPendingMessages()
+                        .firstOrNull { it.id == rowId }
+                        ?.takeIf { it.failureReason == RETRY_MODE_CHANGED }
+                        ?: return@synchronized RETRY_MODE_CHANGED
+                val bundleSetStates =
+                    if (row.firstContactBundle == null) {
+                        null
+                    } else {
+                        bundleEntriesOf(peer)?.let { FirstContactBundle.entriesOf(it, rowId) }?.map { it.state }
+                    }
+                val relayReady =
+                    zchatPreferences.getConversationMode(peer).isNostrTransport && zchatPreferences.getPeerNostrPubkey(peer) != null
+                val reason =
+                    co.electriccoin.zcash.ui.screen.chat.model.ModeStoppedRow.reason(
+                        row,
+                        peer,
+                        setupPaidBefore || rowId in rowsWithKexPaid || ownKexPaidSince(peer, row.timestampMillis),
+                        bundleSetStates,
+                        relayReady,
+                    )
+                if (reason == RETRY_MODE_CHANGED) return@synchronized reason
+                zchatPreferences.commitPendingMessage(row.copy(failureReason = reason))
+                pendingMessages.update { list -> list.map { if (it.id == rowId) it.copy(failureReason = reason) else it } }
+                reason
+            } catch (e: Exception) {
+                Log.w("ZCHAT_SEND", "A mode-stopped row could not be read back: ${e.javaClass.simpleName}")
+                RETRY_MODE_CHANGED
+            }
+        }
+
+    /**
+     * ZC-2824 (Fable review of bdcaacf66, P1) — the durable fact behind "this row's run paid its key exchange", read after a
+     * restart has emptied [rowsWithKexPaid]: a KEX of ours to [peer] was stamped (its paid record, written before every
+     * submit and withdrawn only when nothing was sent) or entered in the send ledger (any state but NOT_SENT) at or after
+     * [sinceMillis], the row's own time. A KEX paid before the row existed is not its run's. A store that cannot be read
+     * counts as paid, so the row never says nothing was paid on doubt.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun ownKexPaidSince(
+        peer: String,
+        sinceMillis: Long,
+    ): Boolean =
+        try {
+            val stamped =
+                HandshakePaidRecord.stampedAtMillis(
+                    zchatPreferences.getHandshakePaidRecord(HandshakePaidRecord.slot(AutomaticSetupKind.KEX, peer)),
+                )
+            (stamped != null && stamped >= sinceMillis) ||
+                sendAttempts?.ledger?.all().orEmpty().any {
+                    it.kind == SendAttemptKind.KEX &&
+                        it.subject == peer &&
+                        it.state != SendAttemptState.NOT_SENT &&
+                        it.startedAtMillis >= sinceMillis
+                }
+        } catch (e: Exception) {
+            Log.w("ZCHAT_SEND", "A stopped row's key exchange could not be read: ${e.javaClass.simpleName}")
+            true
+        }
 
     /** M2 — an owed KEX not paid on a block or a chat open because the message after it cannot be paid. */
     private class OwedKexPlanRefusedException(
@@ -20067,6 +22948,9 @@ class ChatViewModel(
                         status = MessageStatus.SENDING.name,
                         submitStartedAtMillis = null,
                         submitAttemptHeight = null,
+                        // ZC-2254: the attempt that stored nothing takes its process and account with its marker.
+                        attemptProcessId = null,
+                        attemptAccountHash = null,
                         failureReason = null,
                         acceptedPriceZatoshi = consent.priceZatoshi,
                         acceptedAccountKey = consent.accountKey,
@@ -20114,6 +22998,9 @@ class ChatViewModel(
                         status = MessageStatus.FAILED.name,
                         submitStartedAtMillis = null,
                         submitAttemptHeight = null,
+                        // ZC-2254: the attempt that stored nothing takes its process and account with its marker.
+                        attemptProcessId = null,
+                        attemptAccountHash = null,
                         failureReason = failureReason,
                     ),
                 )
@@ -20342,6 +23229,9 @@ class ChatViewModel(
         }
 
     companion object {
+        /** ZC-2955: a first message waiting for its funds pays two legs (its key exchange, then the message). */
+        private const val FIRST_MESSAGE_LEGS = 2L
+
         /**
          * ZC-283 — true while a status broadcast runs, in any ChatViewModel of the process: a second one would pay the
          * same contacts again. Taken by broadcastStatusToContacts and released when its job completes.
@@ -20387,6 +23277,11 @@ class ChatViewModel(
          * constructor reads it too.
          */
         private val historyPassSignal = MutableStateFlow(0L)
+
+        /** ZC-691 (spec draft 4, 2.6) — the count line of the admin key sources was logged in this process. */
+        private val creatorKeyCountsLogged =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
 
         /** ZC-022 (KI-25 R8) — what the last confirmation of a group's admin in this process did ([groupAdminConfirmation]). */
         private val _groupAdminConfirmation = MutableStateFlow<AdminConfirmOutcome?>(null)
@@ -20458,6 +23353,9 @@ class ChatViewModel(
         // ZC-393 — ids of relay rows keyed by the message's shared rumor id ("nmsg-<rumorId>"; #202, SR-3).
         private const val RELAY_ROW_PREFIX = "nmsg-"
 
+        /** ZC-2639: marks an allowance owner row written at a fresh send's take, before that row was stored. */
+        private const val UNSTORED_ZBOOT_OWNER_PREFIX = "unstored:"
+
         // ZC-421 — the id of a relay row before its publish answered; how long a Retry makes a message's rumor again (the
         // outbox keeps a wrap a relay took that long) and a payment request's (receivers drop a rumor over 30 days old).
         private const val RELAY_OUT_PREFIX = "nostr-out-"
@@ -20481,6 +23379,19 @@ class ChatViewModel(
         private const val RETRY_STORAGE_FAILED = ChatSendCopy.RETRY_STORAGE_FAILED
         private val retryClaimLock = Any()
 
+        // ZC-2642 round 3: switched rows (SR-B2) a Retry's send reserved, still on disk until that send's new row is
+        // stored ([SwitchedRowClaim]); process-wide, so a second tap or screen cannot take the same row meanwhile.
+        // ZC-2642 round 3: the switched row's claim sendMessage hands to the doSendMessage call it makes next (same thread).
+        private val switchedRowHandOff = ThreadLocal<SwitchedRowClaim?>()
+
+        private val reservedSwitchedRows: MutableSet<String> =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet()
+
+        // ZC-2216: the covered legs' and the ZBOOT allowance's owner-bound writes and their compare-and-remove
+        // withdrawals, across this class (Main) and ZchatComposeVM (IO).
+        internal val coveredSetupLock = Any()
+
         // SR-C1: guards every instance's legacyAttachmentAnswer; class-wide, so an instance built without its constructor
         // (tests) has it too.
         private val legacyAttachmentAnswerLock = Any()
@@ -20501,10 +23412,10 @@ class ChatViewModel(
          * the queue. Nothing is on disk for it: the allowance is written when the send passes its plan gate
          * ([takeUnsentZbootQuote]), and the entry is simply dropped when that message is not sent
          * ([dropUnsentZbootQuote]) or the process ends.
+         * ZC-2624: by contact, the rows whose own Pay quoted it ([stageUnsentZbootQuote]): a send takes or drops only its
+         * own row's entry, so overlapping sends of one contact never inherit or erase each other's.
          */
-        private val unsentZbootQuotes: MutableSet<String> =
-            java.util.concurrent.ConcurrentHashMap
-                .newKeySet()
+        private val unsentZbootQuotes = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
 
         /**
          * ZC-590 — contacts whose quoted-ZBOOT allowance was withdrawn while the store did not save the write. Nothing is
@@ -20664,6 +23575,20 @@ class ChatViewModel(
 
         private val acceptsWaitingForFunds = java.util.concurrent.ConcurrentHashMap<String, AcceptFundsWait>()
 
+        /** ZC-2832: every screen's Accept line state, held weakly, redrawn when [acceptsWaitingForFunds] changes. */
+        private val acceptNoticeStates = java.util.WeakHashMap<AcceptNoticeState, Unit>()
+
+        /**
+         * ZC-2836 — every contact's kept Accept reason (an English ChatSendCopy text), for the whole process: the chat list
+         * and the chat detail are two view models and either may end a run (the block tick runs on each), so the line is
+         * written here and every screen draws it. Never stored; nothing is paid from it.
+         */
+        private val acceptNoticeReasons = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /** ZC-2836: the reasons that say the answer may have gone; only a settle ends them, never an acknowledge. */
+        private fun acceptReasonMayHaveGone(text: String?): Boolean =
+            text == ChatSendCopy.ACCEPT_ANSWER_MAY_HAVE_BEEN_SENT || text == ChatSendCopy.ACCEPT_ANSWER_UNFINISHED
+
         /** ZC-1334: contacts whose New Chat message, with a covered setup on disk, has not started its submit. */
         internal val coveredMessagesBuilding: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap
@@ -20676,6 +23601,20 @@ class ChatViewModel(
         private const val PLAN_CHECK_RUNNING = 0
         private const val PLAN_CHECK_RETURNED = 1
         private const val PLAN_CHECK_REFUSED_BEFORE_RETURN = 2
+
+        /**
+         * ZC-2579 round 2, ZC-2614 — how long after a price question opened a Pay for it is refused (the question stays
+         * open): a finger aimed at the replaced question's Pay lands on the new one's in the same frame, and no price is
+         * read in less. The one window for every price question, group ([GroupViewModel]) and New Chat included.
+         */
+        internal const val PAID_QUESTION_REPLACE_GUARD_MS = 1_000L
+
+        private const val NANOS_PER_MILLI = 1_000_000L
+
+        /** ZC-2579 — the source of [SendMessageState.NeedsPaidActionConfirmation.questionId] (0 is never an id). */
+        private val PAID_QUESTION_IDS =
+            java.util.concurrent.atomic
+                .AtomicLong()
 
         /** M2: the last plan answer logged per contact for an owed KEX not paid ([payOwedKex]); logged again on a change. */
         private val owedKexPlanLogged = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -20691,6 +23630,35 @@ class ChatViewModel(
         private val kexOwedPeers: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap
                 .newKeySet<String>()
+
+        /**
+         * ZC-4069 review round 2 (Fable F5) — the contacts an automatic handshake leg (KEX, KEXACK, ZBOOT) to was refused
+         * as a ZIP 219 Sapling deposit in this process, with the sentence told for it and the state it was refused in.
+         * While that state stands, their automatic legs build nothing more (the same refusal on every block, nothing
+         * paid); a block's own attempt tells it once ([saplingDepositTold]). A tap's own attempt still runs. GPT r2 item 2:
+         * a new key on either side (a
+         * Reset, a new key exchange), another selected account, a change in the spendable pools, or the user's Retry
+         * ends the block ([saplingDepositStillBlocks]). Process-wide, as the chat list and the chat screen are
+         * different ViewModels.
+         */
+        private val saplingDepositRefusedPeers = java.util.concurrent.ConcurrentHashMap<String, SaplingDepositBlock>()
+
+        /**
+         * ZC-4069 (Fable F1, final round) — what a block's own attempt already told: the contact and the notice. Separate
+         * from the block, so a tap's own refusal is always told; a send to the contact or the user's Retry clears it.
+         */
+        private val saplingDepositTold: MutableSet<String> =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet<String>()
+
+        /** ZC-4069 (Fable nit N4, final round) — the automatic steps whose refusal is told as a group step. */
+        private val SAPLING_GROUP_STEP_KINDS = setOf(AutomaticSetupKind.GROUP_ACCEPT, AutomaticSetupKind.GROUP_KEY_GRANT)
+
+        /**
+         * ZC-4069 review round 2 (GPT 6.3 item 2) — the contacts whose owed KEX (the key it carried) was refused as a
+         * Sapling deposit while clearing its mark was not saved: later runs write the clear again, never build or pay.
+         */
+        private val saplingDepositUnclearedKex = java.util.concurrent.ConcurrentHashMap<String, String>()
 
         /**
          * C5: the held GROUP_ACCEPTs claimed by a send in flight, by (wallet generation, group id), with the exact
@@ -20741,6 +23709,13 @@ class ChatViewModel(
          */
         private val acceptedChatRequests = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+        /**
+         * ZC-2876 — the ZBOOT this process kept in a contact's Accept slot, with the key its hold named: handed on by
+         * [settleChatRequest] once the answer settles that hold. It binds and decides nothing while the hold stands.
+         * ZC-2890: per store (one per wallet), written only when the store kept the slot, dropped with it by Delete chat.
+         */
+        private val acceptSlotBootsInProcess = java.util.WeakHashMap<ZchatPreferences, HashMap<String, Pair<String, String>>>()
+
         /** R2-2 (a): the automatic legs held while a stranger's chat request waits for Accept. */
         private val STRANGER_HELD_KINDS =
             setOf(AutomaticSetupKind.KEX, AutomaticSetupKind.KEXACK, AutomaticSetupKind.ZBOOT)
@@ -20764,11 +23739,221 @@ class ChatViewModel(
         // ZC-420: a mark written before its publish and younger than this may still have its publish running.
         private const val RELAY_IDENTITY_PUBLISH_GRACE_MS = 60_000L
 
+        // ZC-1274: a fresh send's accepted one-transaction first contact, by contact (taken by doSendMessage); process-wide,
+        // as the claims it runs under.
+        private val acceptedBundles = java.util.concurrent.ConcurrentHashMap<String, AcceptedBundle>()
+
+        // ZC-1274: a confirmed Retry's one-transaction first contact, by row (taken by doSendMessage).
+        private val confirmedBundleRetries = java.util.concurrent.ConcurrentHashMap<String, AcceptedBundle>()
+
+        // ZC-2371: a Pay on a former bundle row's classic-figure question, by row (taken by retryMessage's claim).
+        private val confirmedFormerBundleRetries: MutableSet<String> =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet()
+
+        // ZC-1274: our own MINED key exchanges the history passes read, by contact: key to height (a later process learns
+        // them again from its first pass).
+        private val minedOwnKexKeys =
+            java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, Long>>()
+
+        // ZC-1274: the relay identities of our own mined ZBOOTs the last ledger pass read, by contact (the settle's step 2).
+        @Volatile private var lastZbootMined: Map<String, Set<String>> = emptyMap()
+
+        // ZC-2287 (W-205): the contacts whose first-contact question the user cancelled in this process; no automatic key
+        // exchange is paid for them until the user sends a message or taps Pay.
+        private val declinedFirstContacts: MutableSet<String> =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet()
+
+        // ZC-2302 item 8: the wallet-scope generation the bundle maps above belong to (null: none read yet). Read and
+        // written under ZchatPreferences.walletScopeLock, which every wallet change holds while it moves the generation.
+        @Volatile private var bundleMapsGeneration: Long? = null
+
         // Process-wide ZBOOT in-flight claim (see decl note near kexAckInFlight): spans the coexisting
         // list + detail ChatViewModel instances so a duplicate on-chain ZBOOT can't slip through.
         private val nostrBootInFlight =
             java.util.concurrent.ConcurrentHashMap
                 .newKeySet<String>()
+
+        /**
+         * ZC-2284 (ZC-1274 SPEC draft 3.2 2.5) — the process-wide claims and records a first contact in one transaction
+         * runs under, shared by this class and New Chat (ZchatComposeVM): one owed-KEX attempt per contact, the ZBOOT
+         * in-flight claim, the stamp clock, the rows' lock and the owed-KEX mirror.
+         */
+        internal fun owedKexLockFor(peerAddress: String): Mutex = owedKexLocks.computeIfAbsent(peerAddress) { Mutex() }
+
+        internal fun claimBootInFlight(peerAddress: String): Boolean = nostrBootInFlight.add(peerAddress)
+
+        internal fun releaseBootInFlight(peerAddress: String) {
+            nostrBootInFlight.remove(peerAddress)
+        }
+
+        internal fun nextBundleStamp(): Long = nextSubmitMarker()
+
+        internal val pendingRowLock: Any get() = retryClaimLock
+
+        internal fun noteKexOwed(
+            peerAddress: String,
+            owed: Boolean,
+        ) {
+            if (owed) kexOwedPeers.add(peerAddress) else kexOwedPeers.remove(peerAddress)
+        }
+
+        /**
+         * ZC-2302 item 8 (SPEC draft 3.2 2.6 "States": wallet change, gone) — the process-wide bundle maps (accepted first
+         * contacts, confirmed bundle Retries, our mined own KEX keys, the last mined ZBOOT identities, the cancelled first
+         * contacts) belong to the wallet whose stores were live when they were written. When the wallet-scope generation
+         * moved they are emptied before anything reads or writes them, under the lock the generation moves under (the
+         * innermost lock: nothing else is taken inside). @return the generation now live.
+         */
+        internal fun bundleMapsWalletOf(prefs: ZchatPreferences): Long =
+            synchronized(ZchatPreferences.walletScopeLock) {
+                val live = prefs.walletScopeGeneration()
+                if (bundleMapsGeneration != live) {
+                    acceptedBundles.clear()
+                    confirmedBundleRetries.clear()
+                    confirmedFormerBundleRetries.clear()
+                    minedOwnKexKeys.clear()
+                    lastZbootMined = emptyMap()
+                    declinedFirstContacts.clear()
+                    bundleMapsGeneration = live
+                }
+                live
+            }
+
+        /**
+         * ZC-2316 (W-205) — a Cancel on a first-contact question: no automatic key exchange for [peerAddress] until the
+         * user's send or Pay. Held in this process and stored for the contact (wallet-scoped, beside the other handshake
+         * markers). A store that refuses the write keeps the hold in this process (fail closed: nothing is paid
+         * automatically). ZC-2580: @return whether the hold reached the disk; a refused one holds only until the process
+         * ends, so the caller acts on it (the chat's question and its Cancel: [ChatViewModel.firstContactHoldRefused]).
+         */
+        internal fun holdFirstContactOf(
+            prefs: ZchatPreferences,
+            peerAddress: String,
+        ): Boolean {
+            runCatching { bundleMapsWalletOf(prefs) }
+            declinedFirstContacts.add(peerAddress)
+            if (!runCatching { prefs.setFirstContactDeclined(peerAddress, true) }.getOrDefault(false)) {
+                Log.w("KEX", "first-contact hold not stored: it holds in this process only")
+                return false
+            }
+            return true
+        }
+
+        /**
+         * ZC-1352 — [withdrawAutomaticSetup] for [peer] in [prefs]: durably no automatic setup for this contact until
+         * the user's next send. ZC-2588: also New Chat's Cancel whose first-contact hold the store refused. ZC-2187:
+         * @return whether the withdraw reached the disk.
+         */
+        internal fun withdrawAutomaticSetupOf(
+            prefs: ZchatPreferences,
+            peer: String,
+        ): Boolean {
+            val saved = prefs.setAutomaticSetupWithdrawn(peer, true)
+            if (!saved) Log.w("KEX", "A deleted first message's withdrawn setup was not saved")
+            queuedAutomaticSetups.removeAll { it.target == peer && it.kind in SETUP_KINDS_A_DELETED_ROW_WITHDRAWS }
+            return saved
+        }
+
+        /** ZC-2316 — the user's send or Pay ends [holdFirstContactOf]. A stored hold whose clear is refused stays. */
+        internal fun endFirstContactHoldOf(
+            prefs: ZchatPreferences,
+            peerAddress: String,
+        ) {
+            val heldHere = declinedFirstContacts.remove(peerAddress)
+            val stored = runCatching { prefs.isFirstContactDeclined(peerAddress) }.getOrDefault(false)
+            if (!heldHere && !stored) return
+            if (stored && !runCatching { prefs.setFirstContactDeclined(peerAddress, false) }.getOrDefault(false)) {
+                Log.w("KEX", "first-contact hold not cleared on disk: the automatic key exchange stays held")
+            }
+        }
+
+        /**
+         * ZC-2350 (W-212) — [endFirstContactHoldOf] for the paths that meet a hold rarely (any Pay, an Accept, a message
+         * over the relays, Delete chat, Reset in Open): only a hold this process holds (written here, or read from the
+         * store by [firstContactHeld]) is ended, so a chat with none reads nothing more of the store. A stored hold this
+         * process never read stays until such a read or the user's next send ends it (fail closed: nothing is paid).
+         */
+        internal fun endKnownFirstContactHoldOf(
+            prefs: ZchatPreferences,
+            peerAddress: String,
+        ) {
+            if (peerAddress in declinedFirstContacts) endFirstContactHoldOf(prefs, peerAddress)
+        }
+
+        /** Our NOSTR identity (x-only pubkey as 64-hex) and preferred relay, derived from the wallet seed; null without it. */
+        internal suspend fun deriveNostrIdentityOf(
+            persistableWalletProvider: PersistableWalletProvider,
+            prefs: ZchatPreferences,
+        ): OwnNostrIdentity? =
+            try {
+                val wallet = persistableWalletProvider.requirePersistableWallet()
+                val seed = Mnemonics.MnemonicCode(wallet.seedPhrase.joinToString()).toSeed()
+                try {
+                    val rotation = prefs.getNostrRotationIndex()
+                    val identity =
+                        co.electriccoin.zcash.ui.nostr.NOSTRIdentity
+                            .fromSeed(seed, rotation)
+                    OwnNostrIdentity(
+                        identity.publicKey.joinToString("") { "%02x".format(it) },
+                        NostrRelayPool.DEFAULT_RELAYS.first(),
+                        rotation,
+                    )
+                } finally {
+                    seed.fill(0)
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w("ZCHAT_NOSTR", "Could not derive our NOSTR pubkey")
+                null
+            }
+
+        /**
+         * ZC-1274 (2.7) — the SDK's exact price of the one transaction: [messageMemos] message memos and the shape's setup
+         * memos to [peerAddress], probed through [useCase]. Null when it cannot be priced, needs Orchard inputs or more
+         * than one transaction, or keeps a contact output or a change outside Ironwood (the classic question then).
+         */
+        @Suppress("TooGenericExceptionCaught")
+        internal suspend fun priceBundleWith(
+            useCase: CreateChunkedMessageProposalUseCase,
+            peerAddress: String,
+            messageMemos: Int,
+            shape: String,
+            amountZatoshi: Long,
+        ): Pair<FeeProbe.Built, Long>? {
+            val memos = messageMemos + FirstContactBundle.setupMemos(shape)
+            val probe =
+                try {
+                    useCase.priceMessage(peerAddress, memos, Zatoshi(amountZatoshi))
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    return null
+                }
+            val built = probe as? FeeProbe.Built ?: return null
+            if (built.usesOrchardInputs || built.transactionCount != 1) return null
+            if (!FirstContactBundle.outputsHeldToIronwood(built.payments, built.change, memos)) return null
+            return built to (CreateChunkedMessageProposalUseCase.totalCost(memos, Zatoshi(amountZatoshi)).value + built.fee.value)
+        }
+
+        /** ZC-1274: the one question of a first contact in one transaction (in chat and in New Chat). */
+        internal fun bundleConfirmation(
+            shape: String,
+            totalZatoshi: Long,
+            fee: Zatoshi?,
+            chunkCount: Int,
+            waits: Boolean,
+        ): PaidActionConfirmation =
+            PaidActionConfirmation(
+                PaidAction.FIRST_CONTACT_ONE_TRANSACTION,
+                onChainMessages = 1,
+                totalCost = Zatoshi(totalZatoshi),
+                includesRelayIdentity = shape == FirstContactBundle.SHAPE_KZ,
+                exact = !waits && fee != null,
+                networkFee = fee.takeIf { !waits },
+                memos = chunkCount,
+                waitsForFunds = waits,
+            )
 
         // ZC-535 — process-wide claim of a confirmed key-change reconnect, per contact: taken when the confirm starts
         // and released when it ends (a KEX left owed for a later block is paid by the owed-KEX retry, outside it).
@@ -20813,9 +23998,9 @@ class ChatViewModel(
         // HS-1 — Process-wide KEXACK single-flight claim (payKexAckOnce). The chat list and the chat detail
         // are separate ChatViewModel instances; while this was per instance, the list VM acking an inbound
         // KEX and the detail VM's retry on open each paid a KEXACK for the same first contact.
-        private val kexAckInFlight =
-            java.util.concurrent.ConcurrentHashMap
-                .newKeySet<String>()
+        // ZC-2802, ZC-2803: every claim and release is also published ([acceptsInFlight]), so Accept is drawn disabled
+        // from the claim itself and enabled again by whichever path releases it.
+        private val kexAckInFlight = InFlightClaimSet()
 
         // ZC-599 (5.4 item 3): an inbound answer nobody asked for -> the fully scanned height of the complete pass that
         // first judged it so. A second complete pass at a higher height, above its height plus one expiry window, marks it
@@ -20994,8 +24179,8 @@ class ChatViewModel(
     fun dismissCostDisclaimer() {
         _showCostDisclaimer.value = false
         // T5b X-01: a confirmed first message that waited behind this notice is not sent; its quoted ZBOOT goes with it.
+        // ZC-2624: no row took it yet, so its quoted ZBOOT is only in its terms.
         pendingMessage?.let {
-            dropUnsentZbootQuote(it.peerAddress)
             acceptedFirstMessages.remove(it.peerAddress)
         }
         pendingMessage = null
@@ -21008,26 +24193,103 @@ class ChatViewModel(
      * ZC-590: nothing was written for it yet, so there is nothing on disk to clear and no write that can fail. An
      * allowance an earlier sent message left is not touched.
      */
-    private fun dropUnsentZbootQuote(peerAddress: String) {
-        if (unsentZbootQuotes.remove(peerAddress)) Log.w("KEX", "Quoted ZBOOT dropped: its first message was not sent")
+    private fun dropUnsentZbootQuote(
+        peerAddress: String,
+        rowId: String,
+    ) {
+        if (unstageUnsentZbootQuote(peerAddress, rowId)) Log.w("KEX", "Quoted ZBOOT dropped: its first message was not sent")
+    }
+
+    /** ZC-2624 — the Pay of row [rowId] quoted our ZBOOT: the row's own entry, until its send takes or drops it. */
+    private fun stageUnsentZbootQuote(
+        peerAddress: String,
+        rowId: String,
+    ) {
+        unsentZbootQuotes.compute(peerAddress) { _, rows -> rows.orEmpty() + rowId }
+    }
+
+    /** ZC-2624 — row [rowId]'s entry goes; another row's entry for the contact stays. @return whether it was there. */
+    private fun unstageUnsentZbootQuote(
+        peerAddress: String,
+        rowId: String,
+    ): Boolean {
+        var removed = false
+        unsentZbootQuotes.computeIfPresent(peerAddress) { _, rows ->
+            removed = rowId in rows
+            (rows - rowId).takeIf { it.isNotEmpty() }
+        }
+        return removed
+    }
+
+    /** ZC-2624 — the send of row [rowId] took the terms [taken] a Pay left: the ZBOOT that Pay quoted is that row's. */
+    private fun bindUnsentZbootQuote(
+        peerAddress: String,
+        rowId: String,
+        taken: AcceptedFirstMessage?,
+    ) {
+        if (taken?.quotesZboot == true) stageUnsentZbootQuote(peerAddress, rowId)
+    }
+
+    /**
+     * ZC-2622 — a Pay's message to [peerAddress] was re-routed to the relays (no on-chain send takes it): what that Pay
+     * accepted for its send ([acceptedFirstMessages], [acceptedBundles]) and the ZBOOT its question quoted
+     * ([unsentZbootQuotes]) are dropped. Nothing was written to disk for them (ZC-590), so there is nothing to withdraw.
+     */
+    private fun dropTermsOfAReRoutedPay(
+        peerAddress: String,
+        retryPendingId: String?,
+    ) {
+        val terms = acceptedFirstMessages.remove(peerAddress) != null
+        val bundle = acceptedBundles.remove(peerAddress) != null
+        // ZC-2624: a fresh Pay's quote went with its terms; only a retried row's own entry is its own.
+        val zboot = retryPendingId?.let { unstageUnsentZbootQuote(peerAddress, it) } == true
+        if (terms || bundle || zboot) Log.w("KEX", "ZC-2622: a Pay re-routed to the relays: its terms and quoted ZBOOT dropped")
     }
 
     /**
      * ZC-590 — the send has taken a message to [peerAddress] (it passed its gate; nothing is written or paid yet): the
      * ZBOOT the first-message question quoted for it ([unsentZbootQuotes]) becomes the allowance on disk (R10B-1), before
      * anything is paid (R5-2). An allowance that already stands is kept as it is. @return false only when the allowance
-     * had to be written and the store did not save it: the message is then not sent and nothing is paid.
+     * had to be written (or, ZC-2232, re-owned by [ownerRow]) and the store did not save it: the message is then not
+     * sent and nothing is paid.
      */
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun takeUnsentZbootQuote(
         peerAddress: String,
+        // ZC-2216: the row this send takes the message for; the allowance is granted for it (or re-owned by it).
+        // ZC-2624: and only that row's own quoted ZBOOT is taken.
+        ownerRow: String,
+        // ZC-2639: whether [ownerRow] is on disk already; a fresh row is stored only after its take.
+        rowStored: Boolean,
+        // ZC-2645: told when this call re-owned a standing allowance for [ownerRow] (it is still not this send's).
+        onReOwned: () -> Unit = {},
         // ZC-1976: told when this call wrote the allowance (one that already stood is not this send's).
         onWritten: () -> Unit = {},
     ): Boolean {
-        if (!unsentZbootQuotes.remove(peerAddress)) return true
-        if (zbootQuoteStands(peerAddress)) return true
+        if (!unstageUnsentZbootQuote(peerAddress, ownerRow)) return true
+        if (zbootQuoteStands(peerAddress)) {
+            // ZC-2216: kept as it is, it now stands for this row, which relies on it. ZC-2232: not saved (or a throw),
+            // the message is not sent and nothing is paid. ZC-2645: a row not stored yet is named as such here too.
+            val newOwner = if (rowStored) ownerRow else unstoredZbootOwner(ownerRow)
+            val reOwned =
+                try {
+                    synchronized(coveredSetupLock) { zchatPreferences.setZbootQuotedRow(peerAddress, newOwner) }
+                } catch (e: Exception) {
+                    Log.w("KEX", "A standing allowance's new owner row not written: ${e.javaClass.simpleName}")
+                    false
+                }
+            if (!reOwned) Log.w("KEX", "A standing allowance's new owner row was not saved: the message is not sent")
+            if (reOwned) onReOwned()
+            return reOwned
+        }
         // ZC-1390: the account that sends the message is the one that confirmed its question.
-        return recordZbootQuote(peerAddress, selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf))
-            .also { if (it) onWritten() }
+        // ZC-2639: a row not stored yet is named as such, so a process death before its row is stored leaves an
+        // allowance that pays nothing after the restart.
+        return recordZbootQuote(
+            peerAddress,
+            selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf),
+            ownerRow = if (rowStored) ownerRow else unstoredZbootOwner(ownerRow),
+        ).also { if (it) onWritten() }
     }
 
     /**
@@ -21054,6 +24316,10 @@ class ChatViewModel(
 
     /**
      * Internal function to actually send the message.
+     * ZC-2642 round 3: a fresh send that replaces a switched row (SR-B2) is handed that row's claim by sendMessage
+     * ([switchedRowHandOff], read first): the row is removed only once the new row is stored; a run that stores none
+     * keeps it. Round 4 (ZC-2717, ZC-2718): a run gate's refusal hands no text back for it (the old FAILED row is the one
+     * copy), and an old row the user deleted meanwhile stops the run before its new row is stored.
      */
     @Suppress("TooGenericExceptionCaught")
     private fun doSendMessage(
@@ -21064,6 +24330,10 @@ class ChatViewModel(
         retryCount: Int = 0,
         expectedSubmitMarker: Long? = null,
     ) {
+        val handedOver = switchedRowHandOff.get()
+        switchedRowHandOff.remove()
+        val switchedRow = handedOver?.takeIf { existingPendingId == null }
+        if (handedOver != null && switchedRow == null) handedOver.kept()
         // ZC-1352: every question is behind this send: the user sends again.
         if (!ZBootMessage.isBootMessage(message) && !ZMSGProtocol.isKEXMessage(message) && !ZMSGProtocol.isKEXAckMessage(message)) {
             userStartsSetupAgain(peerAddress)
@@ -21075,6 +24345,37 @@ class ChatViewModel(
         // and leaving the chat cancelled it for good. Any other message runs on the screen's scope as before.
         val controlMemo =
             ZBootMessage.isBootMessage(message) || ZMSGProtocol.isKEXMessage(message) || ZMSGProtocol.isKEXAckMessage(message)
+        // ZC-1274: a first contact in one transaction (a Pay on its question, a confirmed Retry, or its waiting row) is sent
+        // by its own run, under its claims.
+        if (!controlMemo) {
+            val bundleRow =
+                existingPendingId
+                    ?.let { id -> runCatching { zchatPreferences.getPendingMessages().firstOrNull { it.id == id } }.getOrNull() }
+                    ?.takeIf { it.firstContactBundle != null }
+            // ZC-2302 item 8: an answer given under another wallet is not taken.
+            dropBundleMapsOfAnotherWallet()
+            val bundleAccepted =
+                if (existingPendingId == null) acceptedBundles.remove(peerAddress) else confirmedBundleRetries.remove(existingPendingId)
+            if (bundleAccepted != null || bundleRow != null) {
+                // The one-transaction send stores its own rows: the switched row goes as its claim took it before.
+                switchedRow?.replaced()
+                val firstAccepted = if (existingPendingId == null) acceptedFirstMessages.remove(peerAddress) else null
+                existingPendingId?.let {
+                    queuedFirstMessages.remove(it)
+                    retriedAcceptedPrices.remove(it)
+                }
+                launchBundleSend(
+                    peerAddress,
+                    message,
+                    amountZatoshi,
+                    existingPendingId,
+                    expectedSubmitMarker,
+                    bundleAccepted,
+                    firstAccepted,
+                )
+                return
+            }
+        }
         val owesKexFirst =
             !controlMemo && (zchatPreferences.getE2EOurPublicKey(peerAddress) == null || kexOwedPeers.contains(peerAddress))
         val runScope = if (owesKexFirst) processSendScope() else viewModelScope
@@ -21086,10 +24387,13 @@ class ChatViewModel(
         if (existingPendingId != null && runScope.coroutineContext[kotlinx.coroutines.Job]?.isActive == false) {
             releaseLiveSend(existingPendingId)
         }
+        if (runScope.coroutineContext[kotlinx.coroutines.Job]?.isActive == false) switchedRow?.kept()
         runScope.launch(Dispatchers.Main.immediate) {
             _sendMessageState.value = SendMessageState.Sending
             // Hoist pendingId above try so catch block can reference it for cleanup
             val pendingId = existingPendingId ?: "pending_${System.nanoTime()}"
+            // ZC-2624: the ZBOOT this fresh send's Pay quoted is this row's from now on.
+            bindUnsentZbootQuote(peerAddress, pendingId, acceptedNow)
             // ZC-1071: this screen sends the row until this run ends (released in finally below).
             LiveSenders.running(pendingId, this@ChatViewModel)
             // SR-A (C-SRA-2): the exact price this send was asked and paid for, bound to its pending id (null for every
@@ -21149,14 +24453,21 @@ class ChatViewModel(
             // ZC-1977: and a queued, retried or resumed row whose id the user hid is deleted too, stored or not (Delete hides
             // every row it takes; a queued SENDING row's Delete only hides it).
             val resumesStoredRow = existingPendingId != null && storedRowExists(pendingId, whenUnreadable = false)
+            // ZC-1987 (money-path rule 2): a fresh message's row from the moment this run shows and stores it (below, before
+            // its KEX): the same re-reads then stop its KEX and its message when the user deletes it.
+            var freshRowShown = false
+            var freshRowStored = false
             val resumedRowDeleted = {
-                existingPendingId != null &&
+                (existingPendingId != null || freshRowShown) &&
                     synchronized(retryClaimLock) {
-                        (resumesStoredRow && !storedRowExists(pendingId, whenUnreadable = true)) || rowHiddenHere(pendingId)
+                        ((resumesStoredRow || freshRowStored) && !storedRowExists(pendingId, whenUnreadable = true)) ||
+                            rowHiddenHere(pendingId)
                     }
             }
             // ZC-1976: set once this run wrote the ZBOOT allowance its message's question quoted.
             var zbootWrittenByRun = false
+            // ZC-2645: this run's take re-owned a standing allowance (under its unstored row when the row was fresh).
+            var zbootReOwnedByRun = false
             try {
                 // ZC-1977: a queued or resumed row the user deleted before this run started: nothing is written or paid.
                 if (resumedRowDeleted()) {
@@ -21169,10 +24480,10 @@ class ChatViewModel(
                 // reason (Retry is the user's tap after the decision); a fresh send hands its typed text back.
                 if (!controlMemo && zchatPreferences.isE2EKeyChanged(peerAddress)) {
                     Log.w("ZCHAT_SEND", "Message not sent: the contact's new key waits for the user — nothing paid")
-                    dropUnsentZbootQuote(peerAddress)
+                    dropUnsentZbootQuote(peerAddress, pendingId)
                     if (existingPendingId != null) {
                         keepUnsubmittedFailure(pendingId, expectedSubmitMarker, ChatSendCopy.KEY_CHANGED_VERIFY)
-                    } else if (zfile == null) {
+                    } else if (zfile == null && switchedRow == null) {
                         restoreTypedText(peerAddress, message)
                     }
                     _sendMessageState.value = SendMessageState.Error(ChatSendCopy.KEY_CHANGED_VERIFY)
@@ -21186,11 +24497,11 @@ class ChatViewModel(
                 // after its ZBOOT allowance and its row were written. A contact's key exchange that lands after this check
                 // (while this run pays our KEX) meets the backstop at the seal, whose text then says the setup went out.
                 if (!controlMemo && ownAnswerToStoredKeyUnpaid(peerAddress)) {
-                    dropUnsentZbootQuote(peerAddress)
+                    dropUnsentZbootQuote(peerAddress, pendingId)
                     val setupPaid = pendingId in rowsWithKexPaid
                     if (existingPendingId != null) {
                         keepUnsubmittedFailure(pendingId, expectedSubmitMarker, acceptFirstRefusalText(peerAddress, setupPaid))
-                    } else if (zfile == null) {
+                    } else if (zfile == null && switchedRow == null) {
                         restoreTypedText(peerAddress, message)
                     }
                     refuseAcceptFirst(peerAddress, setupPaid)
@@ -21201,11 +24512,12 @@ class ChatViewModel(
                 // Keystone account stores nothing: no owed KEX, no key, no row; a quoted ZBOOT is dropped, typed text
                 // goes back to the input (a queued row stays FAILED for Retry). Control memos meet the chokepoint.
                 if (!controlMemo && keystoneAccountSelected()) {
-                    withdrawZbootQuote(peerAddress)
-                    unsentZbootQuotes.remove(peerAddress)
+                    // ZC-2635: only this row's own allowance goes; another send's stays.
+                    withdrawRowsZbootQuote(peerAddress, pendingId)
+                    unstageUnsentZbootQuote(peerAddress, pendingId)
                     if (existingPendingId != null) {
                         keepUnsubmittedFailure(pendingId, expectedSubmitMarker)
-                    } else if (zfile == null) {
+                    } else if (zfile == null && switchedRow == null) {
                         restoreTypedText(peerAddress, message)
                     }
                     refuseClosedChat("a message in the paid path")
@@ -21221,7 +24533,7 @@ class ChatViewModel(
                     selectedAccountOrNull()?.let(GetDefaultUnifiedAddressUseCase::accountKeyOf) != queuedConfirmer
                 ) {
                     Log.w("ZCHAT_SEND", "Queued first message not sent: another account accepted its price — nothing paid")
-                    dropUnsentZbootQuote(peerAddress)
+                    dropUnsentZbootQuote(peerAddress, pendingId)
                     keepUnsubmittedFailure(pendingId, expectedSubmitMarker, ChatSendCopy.FAILED_OTHER_ACCOUNT_ACCEPTED)
                     _sendMessageState.value = SendMessageState.Error(ChatSendCopy.FAILED_OTHER_ACCOUNT_ACCEPTED)
                     processNextQueuedMessage()
@@ -21231,7 +24543,7 @@ class ChatViewModel(
                 val userAddress =
                     currentChatIdentity()
                         ?: run {
-                            if (!controlMemo) dropUnsentZbootQuote(peerAddress)
+                            if (!controlMemo) dropUnsentZbootQuote(peerAddress, pendingId)
                             throw IllegalStateException("User address not available")
                         }
                 // ZC-1946 (W-101), ZC-1958: the account that accepted this message's price (else the one that confirmed its
@@ -21249,6 +24561,23 @@ class ChatViewModel(
                 // courtesy; this one also covers a Retry, a queued message and a plan that changed while the question
                 // was open. A fresh send hands its typed text back; a queued or retried row stays FAILED with the reason.
                 val retriedAcceptedPrice = existingPendingId?.let(retriedAcceptedPrices::remove)
+                // ZC-1274 (2.5, site 2 of 2): before the owed-KEX step, the same predicate as at the tap (a queued, retried
+                // or waiting message reaches here without one). Nothing is written or paid; the text or the row stays.
+                if (!controlMemo) {
+                    val hold = bundleHold(peerAddress)
+                    if (hold != null) {
+                        val text = ChatSendCopy.bundleHoldText(hold)
+                        dropUnsentZbootQuote(peerAddress, pendingId)
+                        if (existingPendingId != null) {
+                            keepUnsubmittedFailure(pendingId, expectedSubmitMarker, text)
+                        } else if (zfile == null && switchedRow == null) {
+                            restoreTypedText(peerAddress, message)
+                        }
+                        _sendMessageState.value = SendMessageState.Error(text)
+                        processNextQueuedMessage()
+                        return@launch
+                    }
+                }
                 if (!controlMemo && messageOwesKexFirst(peerAddress)) {
                     // FC-ID (5.3a item 4): the KEX and this message are counted and sent under an own-made id.
                     planOwnConversationId(peerAddress)
@@ -21296,8 +24625,8 @@ class ChatViewModel(
                                 ),
                             )
                         }
-                        // The quoted ZBOOT is counted again when the row goes.
-                        unsentZbootQuotes.remove(peerAddress)
+                        // The quoted ZBOOT is counted again when the row goes. ZC-2624: this row's own entry only.
+                        unstageUnsentZbootQuote(peerAddress, pendingId)
                         staysInFlight = true
                         _sendMessageState.value = SendMessageState.Idle
                         processNextQueuedMessage()
@@ -21309,10 +24638,10 @@ class ChatViewModel(
                         Log.w("ZCHAT_SEND", "First message not sent (${plan.javaClass.simpleName}): nothing paid")
                         // T5b X-01: the user is told nothing was paid, so the ZBOOT allowance the Pay of this message
                         // wrote goes too; a later KEXACK or inbound ZBOOT must not pay on it.
-                        dropUnsentZbootQuote(peerAddress)
+                        dropUnsentZbootQuote(peerAddress, pendingId)
                         if (keptAsRow) {
                             keepUnsubmittedFailure(pendingId, expectedSubmitMarker, refusal)
-                        } else if (zfile == null) {
+                        } else if (zfile == null && switchedRow == null) {
                             restoreTypedText(peerAddress, message)
                         }
                         _sendMessageState.value = SendMessageState.Error(refusal)
@@ -21323,22 +24652,121 @@ class ChatViewModel(
                     // allowance when the send takes it, never above that total.
                     if (retriedAcceptedPrice != null) {
                         val quote = firstMessageQuote(peerAddress, message, amountZatoshi)
-                        if (quote.includesZboot && quote.total.value <= retriedAcceptedPrice) unsentZbootQuotes.add(peerAddress)
+                        if (quote.includesZboot && quote.total.value <= retriedAcceptedPrice) stageUnsentZbootQuote(peerAddress, pendingId)
                     }
                 }
                 // T5b X-01: from here the send has taken the message; its quoted ZBOOT is the allowance R10B-1 describes.
                 // ZC-590: and only now is that allowance written. Not saved: the message is not sent and nothing is paid,
                 // as for any refusal of the gate above (nothing is written yet: no owed mark, no key, no row, no proposal).
-                if (!controlMemo && !takeUnsentZbootQuote(peerAddress) { zbootWrittenByRun = true }) {
+                if (!controlMemo &&
+                    !takeUnsentZbootQuote(
+                        peerAddress,
+                        pendingId,
+                        rowStored = existingPendingId != null,
+                        onReOwned = { zbootReOwnedByRun = true },
+                    ) {
+                        zbootWrittenByRun = true
+                    }
+                ) {
                     Log.e("KEX", "First message not sent: its quoted ZBOOT could not be recorded")
                     if (existingPendingId != null) {
                         keepUnsubmittedFailure(pendingId, expectedSubmitMarker, ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
-                    } else if (zfile == null) {
+                    } else if (zfile == null && switchedRow == null) {
                         restoreTypedText(peerAddress, message)
                     }
                     _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
                     processNextQueuedMessage()
                     return@launch
+                }
+
+                // Add pending message immediately for smooth UX
+                // (skip if already created by the message queue)
+                // ZC-2642, ZC-2650 (money-path rule 2): a fresh message's row is on disk (commit, not apply) before its
+                // owed-KEX mark, our key and the plain owner of its ZBOOT allowance are written, so a process death at any
+                // point after Pay never leaves a mark or an allowance that a block or a chat open pays with no row.
+                if (existingPendingId == null) {
+                    var freshRowCommitted: Boolean? = null
+                    val pendingChatMessage =
+                        ChatMessage(
+                            id = pendingId,
+                            txId = null, // No tx yet for pending messages
+                            text = displayText,
+                            timestamp = Instant.now(),
+                            isOutgoing = true,
+                            peerAddress = peerAddress,
+                            isPending = true,
+                            status = MessageStatus.SENDING,
+                            fileHash = zfileHash,
+                            fileZfileContent = zfileContent,
+                            fileBlurhash = zfileBlurhash,
+                            sendAmountZatoshi = amountZatoshi,
+                        )
+                    pendingMessages.update { it + pendingChatMessage }
+
+                    // Persist pending message so it survives navigation (with its chosen amount, for Retry)
+                    val freshRow =
+                        ZchatPreferences.PendingMessageData(
+                            id = pendingId,
+                            text = message,
+                            timestampMillis = pendingChatMessage.timestamp.toEpochMilli(),
+                            peerAddress = peerAddress,
+                            sendAmountZatoshi = amountZatoshi,
+                            submitTracked = true,
+                        )
+                    // ZC-2717 (money-path rule 2): a switched row's Retry stores its new row only while the old row it
+                    // replaces still stands (on disk, not deleted by the user meanwhile), checked and stored under the
+                    // claim lock: a deleted old row stops the send, with no new row and nothing paid.
+                    val switchedRowGone =
+                        switchedRow != null &&
+                            !controlMemo &&
+                            synchronized(retryClaimLock) {
+                                if (!switchedRow.stillStanding()) {
+                                    true
+                                } else {
+                                    freshRowCommitted = commitFreshRow(freshRow)
+                                    false
+                                }
+                            }
+                    if (switchedRowGone) {
+                        Log.w("ZCHAT_SEND", "SR-B2: the switched row was deleted while its Retry held it: nothing paid")
+                        pendingMessages.update { list -> list.filterNot { it.id == pendingId } }
+                        switchedRow.kept()
+                        stopForDeletedRow(pendingId, peerAddress, zbootWrittenByRun)
+                        return@launch
+                    }
+                    if (controlMemo) {
+                        zchatPreferences.addPendingMessage(freshRow)
+                    } else if (!(freshRowCommitted ?: commitFreshRow(freshRow))) {
+                        // ZC-2642, ZC-2650: the row is not on disk, so nothing is owed for it: no mark, no key, no KEX,
+                        // no message; the allowance this run's take wrote, or re-owned for it, goes. Round 2: the message
+                        // stays in the chat FAILED with its text or ZFILE payload and amount (Retry pays once storage works).
+                        // Round 3 (money-path rule 2): the allowance goes first, on disk (commit): a FAILED row of this id
+                        // on disk would keep an allowance still standing after a death. A withdrawal the store did not
+                        // save writes no row: the message stays FAILED on this screen only. A switched row's Retry keeps
+                        // that row, still on disk, as the one copy instead.
+                        val withdrawn =
+                            !(zbootWrittenByRun || zbootReOwnedByRun) || withdrawRowsZbootQuote(peerAddress, pendingId)
+                        if (switchedRow != null) {
+                            pendingMessages.update { list -> list.filterNot { it.id == pendingId } }
+                            switchedRow.kept()
+                        } else {
+                            keepUnstoredRowFailed(freshRow, pendingChatMessage, persist = withdrawn)
+                        }
+                        _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+                        processNextQueuedMessage()
+                        return@launch
+                    }
+                    // ZC-2642 round 3: the new row is on disk; only now does the switched row it replaces go.
+                    switchedRow?.replaced()
+                    // ZC-1987: from here a delete of this row stops its send (a control memo's row is never the user's).
+                    if (!controlMemo) {
+                        freshRowShown = true
+                        freshRowStored = storedRowExists(pendingId, whenUnreadable = false)
+                        // ZC-2639: the allowance this run's take wrote now names its stored row.
+                        if ((zbootWrittenByRun || zbootReOwnedByRun) && freshRowStored) {
+                            adoptStoredZbootOwner(peerAddress, pendingId)
+                        }
+                    }
                 }
 
                 // OPEN-INBOX first contact: on a brand-new peer, send our KEX (it self-generates keys)
@@ -21348,8 +24776,8 @@ class ChatViewModel(
                 // flip E2E-encryption so this first message stays readable until the peer's KEXACK arrives.
                 // P2d (1): while a restored wallet has not read its history yet, a message to a peer we hold no key
                 // for waits: no key, no KEX, no message (it would go out unencrypted). It is kept as FAILED below.
-                // R9-2: the KEX is owed from here (a durable mark, written before our key is created) and is sent
-                // below, after the message's row is stored and before the message; a KEX still owed from an earlier
+                // R9-2: the KEX is owed from here (a durable mark, written after the message's row is stored and before
+                // our key is created) and is sent below, before the message; a KEX still owed from an earlier
                 // send goes first the same way.
                 var waitsForRestoredHistory = false
                 var kexFirst = false
@@ -21388,39 +24816,6 @@ class ChatViewModel(
                         kexFirst = true
                     }
                 }
-
-                // Add pending message immediately for smooth UX
-                // (skip if already created by the message queue)
-                if (existingPendingId == null) {
-                    val pendingChatMessage =
-                        ChatMessage(
-                            id = pendingId,
-                            txId = null, // No tx yet for pending messages
-                            text = displayText,
-                            timestamp = Instant.now(),
-                            isOutgoing = true,
-                            peerAddress = peerAddress,
-                            isPending = true,
-                            status = MessageStatus.SENDING,
-                            fileHash = zfileHash,
-                            fileZfileContent = zfileContent,
-                            fileBlurhash = zfileBlurhash,
-                            sendAmountZatoshi = amountZatoshi,
-                        )
-                    pendingMessages.update { it + pendingChatMessage }
-
-                    // Persist pending message so it survives navigation (with its chosen amount, for Retry)
-                    zchatPreferences.addPendingMessage(
-                        ZchatPreferences.PendingMessageData(
-                            id = pendingId,
-                            text = message,
-                            timestampMillis = pendingChatMessage.timestamp.toEpochMilli(),
-                            peerAddress = peerAddress,
-                            sendAmountZatoshi = amountZatoshi,
-                            submitTracked = true,
-                        )
-                    )
-                }
                 if (waitsForRestoredHistory) {
                     // Nothing was submitted: keep the row as FAILED (Retry sends it once the history is read).
                     keepUnsubmittedFailure(pendingId, expectedSubmitMarker, RESTORE_HISTORY_NOT_READ)
@@ -21453,19 +24848,41 @@ class ChatViewModel(
                             kexQuote = sendQuote?.kexLeg,
                             sendDeadline = buildDeadline,
                             rowDeleted = resumedRowDeleted,
+                            tellLastingRefusal = false,
                         )
                     // ZC-1975: deleted while its KEX was built or waited for a block: nothing paid, nothing more written.
                     if (kex is OwedKex.NotSent && kex.error is DeletedRowException) {
                         stopForDeletedRow(pendingId, peerAddress, zbootWrittenByRun)
                         return@launch
                     }
-                    if (kex is OwedKex.KeptForAnotherMode) throw UserFacingSendRefusal(ChatSendCopy.OPEN_NO_ONCHAIN_STEP)
-                    if (kex is OwedKex.KeyDecisionWaits) throw UserFacingSendRefusal(ChatSendCopy.KEY_CHANGED_VERIFY)
-                    if (kex is OwedKex.NotSent) throw kex.error
-                    // T1b-1 (C): the account changed during this send; the KEX stays owed by the one that confirmed it.
-                    if (kex is OwedKex.OtherAccount) throw IllegalStateException("The selected account changed during the send")
-                    // F8 (SPEC §4.1 b): OwedKex.Pending goes on as Done does. An earlier KEX of this key is already out (or
-                    // waits for the notice's Retry); nothing was paid for a KEX here and the owed mark stays.
+                    // ZC-1274 (2.5 "The forSend caller"): every answer decided, no else. A refusal builds nothing, pays nothing
+                    // and writes none of kexPaidFirst, rowsWithKexPaid, setOwnBootSent.
+                    when (kex) {
+                        OwedKex.Done -> Unit
+                        // An unreadable reason, or a bundle mark nothing but its row may pay: refused, for every mark.
+                        OwedKex.Busy ->
+                            throw UserFacingSendRefusal(
+                                if (existingPendingId != null) {
+                                    ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW
+                                } else {
+                                    ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED
+                                },
+                            )
+                        // F8 (SPEC §4.1 b): a classic mark's Pending goes on as Done does. An earlier KEX of this key is
+                        // already out (or waits for the notice's Retry); nothing was paid for a KEX here and the mark stays.
+                        // ZC-1274: a bundle mark's Pending is a refusal: its set still stands.
+                        OwedKex.Pending ->
+                            if (bundleMarkRow(peerAddress) != null) {
+                                throw UserFacingSendRefusal(
+                                    ChatSendCopy.bundleHoldText(bundleHold(peerAddress) ?: FirstContactHold.STILL_BEING_CHECKED),
+                                )
+                            }
+                        OwedKex.KeptForAnotherMode -> throw UserFacingSendRefusal(ChatSendCopy.OPEN_NO_ONCHAIN_STEP)
+                        OwedKex.KeyDecisionWaits -> throw UserFacingSendRefusal(ChatSendCopy.KEY_CHANGED_VERIFY)
+                        is OwedKex.NotSent -> throw kex.error
+                        // T1b-1 (C): the account changed during this send; the KEX stays owed by the one that confirmed it.
+                        OwedKex.OtherAccount -> throw IllegalStateException("The selected account changed during the send")
+                    }
                     kexPaidFirst = true
                     rowsWithKexPaid += pendingId
                     // ZC-1306: in a Tunnel chat this was the bootstrap's KEX too: a chat open does not pay another.
@@ -21973,8 +25390,9 @@ class ChatViewModel(
                     // ZBOOT left to pay, and its KEX stays owed for its Retry only (firstMessageStoppedForDecision).
                     val acceptedRow = existingPendingId?.let(::acceptedRowOf)
                     if (acceptedRow != null) {
-                        withdrawZbootQuote(peerAddress)
-                        unsentZbootQuotes.remove(peerAddress)
+                        // ZC-2635: only this row's own allowance goes; another send's stays.
+                        withdrawRowsZbootQuote(peerAddress, pendingId)
+                        unstageUnsentZbootQuote(peerAddress, pendingId)
                         zchatPreferences.getE2EOurPublicKey(peerAddress)?.let { dropHeldOwnKexPrice(peerAddress, it) }
                     }
                     val errorMessage =
@@ -22046,6 +25464,8 @@ class ChatViewModel(
                     processNextQueuedMessage()
                 }
             } finally {
+                // ZC-2642 round 3: a run that ended before its new row was stored keeps the switched row it replaces.
+                switchedRow?.kept()
                 // ZC-1276: the time limit already let this row go; a Retry's run may hold it now.
                 if (!buildDeadline.expired) {
                     // F4: the send of this row no longer runs in this process (every path, a cancellation too).
@@ -22064,6 +25484,1314 @@ class ChatViewModel(
             }
         }
     }
+
+    // ZC-1274-SENDER-BEGIN ── a first contact in ONE transaction (SPEC draft 3 with draft 3.2 for 2.5-2.7; W-196, W-200).
+    // The message, our KEX and (KZ) our ZBOOT go out as one transaction at one exact question. Its owed mark names its row
+    // (KEX_OWED_REASON_BUNDLE) and is paid by nothing: a block or a chat open only clears it once the bundle was delivered.
+    // Its ledger entries (reason BUNDLE) live and die as a set; the settle undoes the markers of a set proven not sent.
+
+    /** ZC-1274: what a Pay on the one-transaction question accepted, until the send (or the Retry) takes it. */
+    private data class AcceptedBundle(
+        val shape: String,
+        val totalZatoshi: Long,
+        // The SDK's fee of the exact quote; null when the question named the most it may cost (the funds confirm).
+        val feeZatoshi: Long?,
+        val chunkCount: Int,
+    )
+
+    /** ZC-1274 (2.5): the owed reason read three ways. */
+    private sealed interface OwedReasonRead {
+        data object None : OwedReasonRead
+
+        data class Value(
+            val reason: String,
+        ) : OwedReasonRead
+
+        data object Unreadable : OwedReasonRead
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun owedKexReasonRead(peerAddress: String): OwedReasonRead =
+        try {
+            zchatPreferences.getKexOwedReason(peerAddress)?.let { OwedReasonRead.Value(it) } ?: OwedReasonRead.None
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w("KEX", "Owed KEX reason not read: ${e.javaClass.simpleName}")
+            OwedReasonRead.Unreadable
+        }
+
+    /** ZC-1274: the row a readable bundle mark of [peerAddress] names, or null. */
+    private fun bundleMarkRow(peerAddress: String): String? =
+        (owedKexReasonRead(peerAddress) as? OwedReasonRead.Value)?.reason?.let(ZchatPreferences::bundleOwedRow)
+
+    /** ZC-1274: the contact's BUNDLE ledger entries; empty with no ledger, null when the ledger cannot be read. */
+    private fun bundleEntriesOf(peerAddress: String): List<SendAttemptEntry>? {
+        val ledger = sendAttempts?.ledger ?: return emptyList()
+        return runCatching { ledger.all() }
+            .getOrNull()
+            ?.filter { it.subject == peerAddress && it.reason == BundleAttemptPayload.REASON }
+    }
+
+    /** ZC-1274: the contact's bundle rows still on disk and not deleted; null when the store cannot be read. */
+    private fun bundleRowsOf(peerAddress: String): List<ZchatPreferences.PendingMessageData>? {
+        val rows = runCatching { zchatPreferences.getPendingMessages() }.getOrNull() ?: return null
+        return rows.filter {
+            it.peerAddress == peerAddress && it.isOutgoing && it.firstContactBundle != null && !rowIsHidden(it.id)
+        }
+    }
+
+    /** ZC-1274 (2.5): the one predicate for a second typed on-chain message to [peerAddress]. */
+    private fun bundleHold(peerAddress: String): FirstContactHold? {
+        val rows = bundleRowsOf(peerAddress) ?: return null
+        val entries = bundleEntriesOf(peerAddress) ?: return if (rows.isNotEmpty()) FirstContactHold.STILL_BEING_CHECKED else null
+        if (rows.isEmpty() && entries.isEmpty()) return null
+        val complete = runCatching { zchatPreferences.isE2EKeyExchangeComplete(peerAddress) }.getOrDefault(false)
+        return FirstContactBundle.holdFor(rows, entries, zchatPreferences.getConversationMode(peerAddress), complete)
+    }
+
+    /** ZC-1274: whether [rowId] is a stored bundle row of [peerAddress] (its own send and Retry are not held). */
+    private fun isBundleRow(
+        peerAddress: String,
+        rowId: String?,
+    ): Boolean =
+        rowId != null &&
+            runCatching {
+                zchatPreferences.getPendingMessages().any {
+                    it.id == rowId && it.peerAddress == peerAddress && it.firstContactBundle != null
+                }
+            }.getOrDefault(false)
+
+    /**
+     * ZC-1274 (2.5 answer 3, 2.6) — the history pass read our own MINED KEX to [peer] (its [payload], verified key
+     * [verifiedKey] or, when its payload names no sender of its own, verified against our own address [ourAddress]).
+     * Read again by every pass, so a later process learns it too.
+     */
+    private fun noteOwnMinedKex(
+        peer: String?,
+        payload: String?,
+        verifiedKey: String?,
+        ourAddress: String,
+        minedAt: Long?,
+        passGeneration: Long,
+    ) {
+        if (peer == null || payload == null || minedAt == null) return
+        val key = verifiedKey ?: E2EEncryption.parseKEXPayloadFull(payload, ourAddress)?.publicKey ?: return
+        // ZC-2302 item 8: a pass of another wallet notes nothing into this wallet's maps.
+        synchronized(ZchatPreferences.walletScopeLock) {
+            if (bundleMapsWallet() != passGeneration) return
+            minedOwnKexKeys.computeIfAbsent(peer) { java.util.concurrent.ConcurrentHashMap() }[key] = minedAt
+        }
+    }
+
+    /**
+     * ZC-2316 (W-205) — a Cancel on a first-contact question: no automatic key exchange for [peerAddress] until the user's
+     * send or Pay. Held in this process and stored for the contact (wallet-scoped, beside the other handshake markers).
+     * A store that refuses the write keeps the hold in this process (fail closed: nothing is paid automatically).
+     */
+    private fun holdFirstContact(peerAddress: String): Boolean = holdFirstContactOf(zchatPreferences, peerAddress)
+
+    /**
+     * ZC-2580 (W-205) — [holdFirstContact] for the chat's first-contact question. A hold the store refused holds in this
+     * process only: after a restart a chat open or a block would pay the automatic key exchange the user put off. The
+     * setup is then withdrawn on disk instead ([withdrawAutomaticSetup]: nothing automatic is paid for this contact until
+     * the user's next send, as for a deleted first message). At the question's opening ([atCancel] false) a withdraw that
+     * is stored lets the question open; when neither is stored the question is not asked. At its Cancel the user is told
+     * either way. The notice is [ChatSendCopy.STORAGE_PAUSED_PAID_STEP]. @return true when the notice is on screen.
+     */
+    private fun firstContactHoldRefused(
+        peerAddress: String,
+        atCancel: Boolean,
+    ): Boolean {
+        if (holdFirstContact(peerAddress)) return false
+        val withdrawn = withdrawAutomaticSetup(peerAddress)
+        if (!withdrawn) Log.w("KEX", "first-contact hold and the withdrawn setup both refused: held in this process only")
+        if (withdrawn && !atCancel) return false
+        _sendMessageState.value = SendMessageState.Error(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+        return true
+    }
+
+    /**
+     * ZC-2316 — the user's send or Pay ends [holdFirstContact]. A stored hold whose clear is refused stays (the automatic
+     * key exchange stays held; the user's own sends pay their quoted legs without it).
+     */
+    private fun endFirstContactHold(peerAddress: String) = endFirstContactHoldOf(zchatPreferences, peerAddress)
+
+    /** ZC-2350 — [endKnownFirstContactHoldOf]: ends a hold this process holds; reads nothing of the store otherwise. */
+    private fun endKnownFirstContactHold(peerAddress: String) = endKnownFirstContactHoldOf(zchatPreferences, peerAddress)
+
+    /**
+     * ZC-2316 — whether [holdFirstContact] holds [peerAddress] in this process or on disk (absent key: no hold; an
+     * unreadable one holds).
+     */
+    private fun firstContactHeld(peerAddress: String): Boolean {
+        dropBundleMapsOfAnotherWallet()
+        // ZC-2347 (Fable's note): a stored hold that cannot be read holds (fail closed: nothing is paid automatically).
+        val heldHere = peerAddress in declinedFirstContacts
+        val stored = if (heldHere) null else runCatching { zchatPreferences.isFirstContactDeclined(peerAddress) }.getOrNull()
+        // ZC-2350: a stored hold read here is held in this process too, so a later Pay or message ends it.
+        if (stored == true) {
+            runCatching { bundleMapsWallet() }
+            declinedFirstContacts.add(peerAddress)
+        }
+        val held = heldHere || stored != false
+        // ZC-2350 (W-212): once the key exchange is complete the hold has nothing left to hold, and it is removed.
+        if (held && runCatching { zchatPreferences.isE2EKeyExchangeComplete(peerAddress) }.getOrDefault(false)) {
+            endFirstContactHold(peerAddress)
+            return false
+        }
+        return held
+    }
+
+    /** ZC-1274: the height at which this process read our own mined KEX of [key] to [peerAddress], or null. */
+    private fun minedOwnKexHeight(
+        peerAddress: String,
+        key: String?,
+    ): Long? {
+        dropBundleMapsOfAnotherWallet()
+        return key?.let { minedOwnKexKeys[peerAddress]?.get(it) }
+    }
+
+    /**
+     * ZC-2302 item 8 (SPEC draft 3.2 2.6 "States": wallet change, gone) — the process-wide bundle maps (accepted first
+     * contacts, confirmed bundle Retries, our mined own KEX keys, the last mined ZBOOT identities, the cancelled first
+     * contacts) belong to the wallet whose stores were live when they were written. When the wallet-scope generation
+     * moved they are emptied before anything reads or writes them, under the lock the generation moves under (the
+     * innermost lock: nothing else is taken inside). @return the generation now live.
+     */
+    private fun bundleMapsWallet(): Long = bundleMapsWalletOf(zchatPreferences)
+
+    /**
+     * ZC-2302 item 8: [bundleMapsWallet] for a read or a take. With every map empty there is nothing another wallet could
+     * have left (each write records its generation first), so nothing is read; a generation that cannot be read leaves
+     * the maps as they are.
+     */
+    private fun dropBundleMapsOfAnotherWallet() {
+        if (acceptedBundles.isEmpty() &&
+            confirmedBundleRetries.isEmpty() &&
+            minedOwnKexKeys.isEmpty() &&
+            lastZbootMined.isEmpty() &&
+            declinedFirstContacts.isEmpty()
+        ) {
+            return
+        }
+        runCatching { bundleMapsWallet() }
+    }
+
+    /**
+     * ZC-1274 (2.2) — a bundle mark the next first message may take over: the mark names [rowId], or names a row that is
+     * gone or deleted and no entry of that row's set stands.
+     */
+    private fun bundleMarkAdoptable(
+        peerAddress: String,
+        rowId: String?,
+    ): Boolean {
+        val named = bundleMarkRow(peerAddress) ?: return false
+        if (named == rowId) return true
+        val gone = !storedRowExists(named, whenUnreadable = false) || rowIsHidden(named)
+        val standing = bundleEntriesOf(peerAddress)?.let { FirstContactBundle.entriesOf(it, named) } ?: return false
+        return gone && standing.isEmpty()
+    }
+
+    /**
+     * ZC-1274 (2.2) — the shape a first message of [message] to [peerAddress] goes out as in one transaction ("K" or
+     * "KZ"), or null (the classic path, or a refusal of its own). Read before anything is written and again under the
+     * claims; [rowId] is the bundle row whose own mark and settled set do not count against it.
+     */
+    @Suppress("CyclomaticComplexMethod", "TooGenericExceptionCaught", "ReturnCount")
+    private suspend fun bundleShapeFor(
+        peerAddress: String,
+        message: String,
+        amountZatoshi: Long,
+        rowId: String?,
+    ): String? {
+        val ledger = sendAttempts?.ledger ?: return null
+        return try {
+            val entries = ledger.all()
+            val ourKey = zchatPreferences.getE2EOurPublicKey(peerAddress)
+            val ownSettled =
+                rowId
+                    ?.let { id ->
+                        FirstContactBundle.entriesOf(entries, id).filter {
+                            it.state == SendAttemptState.NOT_SENT && BundleAttemptPayload.of(it)?.settled == true
+                        }
+                    }.orEmpty()
+            val kexStands =
+                entries.any { it.kind == SendAttemptKind.KEX && it.subject == peerAddress && ownSettled.none { own -> own.key == it.key } }
+            val zbootDue = zchatPreferences.getPeerNostrPubkey(peerAddress) == null || !NostrChatBridge.isOutboundReady()
+            val mode = zchatPreferences.getConversationMode(peerAddress)
+            if (planOwnConversationId(peerAddress) == null || !isFirstMessageTo(peerAddress)) return null
+            val facts =
+                FirstContactBundle.Facts(
+                    plainTypedText =
+                        amountZatoshi == DEFAULT_MESSAGE_AMOUNT &&
+                            !isHandshakeControlMemo(message) &&
+                            !co.electriccoin.zcash.ui.screen.chat.model.ZFILEMessage
+                                .isFileMessage(message) &&
+                            !ZATTMessage.isZatt(message) &&
+                            message.firstOrNull() != replyRefSentinel,
+                    paidMode = mode == ConversationMode.VAULT || mode == ConversationMode.TUNNEL,
+                    mainnetUnified = peerAddress.startsWith("u1"),
+                    keystone = keystoneAccountSelected(),
+                    ownAddress =
+                        zchatPreferences.isSelfAddress(peerAddress) || createChunkedMessageProposal.refusesAsOwnAddress(peerAddress),
+                    keyChangeWaiting = zchatPreferences.isE2EKeyChanged(peerAddress),
+                    historyRead = !seedKeyProvider.isKeyCreationWaitingForHistory(peerAddress),
+                    responder =
+                        zchatPreferences.getE2EPeerPublicKey(peerAddress) != null ||
+                            zchatPreferences.getReceivedKexPubkey(peerAddress) != null,
+                    kexEntryStands = kexStands,
+                    storedOwnKexTxid = zchatPreferences.getE2EKexTxId(peerAddress) != null,
+                    ownBootSent = zchatPreferences.isOwnBootSent(peerAddress),
+                    kexPaidRecord = ourKey != null && owedKexWasSubmitted(peerAddress, ourKey),
+                    classicInProgress =
+                        quotedChatSetup(peerAddress) != null ||
+                            zchatPreferences.isZbootQuoted(peerAddress) ||
+                            (zchatPreferences.isKexOwed(peerAddress) && !bundleMarkAdoptable(peerAddress, rowId)),
+                    zbootDue = zbootDue,
+                    relayIdentityDerivable = !zbootDue || deriveOurNostrIdentity() != null,
+                )
+            FirstContactBundle.plan(facts)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w("ZCHAT_SEND", "ZC-1274: a one-transaction first contact was not planned (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    /**
+     * ZC-1274 (2.7) — the SDK's exact price of the one transaction: [messageMemos] message memos and the shape's setup
+     * memos to [peerAddress]. Null when it cannot be priced, needs Orchard inputs or more than one transaction, or keeps
+     * a contact output or a change outside Ironwood (the classic question then).
+     */
+    private suspend fun priceBundle(
+        peerAddress: String,
+        messageMemos: Int,
+        shape: String,
+        amountZatoshi: Long,
+    ): Pair<FeeProbe.Built, Long>? = priceBundleWith(createChunkedMessageProposal, peerAddress, messageMemos, shape, amountZatoshi)
+
+    /**
+     * ZC-1274 (2.5 answers 1-4 for a `bundle` mark): never pays. Delivered (the exchange is complete, or our mined KEX of
+     * this key was read, or the set is mined): the mark is cleared, Done. Otherwise an entry of the set that stands
+     * answers Pending and anything else Busy; the mark stays. Answer 3 is asked before answer 2: both pay nothing, and a
+     * KEX of this key on the chain proves the mark delivered whatever the set's own txid still waits for.
+     */
+    private fun bundleMarkAnswer(peerAddress: String): OwedKex {
+        val ourKey = zchatPreferences.getE2EOurPublicKey(peerAddress)
+        val set = bundleEntriesOf(peerAddress) ?: return OwedKex.Busy
+        val delivered =
+            runCatching { zchatPreferences.isE2EKeyExchangeComplete(peerAddress) }.getOrDefault(false) ||
+                minedOwnKexHeight(peerAddress, ourKey) != null ||
+                set.any { it.kind == SendAttemptKind.KEX && it.identity == ourKey && it.state == SendAttemptState.MINED }
+        if (delivered) {
+            if (!zchatPreferences.setKexOwed(peerAddress, false)) {
+                Log.w("KEX", "A delivered bundle's owed mark was not cleared (again later)")
+            }
+            runCatching { zchatPreferences.setKexOwedReason(peerAddress, null) }
+            kexOwedPeers.remove(peerAddress)
+            return OwedKex.Done
+        }
+        return if (set.any { it.state == SendAttemptState.LIVE || it.state == SendAttemptState.NOT_SENT }) OwedKex.Pending else OwedKex.Busy
+    }
+
+    /** ZC-1274: [identity]'s paid record of [slot], stamped at [stamp] (the bundle set's stamp time). */
+    private fun writePaidRecord(
+        slot: String,
+        identity: String,
+        stamp: Long,
+    ): Boolean = zchatPreferences.setHandshakePaidRecord(slot, HandshakePaidRecord.encode(identity, stamp))
+
+    /** ZC-1274: withdraws [slot]'s paid record only when it is the one [writePaidRecord] wrote at [stamp]. */
+    private fun withdrawPaidRecord(
+        slot: String,
+        identity: String,
+        stamp: Long,
+    ) {
+        if (HandshakePaidRecord.isRecord(zchatPreferences.getHandshakePaidRecord(slot), identity, stamp)) {
+            zchatPreferences.setHandshakePaidRecord(slot, null)
+        }
+    }
+
+    /** ZC-1274: the one-shot release of a bundle send's claims (the build's finally and the deadline both call it). */
+    private inner class BundleClaims(
+        private val peerAddress: String,
+    ) {
+        private val released =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        var lock: Mutex? = null
+        var zboot = false
+
+        fun release() {
+            if (!released.compareAndSet(false, true)) return
+            if (zboot) nostrBootInFlight.remove(peerAddress)
+            // ZC-2302 item 4: by its owner token only, so a release never frees the lock a newer holder took.
+            lock?.let { if (it.holdsLock(this)) runCatching { it.unlock(this) } }
+        }
+    }
+
+    /**
+     * ZC-1274 (2.5) — the send of a first contact in one transaction: a fresh send ([accepted] from its Pay), a confirmed
+     * Retry ([accepted] from its question) or a waiting row resumed by a block ([accepted] null; its row holds the most it
+     * may cost). Runs on the process-wide send scope under a build deadline, with `owedKexLocks[peer]` and, for KZ, the
+     * ZBOOT in-flight claim held from before the mark until the submit ended. Order of writes: the mark, the key pair,
+     * the memos and the proposal; in onSubmitStarting the set (LIVE, one commit), the row's submit record, the markers and
+     * paid records (a refused write throws: the markers are withdrawn, then the set discarded, and nothing reaches the
+     * SDK); in onTransactionsStored the set's ids, then the row's.
+     */
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "TooGenericExceptionCaught", "ReturnCount", "LongParameterList")
+    private fun launchBundleSend(
+        peerAddress: String,
+        message: String,
+        amountZatoshi: Long,
+        existingPendingId: String?,
+        expectedSubmitMarker: Long?,
+        accepted: AcceptedBundle?,
+        acceptedFirst: AcceptedFirstMessage?,
+    ) {
+        processSendScope().launch(Dispatchers.Main.immediate) {
+            _sendMessageState.value = SendMessageState.Sending
+            val pendingId = existingPendingId ?: "pending_${System.nanoTime()}"
+            LiveSenders.running(pendingId, this@ChatViewModel)
+            val deadline = SendBuildDeadline()
+            val claims = BundleClaims(peerAddress)
+            var staysInFlight = false
+            var rowWritten = existingPendingId != null
+            var submitMark: SubmitMarker? = null
+            var stampRefused = false
+            var withdraw: (suspend () -> Unit)? = null
+            val flights = mutableListOf<String>()
+            var limit: Job? = null
+
+            fun refuse(reason: String) {
+                // ZC-2348: the limit settled the row already; this run no longer owns it.
+                if (deadline.expired) return
+                if (rowWritten) {
+                    keepUnsubmittedFailure(pendingId, expectedSubmitMarker, reason)
+                } else {
+                    restoreTypedText(peerAddress, message)
+                }
+                _sendMessageState.value = SendMessageState.Error(reason)
+            }
+            try {
+                if (keystoneAccountSelected()) {
+                    if (rowWritten) keepUnsubmittedFailure(pendingId, expectedSubmitMarker) else restoreTypedText(peerAddress, message)
+                    refuseClosedChat("a first contact in one transaction")
+                    return@launch
+                }
+                if (zchatPreferences.isE2EKeyChanged(peerAddress)) {
+                    refuse(ChatSendCopy.KEY_CHANGED_VERIFY)
+                    return@launch
+                }
+                if (existingPendingId != null && rowIsHidden(pendingId)) {
+                    stopForDeletedRow(pendingId, peerAddress, zbootWrittenByRun = false)
+                    return@launch
+                }
+                val userAddress = currentChatIdentity() ?: throw IllegalStateException("User address not available")
+                // The claims, before the mark: a block or a chat open finds the contact busy from here on.
+                val lock = owedKexLocks.computeIfAbsent(peerAddress) { Mutex() }
+                lock.lock(claims)
+                claims.lock = lock
+                limit =
+                    startBuildLimit(deadline) {
+                        settleStalledBuild(pendingId, expectedSubmitMarker)
+                        claims.release()
+                    }
+                val storedRow = existingPendingId?.let { id -> zchatPreferences.getPendingMessages().firstOrNull { it.id == id } }
+                // The eligibility facts again, under the claims. A plan another than the one asked stops for the user.
+                val shape = bundleShapeFor(peerAddress, message, amountZatoshi, pendingId)
+                // ZC-2348: a run woken past its limit (which released its claims and settled the row) takes no claim, row
+                // or mark again; the catch below returns for an expired run.
+                if (deadline.expired) throw SendBuildExpiredException()
+                val wanted = accepted?.shape ?: storedRow?.firstContactBundle
+                if (shape == null || shape != wanted) {
+                    stopBundleRowForDecision(peerAddress, pendingId, rowWritten, expectedSubmitMarker, message)
+                    return@launch
+                }
+                if (shape == FirstContactBundle.SHAPE_KZ) {
+                    if (!nostrBootInFlight.add(peerAddress)) {
+                        refuse(
+                            if (rowWritten) ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW else ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED,
+                        )
+                        return@launch
+                    }
+                    claims.zboot = true
+                }
+                val messageMemos = onChainMemoCount(peerAddress, message)
+                val plan = checkFirstMessagePlan(peerAddress, messageMemos, amountZatoshi)
+                if (deadline.expired) throw SendBuildExpiredException()
+                if (plan is FirstMessagePlan.WaitForFunds) {
+                    // ZC-1271 for a bundle: a Pay that may wait saves its row (with its plan and the most it may cost);
+                    // a block sends it from the row (resumeFundsWaitRows). Nothing else is written.
+                    if (existingPendingId == null &&
+                        acceptedFirst != null &&
+                        acceptedFirst.waits &&
+                        acceptedFirst.accountKey != null &&
+                        accepted != null
+                    ) {
+                        val shown =
+                            ChatMessage(
+                                id = pendingId,
+                                txId = null,
+                                text = message,
+                                timestamp = Instant.now(),
+                                isOutgoing = true,
+                                peerAddress = peerAddress,
+                                isPending = true,
+                                status = MessageStatus.SENDING,
+                                sendAmountZatoshi = amountZatoshi,
+                                waitsForFunds = true,
+                            )
+                        pendingMessages.update { it + shown }
+                        zchatPreferences.addPendingMessage(
+                            ZchatPreferences.PendingMessageData(
+                                id = pendingId,
+                                text = message,
+                                timestampMillis = shown.timestamp.toEpochMilli(),
+                                peerAddress = peerAddress,
+                                status = MessageStatus.SENDING.name,
+                                sendAmountZatoshi = amountZatoshi,
+                                submitTracked = true,
+                                acceptedPriceZatoshi = accepted.totalZatoshi,
+                                acceptedAccountKey = acceptedFirst.accountKey,
+                                acceptedMode = acceptedFirst.mode,
+                                firstContactBundle = shape,
+                            ),
+                        )
+                        staysInFlight = true
+                        _sendMessageState.value = SendMessageState.Idle
+                        return@launch
+                    }
+                    if (storedRow?.waitsForFunds() == true) {
+                        staysInFlight = true
+                        _sendMessageState.value = SendMessageState.Idle
+                        return@launch
+                    }
+                }
+                if (plan !is FirstMessagePlan.Fundable) {
+                    refuse(firstMessagePlanRefusal(plan, row = rowWritten))
+                    return@launch
+                }
+                // The row (a fresh send's, shown and stored now), carrying its plan.
+                if (existingPendingId == null) {
+                    val shown =
+                        ChatMessage(
+                            id = pendingId,
+                            txId = null,
+                            text = message,
+                            timestamp = Instant.now(),
+                            isOutgoing = true,
+                            peerAddress = peerAddress,
+                            isPending = true,
+                            status = MessageStatus.SENDING,
+                            sendAmountZatoshi = amountZatoshi,
+                        )
+                    pendingMessages.update { it + shown }
+                    zchatPreferences.addPendingMessage(
+                        ZchatPreferences.PendingMessageData(
+                            id = pendingId,
+                            text = message,
+                            timestampMillis = shown.timestamp.toEpochMilli(),
+                            peerAddress = peerAddress,
+                            sendAmountZatoshi = amountZatoshi,
+                            submitTracked = true,
+                            firstContactBundle = shape,
+                        ),
+                    )
+                    rowWritten = true
+                } else if (storedRow != null && storedRow.firstContactBundle != shape) {
+                    zchatPreferences.commitPendingMessage(storedRow.copy(firstContactBundle = shape))
+                }
+                // 1. The mark and its account: the reason first, so a mark never stands without the row it names.
+                selectedAccountOrNull()?.let { account ->
+                    if (!zchatPreferences.setKexOwedAccount(peerAddress, GetDefaultUnifiedAddressUseCase.accountKeyOf(account))) {
+                        Log.w("KEX", "The owed-KEX account of a bundle was not saved")
+                    }
+                }
+                if (!zchatPreferences.setKexOwedReason(peerAddress, ZchatPreferences.bundleOwedReason(pendingId))) {
+                    refuse(ChatSendCopy.STORAGE_PAUSED_PAID_STEP)
+                    return@launch
+                }
+                if (!zchatPreferences.setKexOwed(peerAddress, true)) Log.w("KEX", "The owed-KEX mark of a bundle was not saved")
+                kexOwedPeers.add(peerAddress)
+                // 2. The key pair.
+                val storedPublic = zchatPreferences.getE2EOurPublicKey(peerAddress)
+                val storedPrivate = zchatPreferences.getE2EPrivateKey(peerAddress)
+                val keys =
+                    if (storedPublic != null && storedPrivate != null) {
+                        storedPublic to storedPrivate
+                    } else {
+                        dropUnaskedKeyBeforeOwnStart(peerAddress)
+                        seedKeyProvider.getOrCreateKeyPairForSend(peerAddress)?.let { it.publicKey to it.privateKey }
+                    }
+                if (keys == null) {
+                    refuse(RESTORE_HISTORY_NOT_READ)
+                    return@launch
+                }
+                val ourPublic: String = keys.first
+                val ourPrivate: String = keys.second
+                // 3. The memos (today's, byte for byte) and the proposal: the message is the INIT (the plan read that it is
+                // due), all of it under the id this phone made for the contact (FC-ID), as our KEX is.
+                val convId = convIdMutex.withLock { zchatPreferences.ownConversationId(peerAddress) }
+                if (convId == null) {
+                    refuse(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW)
+                    return@launch
+                }
+                val kexMemo = buildKexMemo(peerAddress, userAddress, ourPublic, ourPrivate)
+                if (kexMemo == null) {
+                    refuse(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW)
+                    return@launch
+                }
+                val identity = if (shape == FirstContactBundle.SHAPE_KZ) deriveOurNostrIdentity() else null
+                if (shape == FirstContactBundle.SHAPE_KZ && identity == null) {
+                    refuse(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW)
+                    return@launch
+                }
+                val zbootMemo =
+                    identity?.let {
+                        zbootMemoFor(convId, ourPrivate, it.publicKey, it.relay, zchatPreferences.getNostrRotationIndex().toLong())
+                    }
+                val setupMemos = listOfNotNull(kexMemo, zbootMemo)
+                val initMemos = ZMSGProtocol.createChunkedV4InitMessages(convId, userAddress, message)
+                if (!FirstContactBundle.mayShareOneTransaction(initMemos + setupMemos)) {
+                    refuse(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW)
+                    return@launch
+                }
+                val chunkCount = initMemos.size + setupMemos.size
+                if (accepted != null && accepted.chunkCount != chunkCount) throw SendQuoteChangedException()
+                val sendQuote =
+                    accepted?.feeZatoshi?.let { fee ->
+                        ChatSendQuote(
+                            recipient = peerAddress,
+                            chunkCount = chunkCount,
+                            amountPerOutput = Zatoshi(amountZatoshi),
+                            total = Zatoshi(accepted.totalZatoshi),
+                            fee = Zatoshi(fee),
+                        )
+                    }
+                val ceiling =
+                    if (sendQuote == null) {
+                        (accepted?.totalZatoshi ?: storedRow?.acceptedPriceZatoshi)?.let { KexAnswerPrice(Zatoshi(it)) }
+                    } else {
+                        null
+                    }
+                if (sendQuote == null && ceiling == null) {
+                    refuse(ChatSendCopy.PRICE_QUOTE_UNAVAILABLE)
+                    return@launch
+                }
+                val environment = sendAttempts ?: throw IllegalStateException("No send-attempt ledger: no bundle")
+                val ledger = environment.ledger
+                val ownSet = FirstContactBundle.entriesOf(ledger.all().filter { it.subject == peerAddress }, pendingId)
+                if (ownSet.any { it.state != SendAttemptState.NOT_SENT || BundleAttemptPayload.of(it)?.settled != true }) {
+                    refuse(ChatSendCopy.bundleHoldText(FirstContactHold.STILL_BEING_CHECKED))
+                    return@launch
+                }
+                val seen = ownSet.firstOrNull()?.startedAtMillis
+                val stamp = nextSubmitMarker()
+                val payload = BundleAttemptPayload(pendingId, stamp, shape).encode()
+                val kexTag =
+                    SendAttemptTag(
+                        SendAttemptKind.KEX,
+                        peerAddress,
+                        ourPublic,
+                        reason = BundleAttemptPayload.REASON,
+                        payload = payload,
+                    )
+                val zbootTag =
+                    identity?.let {
+                        SendAttemptTag(
+                            SendAttemptKind.ZBOOT,
+                            peerAddress,
+                            it.publicKey,
+                            reason = BundleAttemptPayload.REASON,
+                            payload = payload,
+                        )
+                    }
+                // A Retry re-planned from KZ to K takes the old ZBOOT entry in the commit that begins the new attempt.
+                val alsoDelete = ownSet.firstOrNull { it.kind == SendAttemptKind.ZBOOT && it.key != zbootTag?.key }?.key
+                var begun: List<SendAttemptClaim> = emptyList()
+                val rowForRecord =
+                    (zchatPreferences.getPendingMessages().firstOrNull { it.id == pendingId } ?: throw RetryClaimLostException())
+                        .copy(submitStartedAtMillis = expectedSubmitMarker)
+                val kexSlot = HandshakePaidRecord.slot(AutomaticSetupKind.KEX, peerAddress)
+                val zbootSlot = HandshakePaidRecord.slot(AutomaticSetupKind.ZBOOT, peerAddress)
+                val writtenMarkers = mutableListOf<() -> Unit>()
+                val undoStamp: suspend () -> Unit = {
+                    // Markers first, newest first; then the set (each entry LIVE, with no id).
+                    writtenMarkers.asReversed().forEach { undo -> runCatching { undo() } }
+                    writtenMarkers.clear()
+                    for (claim in begun) runCatching { ledger.discard(claim.key, claim.startedAt) }
+                }
+                withdraw = undoStamp
+                val outcome =
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        val submitted =
+                            kotlinx.coroutines.withContext(
+                                Dispatchers.Default +
+                                    co.electriccoin.zcash.ui.screen.chat.usecase
+                                        .FirstContactSetupMemos(setupMemos),
+                            ) {
+                                createChunkedMessageProposal(
+                                    destinationAddress = peerAddress,
+                                    senderAddress = userAddress,
+                                    message = message,
+                                    isFirstMessage = true,
+                                    amountPerOutput = Zatoshi(amountZatoshi),
+                                    directSubmit = true,
+                                    skipNavigation = true,
+                                    conversationId = convId,
+                                    sendQuote = sendQuote,
+                                    kexAnswerPrice = ceiling,
+                                    onSubmitStarting = {
+                                        if (rowHiddenHere(pendingId) || !storedRowExists(pendingId, whenUnreadable = true)) {
+                                            throw DeletedRowException()
+                                        }
+                                        if (openNeverSpends(peerAddress)) throw UserFacingSendRefusal(ChatSendCopy.OPEN_NO_ONCHAIN_STEP)
+                                        if (!deadline.claimSubmit()) throw SendBuildExpiredException()
+                                        val height = knownChainTip()
+                                        val accountHash = environment.accountHash()
+                                        // 4.1 the set, LIVE, in one commit.
+                                        begun =
+                                            if (zbootTag != null) {
+                                                ledger.beginPair(kexTag, zbootTag, stamp, height, SendAttemptProcess.ID, accountHash, seen)
+                                            } else {
+                                                val claim =
+                                                    ledger.begin(
+                                                        kexTag,
+                                                        stamp,
+                                                        height,
+                                                        SendAttemptProcess.ID,
+                                                        accountHash,
+                                                        seen,
+                                                        alsoDelete,
+                                                    )
+                                                listOf(claim)
+                                            }
+                                        begun.forEach {
+                                            SendAttemptProcess.enter(it.flightId)
+                                            flights += it.flightId
+                                        }
+                                        try {
+                                            // 4.2 the row's submit record.
+                                            submitMark = recordSubmitStarted(rowForRecord)
+
+                                            // 4.3 the markers and paid records of the shape, each confirmed.
+                                            fun mark(
+                                                write: () -> Boolean,
+                                                undo: () -> Unit,
+                                            ) {
+                                                writtenMarkers += undo
+                                                if (!write()) {
+                                                    throw LedgerWriteFailedException("ZC-1274: a marker of the bundle was not written")
+                                                }
+                                            }
+                                            mark({ zchatPreferences.setOwnBootSent(peerAddress, true) }) {
+                                                zchatPreferences.setOwnBootSent(peerAddress, false)
+                                            }
+                                            mark({ writePaidRecord(kexSlot, ourPublic, stamp) }) {
+                                                withdrawPaidRecord(kexSlot, ourPublic, stamp)
+                                            }
+                                            if (identity != null) {
+                                                mark({ writePaidRecord(zbootSlot, identity.publicKey, stamp) }) {
+                                                    withdrawPaidRecord(zbootSlot, identity.publicKey, stamp)
+                                                }
+                                                mark({ zchatPreferences.setSentNostrBootPubkey(peerAddress, identity.publicKey) }) {
+                                                    if (zchatPreferences.getSentNostrBootPubkey(peerAddress) == identity.publicKey) {
+                                                        zchatPreferences.setSentNostrBootPubkey(peerAddress, null)
+                                                    }
+                                                }
+                                            }
+                                            // R2-6 (c): the INIT may go out from here; never send it again.
+                                            zchatPreferences.markConversationInitSubmitted(peerAddress, convId)
+                                        } catch (e: Exception) {
+                                            if (e is kotlinx.coroutines.CancellationException) throw e
+                                            stampRefused = true
+                                            undoStamp()
+                                            throw e
+                                        }
+                                    },
+                                    onTransactionsStored = { stored ->
+                                        val ids = stored.map { it.txId }
+                                        val expiries = stored.mapNotNull { s -> s.expiryHeight?.let { s.txId to it } }.toMap()
+                                        // 5. the set's ids in one commit, then the row's.
+                                        if (begun.size == 2) {
+                                            ledger.recordStoredPair(begun[0], begun[1], ids, expiries)
+                                        } else {
+                                            ledger.recordStored(begun.single(), ids, expiries)
+                                        }
+                                        recordStoredTransactions(pendingId, submitMark, stored)
+                                    },
+                                )
+                            }
+                        recordSubmittedTransactions(pendingId, submitMark, submitted)
+                        submitted
+                    }
+                limit.cancel()
+                begun.forEach { runCatching { ledger.finish(it) } }
+                if (deadline.expired) return@launch
+                addressCache.addConversationPartner(peerAddress)
+                noteFirstZcashOnlyMessage(peerAddress, message)
+                _sendMessageState.value = submittedSendState(outcome, sent = ChatSendCopy.MESSAGE_SENT, unconfirmed = MESSAGE_UNCONFIRMED)
+            } catch (e: Exception) {
+                limit?.cancel()
+                if (deadline.expired) return@launch
+                // A kill: nothing more is written (the finally below touches memory only).
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is RetryClaimLostException) {
+                    _sendMessageState.value = SendMessageState.Error(RETRY_ALREADY_CLAIMED)
+                    return@launch
+                }
+                val mark = submitMark
+                val possiblySent = mark?.takeUnless { stampRefused || memoFailureProvesNothingSent(e, submitStarted = true) }
+                if (possiblySent != null) {
+                    Log.w("ZCHAT_SEND", "A first contact in one transaction failed after its submit started; kept as possibly sent")
+                    val row =
+                        runCatching { zchatPreferences.getPendingMessages().firstOrNull { it.id == pendingId } }.getOrNull()
+                            ?: ZchatPreferences.PendingMessageData(
+                                id = pendingId,
+                                text = message,
+                                timestampMillis = System.currentTimeMillis(),
+                                peerAddress = peerAddress,
+                                sendAmountZatoshi = amountZatoshi,
+                                submitTracked = true,
+                                firstContactBundle = accepted?.shape,
+                            )
+                    keepPossiblySentFailure(row, possiblySent, e)
+                    _sendMessageState.value = SendMessageState.Error(SubmitAttemptProof.MAY_HAVE_BEEN_SENT)
+                    return@launch
+                }
+                // Nothing reached the SDK: a stamp that stood is withdrawn (a refused one already was).
+                if (mark != null && !stampRefused) runCatching { withdraw?.invoke() }
+                if (e is DeletedRowException) {
+                    stopForDeletedRow(pendingId, peerAddress, zbootWrittenByRun = false)
+                    return@launch
+                }
+                val reason =
+                    if (e is UserFacingSendRefusal) {
+                        e.message ?: ChatSendCopy.MESSAGE_FAILED
+                    } else {
+                        e.toZchatUserMessage(ChatSendCopy.MESSAGE_FAILED)
+                    }
+                Log.w("ZCHAT_SEND", "A first contact in one transaction was not sent (${e.javaClass.simpleName}): nothing paid")
+                if (rowWritten) {
+                    keepUnsubmittedFailure(pendingId, mark?.startedAtMillis ?: expectedSubmitMarker, reason)
+                } else {
+                    restoreTypedText(peerAddress, message)
+                }
+                _sendMessageState.value = SendMessageState.Error(reason)
+            } finally {
+                // ZC-2306: every way out of this run ends its build limit (an early return, the funds wait, a refusal,
+                // a changed plan); a limit left armed would settle the row later, whoever owns it by then.
+                limit?.cancel()
+                claims.release()
+                flights.forEach(SendAttemptProcess::leave)
+                if (!deadline.expired) {
+                    SendAttemptProcess.leave(pendingId)
+                    // ZC-1071: nor in this screen (a row parked for its funds is sent again by a block, from the row).
+                    releaseLiveSend(pendingId)
+                    if (!staysInFlight) liveSendTotals[pendingId]?.let { finishLiveSendTotal(pendingId, it) }
+                }
+            }
+        }
+    }
+
+    /**
+     * ZC-1274 (2.2 "A row whose plan changed") — the plan of this first contact is not the one asked (the contact's relay
+     * key became known, the mode or the funds changed): it stops for the user's decision, pays nothing and says so. The
+     * row is no bundle row any more (its next Retry asks its price from scratch) and its own mark is withdrawn.
+     */
+    private fun stopBundleRowForDecision(
+        peerAddress: String,
+        rowId: String,
+        rowWritten: Boolean,
+        expectedSubmitMarker: Long?,
+        message: String,
+    ) {
+        Log.w("ZCHAT_SEND", "A first contact in one transaction changed its plan before it went out: nothing paid")
+        if (!rowWritten) {
+            restoreTypedText(peerAddress, message)
+            _sendMessageState.value = SendMessageState.Error(CreateChunkedMessageProposalUseCase.SEND_QUOTE_CHANGED_MESSAGE)
+            return
+        }
+        // ZC-2362: the row's set proven not sent goes with its bundle plan (settled, then deleted as a pair, under the
+        // claims: the caller holds the owed-KEX lock), so no BUNDLE entry stands for a row that is no bundle row any more
+        // (the KEX gate would answer Pending until a Reset). A set whose outcome is unknown stays for the chain to decide.
+        val set = bundleEntriesOf(peerAddress)?.let { FirstContactBundle.entriesOf(it, rowId) }.orEmpty()
+        if (set.isNotEmpty() &&
+            set.all { it.state == SendAttemptState.NOT_SENT } &&
+            settleBundleSetUnderClaims(peerAddress, rowId, withBoot = set.any { it.kind == SendAttemptKind.ZBOOT }, end = true) != true
+        ) {
+            Log.w("ZCHAT_SEND", "A stopped bundle row's set proven not sent was not ended (busy or a refused write)")
+        }
+        synchronized(retryClaimLock) {
+            runCatching {
+                zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId }?.let { row ->
+                    // ZC-2376: the mode the row was accepted in stays (ZC-1306: New Chat in Tunnel), so its Retry in that
+                    // mode is asked its price (refusedFormerBundleRetry), not refused as a mode change; the price goes.
+                    zchatPreferences.commitPendingMessage(
+                        row.copy(firstContactBundle = null, acceptedPriceZatoshi = null, acceptedAccountKey = null),
+                    )
+                }
+            }
+        }
+        withdrawBundleMark(peerAddress, rowId)
+        keepUnsubmittedFailure(rowId, expectedSubmitMarker, ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED)
+        _sendMessageState.value = SendMessageState.Error(ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED)
+        liveSendTotals[rowId]?.let { finishLiveSendTotal(rowId, it) }
+    }
+
+    /** ZC-1274: the owed mark of [rowId]'s bundle goes (a mark naming another row, or of another kind, stays). */
+    private fun withdrawBundleMark(
+        peerAddress: String,
+        rowId: String,
+    ) {
+        if (bundleMarkRow(peerAddress) != rowId) return
+        if (zchatPreferences.setKexOwed(peerAddress, false)) {
+            runCatching { zchatPreferences.setKexOwedReason(peerAddress, null) }
+            kexOwedPeers.remove(peerAddress)
+        } else {
+            Log.w("KEX", "A bundle's owed mark was not withdrawn (it pays nothing; adoptable once its row is gone)")
+        }
+    }
+
+    /**
+     * ZC-1274 (2.6 "The settle") — undoes what a bundle set proven not sent stamped, once: [set] is the row's entries,
+     * every one NOT_SENT and agreeing (one txid, or none). Run under the contact's claims. Steps 1-3 are skipped for good
+     * once `settled` is written; each is idempotent. False: something could not be read or written (repeated later).
+     */
+    @Suppress("CyclomaticComplexMethod", "ReturnCount", "TooGenericExceptionCaught")
+    private fun settleBundleNotSent(
+        peerAddress: String,
+        rowId: String,
+        set: List<SendAttemptEntry>,
+        generation: Long = zchatPreferences.walletScopeGeneration(),
+    ): Boolean {
+        val ledger = sendAttempts?.ledger ?: return false
+        // ZC-2302 item 11: every write below is made only while the wallet is still [generation]'s.
+        if (zchatPreferences.walletScopeGeneration() != generation) return false
+        if (set.isEmpty() || set.any { it.state != SendAttemptState.NOT_SENT }) return false
+        if (set.map { it.txIds.toSet() }.distinct().size != 1) return false
+        val payloads = set.map { BundleAttemptPayload.of(it) ?: return false }
+        if (payloads.all { it.settled }) return true
+        val kex = set.firstOrNull { it.kind == SendAttemptKind.KEX } ?: return false
+        val zboot = set.firstOrNull { it.kind == SendAttemptKind.ZBOOT }
+        val startedAt = kex.startedAtMillis
+        val stamp = payloads.first().stampedAt
+        return try {
+            // The row, if still on disk, is resolved "not sent" by the set's proof (the same txid, or none).
+            if (!resolveBundleRowNotSent(rowId, kex, generation)) return false
+            // 1. isOwnBootSent goes down only when nothing else can have delivered our key.
+            val otherKex =
+                ledger.all().any {
+                    it.kind == SendAttemptKind.KEX &&
+                        it.subject == peerAddress &&
+                        it.key != kex.key &&
+                        it.state != SendAttemptState.NOT_SENT
+                }
+            val kexRecord = zchatPreferences.getHandshakePaidRecord(HandshakePaidRecord.slot(AutomaticSetupKind.KEX, peerAddress))
+            val recordIsOurs = kexRecord == null || HandshakePaidRecord.isRecord(kexRecord, kex.identity, stamp)
+            if (!otherKex &&
+                minedOwnKexHeight(peerAddress, kex.identity) == null &&
+                recordIsOurs &&
+                zchatPreferences.isOwnBootSent(peerAddress) &&
+                !inWalletOf(generation) { zchatPreferences.setOwnBootSent(peerAddress, false) }
+            ) {
+                return false
+            }
+            // 2. KZ: our relay identity's marker goes only when nothing delivered that identity.
+            if (zboot != null) {
+                val marker = zchatPreferences.getSentNostrBootPubkey(peerAddress)
+                val delivered = zboot.payload?.let(BundleAttemptPayload::decode)?.deliveredByRelay == true
+                val markReadable =
+                    runCatching {
+                        zchatPreferences.getRelayCopyMarkSlots()
+                        zchatPreferences.getRelayCopyMark(RelayCopySlots.identity(peerAddress)) == null
+                    }.getOrDefault(false)
+                if (marker == zboot.identity &&
+                    zboot.identity !in lastZbootMined[peerAddress].orEmpty() &&
+                    !delivered &&
+                    markReadable &&
+                    !inWalletOf(generation) { zchatPreferences.setSentNostrBootPubkey(peerAddress, null) }
+                ) {
+                    return false
+                }
+            }
+            // 3. Each paid record goes only when it is this set's (its time is the stamp time).
+            for (entry in set) {
+                val kind = if (entry.kind == SendAttemptKind.KEX) AutomaticSetupKind.KEX else AutomaticSetupKind.ZBOOT
+                val slot = HandshakePaidRecord.slot(kind, peerAddress)
+                if (HandshakePaidRecord.isRecord(zchatPreferences.getHandshakePaidRecord(slot), entry.identity, stamp) &&
+                    !inWalletOf(generation) { zchatPreferences.setHandshakePaidRecord(slot, null) }
+                ) {
+                    return false
+                }
+            }
+            // 4. The answer-wait hold slot of 2.4.
+            val holdCleared =
+                inWalletOf(generation) {
+                    runCatching { zchatPreferences.clearAnswerWaitBoots(peerAddress) }
+                    true
+                }
+            if (!holdCleared) return false
+            // 5. `settled`, on the set in one commit.
+            inWalletOf(generation) { ledger.markSettledPair(kex.key, zboot?.key, startedAt) }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w("ZCHAT_PAY", "A bundle proven not sent was not settled yet (${e.javaClass.simpleName}); tried again later")
+            false
+        }
+    }
+
+    /**
+     * ZC-1274 — [rowId]'s row, if still on disk, takes its "not sent" from its set's proof ([kex] NOT_SENT): one checked
+     * write as the F4 proof writes it (FAILED, no marker, its ids kept as superseded). A row whose ids are not the set's
+     * is not touched (false: no settle).
+     */
+    private fun resolveBundleRowNotSent(
+        rowId: String,
+        kex: SendAttemptEntry,
+        generation: Long,
+    ): Boolean =
+        synchronized(retryClaimLock) {
+            val row = zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId } ?: return@synchronized true
+            if (row.isProvenNotSent()) return@synchronized true
+            if (SendAttemptProcess.isInFlight(rowId)) return@synchronized false
+            if (row.submittedTxIds.isNotEmpty() && row.submittedTxIds.toSet() != kex.txIds.toSet()) return@synchronized false
+            val reason = if (kex.txIds.isNotEmpty()) ChatSendCopy.FAILED_EXPIRED_NOT_SENT else ChatSendCopy.FAILED_NOT_ON_CHAIN
+            val converted =
+                row.copy(
+                    isPending = false,
+                    status = MessageStatus.FAILED.name,
+                    submitStartedAtMillis = null,
+                    submitAttemptHeight = null,
+                    supersededTxIds = (row.supersededTxIds + row.submittedTxIds).distinct(),
+                    submittedTxIds = emptyList(),
+                    submittedExpiries = emptyMap(),
+                    attemptProcessId = null,
+                    attemptAccountHash = null,
+                    releaseAnchorHeight = null,
+                    resolvedNotSentAtHeight = kex.provenNotSentAtHeight ?: row.resolvedNotSentAtHeight ?: 0L,
+                    failureReason = reason,
+                )
+            val committed =
+                inWalletOf(generation) {
+                    zchatPreferences.commitPendingMessage(converted)
+                    true
+                }
+            if (!committed) return@synchronized false
+            pendingMessages.update { list ->
+                list.map {
+                    if (it.id == rowId) {
+                        it.copy(
+                            isPending = false,
+                            status = MessageStatus.FAILED,
+                            submitStartedAtMillis = null,
+                            submitAttemptHeight = null,
+                            submittedTxIds = emptyList(),
+                            supersededTxIds = converted.supersededTxIds,
+                            failureReason = reason,
+                            notSentProvenAtHeight = converted.resolvedNotSentAtHeight,
+                        )
+                    } else {
+                        it
+                    }
+                }
+            }
+            true
+        }
+
+    /**
+     * ZC-1274 (2.6 "The set ends only as a set") — the row was deleted or stopped being a bundle row: its settled [set] is
+     * deleted as a pair, the row (when still there) is no bundle row any more, and its mark is withdrawn.
+     */
+    private fun endBundleRow(
+        peerAddress: String,
+        rowId: String,
+        set: List<SendAttemptEntry>,
+        generation: Long = zchatPreferences.walletScopeGeneration(),
+        // ZC-2371: a Retry keeps the row's shape (its ask-the-price-first mark) until the replacing question's Pay.
+        keepRowShape: Boolean = false,
+    ): Boolean {
+        val ledger = sendAttempts?.ledger ?: return false
+        val kex = set.firstOrNull { it.kind == SendAttemptKind.KEX }
+        val zboot = set.firstOrNull { it.kind == SendAttemptKind.ZBOOT }
+        // ZC-2345: a row stopped before its submit has no set: nothing to delete, but it still stops being a bundle row
+        // (else its Retry comes back here for ever).
+        val key = kex?.key ?: zboot?.key
+        if (key != null) {
+            val pairKey = zboot?.key?.takeIf { kex != null }
+            val deleted =
+                inWalletOf(generation) {
+                    runCatching { ledger.deletePair(key, pairKey, set.first().startedAtMillis) }.getOrDefault(false)
+                }
+            if (!deleted) return false
+        }
+        if (!keepRowShape) {
+            synchronized(retryClaimLock) {
+                runCatching {
+                    zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId && it.firstContactBundle != null }?.let {
+                        // ZC-2412 (money-path rule 1): a still-FAILED row that loses its shape here (its key exchange
+                        // completed another way) takes the plan-changed mark, so its Retry asks its price from scratch
+                        // (ZC-2344) instead of the classic Retry, which claims a one-memo text with no question.
+                        val stillFailed = !it.isPending && it.status == MessageStatus.FAILED.name
+                        val ended =
+                            if (stillFailed) {
+                                it.copy(
+                                    firstContactBundle = null,
+                                    acceptedPriceZatoshi = null,
+                                    acceptedAccountKey = null,
+                                    failureReason = ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED,
+                                )
+                            } else {
+                                it.copy(firstContactBundle = null)
+                            }
+                        val written =
+                            inWalletOf(generation) {
+                                zchatPreferences.commitPendingMessage(ended)
+                                true
+                            }
+                        if (written && stillFailed) {
+                            pendingMessages.update { list ->
+                                list.map { row ->
+                                    if (row.id == rowId) row.copy(failureReason = ChatSendCopy.FAILED_BUNDLE_PLAN_CHANGED) else row
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (zchatPreferences.walletScopeGeneration() == generation) withdrawBundleMark(peerAddress, rowId)
+        return true
+    }
+
+    /** ZC-2302 item 11: [write] runs only while the wallet is still [generation]'s, under the lock a wallet change holds. */
+    private inline fun inWalletOf(
+        generation: Long,
+        write: () -> Boolean,
+    ): Boolean = synchronized(ZchatPreferences.walletScopeLock) { zchatPreferences.walletScopeGeneration() == generation && write() }
+
+    /**
+     * ZC-1274 (2.6 "Where and under which claims") — after every complete history pass, outside the ledger pass's fence:
+     * each set proven not sent is settled under its contact's claims (`tryLock`; busy: the next pass), and a settled set
+     * whose row was deleted or stopped being a bundle row (a crossed start completed the exchange) is ended.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun settleBundleSets(generation: Long) {
+        val ledger = sendAttempts?.ledger ?: return
+        if (zchatPreferences.walletScopeGeneration() != generation) return
+        val sets =
+            runCatching { ledger.all() }
+                .getOrNull()
+                ?.mapNotNull { entry -> BundleAttemptPayload.of(entry)?.let { (entry.subject to it.rowId) to entry } }
+                ?.groupBy({ it.first }, { it.second })
+                ?: return
+        for ((owner, set) in sets) {
+            val (peer, rowId) = owner
+            if (set.any { it.state != SendAttemptState.NOT_SENT }) continue
+            val settled = set.all { BundleAttemptPayload.of(it)?.settled == true }
+            val rowGone = !storedRowExists(rowId, whenUnreadable = false) || rowIsHidden(rowId)
+            val stopped = runCatching { zchatPreferences.isE2EKeyExchangeComplete(peer) }.getOrDefault(false)
+            if (settled && !rowGone && !stopped) continue
+            val lock = owedKexLocks.computeIfAbsent(peer) { Mutex() }
+            if (!lock.tryLock()) continue
+            val zboot = set.any { it.kind == SendAttemptKind.ZBOOT }
+            if (zboot && !nostrBootInFlight.add(peer)) {
+                lock.unlock()
+                continue
+            }
+            try {
+                if (!settled && !settleBundleNotSent(peer, rowId, set, generation)) continue
+                if (rowGone || stopped) endBundleRow(peer, rowId, set, generation)
+            } finally {
+                if (zboot) nostrBootInFlight.remove(peer)
+                lock.unlock()
+            }
+        }
+    }
+
+    /**
+     * ZC-1274 (2.5, 2.6) — the Retry of a bundle row, before anything is claimed: a set that stands is still being
+     * checked (nothing asked); a set proven not sent is settled first, inside the contact's claims (a refused write
+     * refuses the Retry); then the row is planned again and asked its exact price as one transaction. A row that is no
+     * bundle row any more is retried the classic way.
+     */
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
+    private suspend fun retryBundleRow(
+        peerAddress: String,
+        rowId: String,
+    ) {
+        if (owedKexReasonRead(peerAddress) is OwedReasonRead.Unreadable) {
+            _sendMessageState.value = SendMessageState.Error(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW)
+            return
+        }
+        val entries = bundleEntriesOf(peerAddress)
+        if (entries == null) {
+            _sendMessageState.value = SendMessageState.Error(ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW)
+            return
+        }
+        val set = FirstContactBundle.entriesOf(entries, rowId)
+        if (set.any { it.state == SendAttemptState.MINED }) return
+        val live = set.filter { it.state == SendAttemptState.LIVE }
+        if (live.isNotEmpty()) {
+            val hold = if (live.all { it.txIds.isNotEmpty() }) FirstContactHold.STILL_GOING_OUT else FirstContactHold.STILL_BEING_CHECKED
+            _sendMessageState.value = SendMessageState.Error(ChatSendCopy.bundleHoldText(hold))
+            return
+        }
+        val stored = zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId } ?: return
+        if (set.isEmpty() && (stored.submitStartedAtMillis != null || stored.submittedTxIds.isNotEmpty())) {
+            _sendMessageState.value = SendMessageState.Error(SubmitAttemptProof.MAY_HAVE_BEEN_SENT)
+            return
+        }
+        if (set.isNotEmpty() && set.any { BundleAttemptPayload.of(it)?.settled != true }) {
+            val lock = owedKexLocks.computeIfAbsent(peerAddress) { Mutex() }
+            lock.lock()
+            val settled =
+                try {
+                    settleBundleSetUnderClaims(peerAddress, rowId, withBoot = set.any { it.kind == SendAttemptKind.ZBOOT }, end = false)
+                } finally {
+                    lock.unlock()
+                }
+            if (settled != true) {
+                // ZC-2361: a relay repair of our identity holds the KZ claim: the set is still being checked.
+                _sendMessageState.value =
+                    SendMessageState.Error(
+                        if (settled == null) {
+                            ChatSendCopy.bundleHoldText(FirstContactHold.STILL_BEING_CHECKED)
+                        } else {
+                            ChatSendCopy.FIRST_MESSAGE_PLAN_UNCHECKED_ROW
+                        },
+                    )
+                return
+            }
+        }
+        val row = zchatPreferences.getPendingMessages().firstOrNull { it.id == rowId } ?: return
+        val amount = row.sendAmountZatoshi ?: DEFAULT_MESSAGE_AMOUNT
+        val shape = bundleShapeFor(peerAddress, row.text, amount, rowId)
+        if (shape == null) {
+            // No bundle row any more: its settled set ends, and the Retry is the classic one (its own question).
+            val after = bundleEntriesOf(peerAddress)?.let { FirstContactBundle.entriesOf(it, rowId) }.orEmpty()
+            val lock = owedKexLocks.computeIfAbsent(peerAddress) { Mutex() }
+            lock.lock()
+            val ended =
+                try {
+                    endBundleRow(peerAddress, rowId, after, keepRowShape = true)
+                } finally {
+                    lock.unlock()
+                }
+            // ZC-2344 (money-path rule 1): not the classic Retry, which asks nothing for a one-memo text: the row's exact
+            // price is asked from scratch first.
+            if (ended) retryFormerBundleRow(peerAddress, rowId)
+            return
+        }
+        val memos = onChainMemoCount(peerAddress, row.text)
+        val priced = priceBundle(peerAddress, memos, shape, amount)
+        if (priced == null) {
+            _sendMessageState.value = SendMessageState.Error(ChatSendCopy.PRICE_QUOTE_UNAVAILABLE)
+            return
+        }
+        val chunkCount = memos + FirstContactBundle.setupMemos(shape)
+        val (built, total) = priced
+        askBeforePaying(bundleConfirmation(shape, total, built.fee, chunkCount, waits = false), peer = peerAddress) {
+            bundleMapsWallet()
+            confirmedBundleRetries[rowId] = AcceptedBundle(shape, total, built.fee.value, chunkCount)
+            if (!retryMessage(peerAddress, rowId, costConfirmed = true)) confirmedBundleRetries.remove(rowId)
+        }
+    }
+
+    /**
+     * ZC-2344 — the Retry of [rowId], a FAILED row that is no bundle row any more: its exact price is asked first
+     * ([askRetryFigure]); its Pay claims and sends the row under that figure. A row that may have been sent is refused.
+     */
+    private fun retryFormerBundleRow(
+        peerAddress: String,
+        rowId: String,
+    ) {
+        synchronized(retryClaimLock) {
+            val failed =
+                pendingMessages.value.firstOrNull {
+                    it.id == rowId && it.isOutgoing && it.peerAddress == peerAddress && it.status == MessageStatus.FAILED
+                } ?: return
+            if (failed.sendMayHaveGoneOut) {
+                _sendMessageState.value = SendMessageState.Error(SubmitAttemptProof.MAY_HAVE_BEEN_SENT)
+                return
+            }
+            val rawMessage = failed.recoverRawSendPayload() ?: return
+            askRetryFigure(peerAddress, failed, rawMessage, formerBundleRow = true)
+        }
+    }
+
+    /**
+     * ZC-1274 (2.6) — the user deleted the bundle row [rowId]: a set proven not sent is settled and then deleted as a
+     * pair inside the contact's claims, and its mark withdrawn; a set whose outcome is unknown stays with its mark until
+     * the chain decides; a mined one is left alone.
+     */
+    private fun deleteBundleRow(
+        peerAddress: String,
+        rowId: String,
+    ) {
+        processSendScope().launch(Dispatchers.Main.immediate) {
+            val set = bundleEntriesOf(peerAddress)?.let { FirstContactBundle.entriesOf(it, rowId) } ?: return@launch
+            if (set.isEmpty()) {
+                withdrawBundleMark(peerAddress, rowId)
+                return@launch
+            }
+            if (set.any { it.state != SendAttemptState.NOT_SENT }) return@launch
+            val lock = owedKexLocks.computeIfAbsent(peerAddress) { Mutex() }
+            lock.lock()
+            try {
+                // ZC-2361: busy (a relay repair holds the KZ claim): the history pass settles and ends the deleted row's set.
+                settleBundleSetUnderClaims(peerAddress, rowId, withBoot = set.any { it.kind == SendAttemptKind.ZBOOT }, end = true)
+            } finally {
+                lock.unlock()
+            }
+        }
+    }
+
+    /**
+     * ZC-2361 — the settle of [rowId]'s bundle set (and with [end], its end as a pair, [endBundleRow]) under every claim a
+     * relay repair of our identity also runs under: the caller holds the contact's owed-KEX lock; with [withBoot] (a KZ
+     * set) the ZBOOT in-flight claim is taken here. The set is read again under the claims, so a repair that wrote
+     * `deliveredByRelay` (and took the relay-copy mark) before them is in what is settled. @return true when the set is
+     * settled (and ended with [end]); false when it could not be read, does not stand proven not sent, or a write failed;
+     * null when the ZBOOT claim is held elsewhere (nothing done).
+     */
+    private fun settleBundleSetUnderClaims(
+        peerAddress: String,
+        rowId: String,
+        withBoot: Boolean,
+        end: Boolean,
+    ): Boolean? {
+        if (withBoot && !nostrBootInFlight.add(peerAddress)) return null
+        try {
+            val set = bundleEntriesOf(peerAddress)?.let { FirstContactBundle.entriesOf(it, rowId) } ?: return false
+            if (set.isEmpty()) {
+                if (end) withdrawBundleMark(peerAddress, rowId)
+                return end
+            }
+            if (set.any { it.state != SendAttemptState.NOT_SENT }) return false
+            val settled = set.all { BundleAttemptPayload.of(it)?.settled == true } || settleBundleNotSent(peerAddress, rowId, set)
+            if (!settled || !end) return settled
+            val now = bundleEntriesOf(peerAddress)?.let { FirstContactBundle.entriesOf(it, rowId) }.orEmpty()
+            return endBundleRow(peerAddress, rowId, now)
+        } finally {
+            if (withBoot) nostrBootInFlight.remove(peerAddress)
+        }
+    }
+
+    /** ZC-1274: a Reset encryption deletes the contact's bundle sets, each as a pair. */
+    private fun deleteBundleSets(peerAddress: String) {
+        val ledger = sendAttempts?.ledger ?: return
+        val entries = bundleEntriesOf(peerAddress) ?: return
+        for (set in entries.groupBy { BundleAttemptPayload.of(it)?.rowId to it.startedAtMillis }.values) {
+            val kex = set.firstOrNull { it.kind == SendAttemptKind.KEX }
+            val zboot = set.firstOrNull { it.kind == SendAttemptKind.ZBOOT }
+            val first = kex ?: zboot ?: continue
+            runCatching { ledger.deletePair(first.key, zboot?.key?.takeIf { kex != null }, null) }
+        }
+    }
+
+    // ZC-1274-SENDER-END
 
     /**
      * Process the next message in the queue, if any.
@@ -22156,6 +26884,15 @@ class ChatViewModel(
      * The messages are not deleted from the blockchain, just hidden from the UI.
      */
     fun hideChat(peerAddress: String) {
+        // ZC-2160 (money-path rule 2): the chat's unsent rows this screen draws get their tombstone before anything
+        // else.
+        (_chatListState.value as? ChatListState.Success)
+            ?.conversations
+            ?.find { it.peerAddress == peerAddress }
+            ?.messages
+            ?.map { it.id }
+            ?.filter { it.isUnsentRowId() }
+            ?.forEach(::tombstoneDeletedRow)
         // T3-extra: deleting a chat withdraws the on-chain ZBOOT its first-message question allowed (R10B-1). Nothing is
         // paid against it any more; the ZBOOT, if the contact ever answers, waits for its free relay delivery as any
         // unquoted ZBOOT in a Shielded chat does. Other chats' allowances stay.
@@ -22172,7 +26909,12 @@ class ChatViewModel(
         acceptsWaitingForFunds.remove(peerAddress)
         storeAcceptWaits()
         acceptedChatRequests.remove(peerAddress)
+        // ZC-2832: the withdrawn wait's line goes with it, and so does a kept reason.
+        setAcceptReason(peerAddress, null)
+        acceptWaitsChanged()
         synchronized(acceptsAwaitingConsent) { acceptsAwaitingConsent[zchatPreferences]?.remove(peerAddress) }
+        // ZC-2890: this process's copy of the Accept slot goes with the stored slot, even where forgetting it is not saved.
+        dropAcceptSlotCopy(peerAddress)
         // ZC-1349, ZC-1346: a held ZBOOT no longer keeps that relay key's messages under the relay line.
         if (!zchatPreferences.forgetHeldBoots(peerAddress)) {
             Log.w("KEX", "Delete chat: forgetting the held ZBOOT was not saved")
@@ -22188,11 +26930,15 @@ class ChatViewModel(
         val messageIds = (conversation?.messages?.map { it.id }.orEmpty() + storedUnsentRows).toSet()
         // ZC-1352: a chat that holds only first messages never sent: Delete chat withdraws them as deleting each row does.
         val unsentRows = messageIds.filterTo(HashSet()) { it.isUnsentRowId() }
+        // ZC-2160: and the stored unsent rows the drawn chat did not hold, before their hide.
+        storedUnsentRows.forEach(::tombstoneDeletedRow)
         val onlyUnsentRows = unsentRows.isNotEmpty() && conversation?.messages.orEmpty().all { it.id in unsentRows || it.isSystemNote }
 
+        // ZC-2151: whether the chat's hide reached the disk (nothing to hide is nothing lost).
+        var hideSaved = true
         if (messageIds.isNotEmpty()) {
             // Persist to preferences
-            zchatPreferences.hideMessages(messageIds)
+            hideSaved = zchatPreferences.hideMessages(messageIds)
             // Update reactive state (atomic)
             hiddenMessages.update { it + messageIds }
             // ZC-1990: a send of another screen of this process sees the delete too.
@@ -22201,7 +26947,11 @@ class ChatViewModel(
         // After the hide, so that no row of this chat counts as another that still needs the setup.
         // ZC-1365: every unsent row's payload goes (queue and disk), also when the chat shows other rows; the standing
         // consent is withdrawn only when nothing else was in the chat (ZC-1352).
-        unsentRows.forEach { cancelKexOwedOnlyFor(it, withdrawSetup = onlyUnsentRows) }
+        // ZC-2151 (money-path rule 2): a chat hide that did not reach the disk takes the unsaved-hide path (ZC-2150).
+        unsentRows.forEach { cancelKexOwedOnlyForDeletedRow(it, withdrawSetup = onlyUnsentRows, hideSaved = hideSaved) }
+        // ZC-2350 (W-212): Delete chat removes the chat's first-contact hold, in this process and on disk.
+        // ZC-2373: also a hold only the store holds (written by an earlier process).
+        endFirstContactHold(peerAddress)
     }
 
     private fun String.isUnsentRowId(): Boolean = startsWith(ON_CHAIN_PENDING_PREFIX) || startsWith(TUNNEL_WAIT_ROW_PREFIX)
@@ -22211,16 +26961,27 @@ class ChatViewModel(
      * The message is not deleted from the blockchain, just hidden from the UI.
      */
     fun hideMessage(messageId: String) {
+        // ZC-2160 (money-path rule 2): an unsent row's durable tombstone goes first, before any other store call: no
+        // resume, block or lifted setup mark pays the row afterwards, whatever of the delete below is lost.
+        if (messageId.isUnsentRowId()) tombstoneDeletedRow(messageId)
         // ZC-1977 (money-path rule 2): a queued message the user deleted is never sent: its queue entry goes.
         if (messageId.isUnsentRowId()) synchronized(messageQueue) { messageQueue.removeAll { it.pendingId == messageId } }
-        // ZC-1309: read before the row goes out of sight.
-        cancelKexOwedOnlyFor(messageId)
+        // ZC-2112 (money-path rule 2): the hide is stored first, as hideChat does, so a delete cut off in its owed-KEX
+        // withdraw below (a process death) leaves a hidden row that no block resumes (resumeFundsWaitRows skips it).
         // Persist to preferences
-        zchatPreferences.hideMessage(messageId)
+        // ZC-2150: the store answers whether the hide reached the disk.
+        val hideSaved = zchatPreferences.hideMessage(messageId)
         // Update reactive state (atomic)
         hiddenMessages.update { it + messageId }
         // ZC-1990: a send of another screen of this process sees the delete too.
         if (messageId.isUnsentRowId()) LiveSenders.hidden(listOf(messageId))
+        // ZC-1274 (2.6): a bundle row's set ends only as a set: settled and deleted when proven not sent, kept with its mark
+        // while its outcome is unknown.
+        runCatching { zchatPreferences.getPendingMessages().firstOrNull { it.id == messageId && it.firstContactBundle != null } }
+            .getOrNull()
+            ?.let { deleteBundleRow(it.peerAddress, it.id) }
+        // ZC-1309: the stored row is read here; the row itself is excluded from "another row that needs the setup".
+        cancelKexOwedOnlyForDeletedRow(messageId, withdrawSetup = true, hideSaved = hideSaved)
         // R9-4: a failed attachment deleted for me takes its retry copy with it (two small file deletes).
         attachmentRetryStore?.let { store -> runCatching { store.remove(messageId) } }
     }
@@ -22232,10 +26993,17 @@ class ChatViewModel(
      * of this contact still needs, and a row that may have gone out touches nothing. A row still waiting for its funds is
      * taken out, and a stopped row's accepted price with it, so nothing holds or sends it later.
      */
-    @Suppress("TooGenericExceptionCaught", "ReturnCount")
     private fun cancelKexOwedOnlyFor(
         messageId: String,
         withdrawSetup: Boolean = true,
+    ) = cancelKexOwedOnlyForDeletedRow(messageId, withdrawSetup, hideSaved = true)
+
+    /** ZC-2150: [cancelKexOwedOnlyFor] for a Delete whose hide may not have reached the disk ([hideSaved]). */
+    @Suppress("TooGenericExceptionCaught", "ReturnCount")
+    private fun cancelKexOwedOnlyForDeletedRow(
+        messageId: String,
+        withdrawSetup: Boolean,
+        hideSaved: Boolean,
     ) {
         // ZC-1352: a row waiting for a secure connection is such a first message too; its queued payload goes with it.
         val tunnelWait = messageId.startsWith(TUNNEL_WAIT_ROW_PREFIX)
@@ -22243,6 +27011,12 @@ class ChatViewModel(
         try {
             // ZC-1955: read, judged and removed under the claim lock recordSubmitStarted writes the submit marker under, so a
             // delete never removes a row whose submit has just started.
+            // ZC-2001 (money-path rule 2): a row this delete removes takes its owed KEX first, under the same lock, so a
+            // delete cut off after the removal (a hidden list that cannot be read, a process death) leaves no mark without a
+            // row for a later block to pay alone. A hidden list that cannot be read counts no other row as deleted.
+            // ZC-2113: null when no withdraw was due here; false when a mark may be left on disk (its clear was not saved, or
+            // the withdraw threw and the mark reads as owed or cannot be read).
+            var withdrawnBeforeRemoval: Boolean? = null
             val (rows, row) =
                 synchronized(retryClaimLock) {
                     val stored = zchatPreferences.getPendingMessages()
@@ -22252,7 +27026,69 @@ class ChatViewModel(
                             (found.submitStartedAtMillis == null || found.status == MessageStatus.FAILED.name)
                     val unsentKind = tunnelWait || found.waitsForFunds() || found.status == MessageStatus.FAILED.name
                     if (!found.isOutgoing || !neverSubmitted || !unsentKind) return
-                    if (tunnelWait) {
+                    // ZC-2150 (money-path rule 2): a hide that did not reach the disk goes on to no owed-KEX
+                    // withdraw (a death inside it would leave a row nothing hid): the row stays on disk as a stopped
+                    // row (below) and the standing consent is withdrawn after the lock, so neither a resume nor a
+                    // block pays anything for it.
+                    // ZC-2172 (money-path rule 2): except a Tunnel-wait row: an unsaved hide removes it all the same
+                    // (ZC-2156; it is relay-only, nothing resumes or pays it), so its owed KEX goes first, before the
+                    // removal, as ZC-2001 does; else a death after the removal or an unsaved setup withdraw leaves a
+                    // mark with no row behind it for a block to pay.
+                    if (!hideSaved && !tunnelWait) {
+                        withdrawnBeforeRemoval = false
+                    } else if (tunnelWait || found.waitsForFunds()) {
+                        val hiddenBefore = runCatching { zchatPreferences.getHiddenMessageIds() }.getOrDefault(emptySet())
+                        if (!anotherUnsentRowNeedsSetup(found.peerAddress, messageId, stored, hiddenBefore) &&
+                            !owedKexIsLone(found.peerAddress)
+                        ) {
+                            // ZC-2216: the full withdraw (mark, quoted ZBOOT, covered legs): a row whose legs stay on
+                            // disk is kept stopped (below), so the covered-setup guard still finds its deleted owner.
+                            withdrawnBeforeRemoval =
+                                runCatching {
+                                    withdrawKexOwed(found.peerAddress, messageId, stored, hiddenBefore, withdrawSetup)
+                                        .let { it.first && it.second }
+                                }.getOrElse {
+                                    // ZC-2216: a withdraw that threw is not saved: the row is kept stopped (below).
+                                    Log.w("KEX", "A deleted row's withdraw threw: ${it.javaClass.simpleName}")
+                                    false
+                                }
+                        }
+                    }
+                    // ZC-2113 (money-path rule 2): the mark's clear was not saved, so the row stays on disk (hidden by the
+                    // delete) as a stopped row, as a deleted FAILED row does: the block guard (owedKexOnlyForDeletedRows)
+                    // still has a row to judge and pays no lone KEX; nothing resumes or sends it (no accepted price).
+                    if (withdrawnBeforeRemoval == false) {
+                        if (tunnelWait) {
+                            tunnelPendingPayloads.computeIfPresent(found.peerAddress) { _, queued ->
+                                queued.removeAll { it.id == messageId }
+                                queued.takeUnless { it.isEmpty() }
+                            }
+                            // ZC-2156: a Tunnel-wait row whose hide was not saved goes from the disk too, as
+                            // before ZC-2150: kept there unhidden, the loader would queue it again for the relay
+                            // after a restart.
+                            // ZC-2188 (money-path rule 2): but not while it is tombstoned: here its owed mark's clear
+                            // was not saved, so the row stays on disk for the block guard to judge (a tombstoned row is
+                            // deleted: owedKexOnlyForDeletedRows), and the loader requeues no tombstoned row.
+                            if (!hideSaved && !rowTombstoned(messageId)) {
+                                runCatching { zchatPreferences.removePendingMessage(messageId) }.onFailure {
+                                    Log.w("KEX", "A deleted Tunnel row not removed: ${it.javaClass.simpleName}")
+                                }
+                            }
+                        } else {
+                            // ZC-2157: a rewrite that throws stays here, so the setup is still withdrawn after
+                            // the lock.
+                            runCatching {
+                                zchatPreferences.commitPendingMessage(
+                                    found.copy(
+                                        status = MessageStatus.FAILED.name,
+                                        acceptedPriceZatoshi = null,
+                                        acceptedAccountKey = null,
+                                        acceptedMode = null,
+                                    ),
+                                )
+                            }.onFailure { Log.w("KEX", "A deleted row's stop not saved: ${it.javaClass.simpleName}") }
+                        }
+                    } else if (tunnelWait) {
                         tunnelPendingPayloads.computeIfPresent(found.peerAddress) { _, queued ->
                             queued.removeAll { it.id == messageId }
                             queued.takeUnless { it.isEmpty() }
@@ -22269,6 +27105,31 @@ class ChatViewModel(
                 }
             val peer = row.peerAddress
             if (!tunnelWait && row.waitsForFunds()) liveSendTotals[messageId]?.let { finishLiveSendTotal(messageId, it) }
+            // ZC-2150: the owed mark stays (no withdraw), so the setup is withdrawn instead: a block or a chat open
+            // pays no KEX a first message's mark owes while it stands (payOwedKex), until the user sends again
+            // (userStartsSetupAgain).
+            if (!hideSaved) {
+                val hiddenNow = runCatching { zchatPreferences.getHiddenMessageIds() }.getOrDefault(emptySet())
+                if (!anotherUnsentRowNeedsSetup(peer, messageId, rows, hiddenNow) && !owedKexIsLone(peer)) {
+                    withdrawAutomaticSetup(peer)
+                    // ZC-2216 (money-path rule 2): and what the question covered for this row (its legs, its ZBOOT
+                    // allowance), compare and remove on the row as owner; the owed mark stays (ZC-2150). Withdrawn or
+                    // not, the row stays stopped and tombstoned, and a spend of anything it owns is refused
+                    // (quotedChatSetup).
+                    withdrawOwnedSetup(peer, messageId)
+                    runCatching {
+                        synchronized(coveredSetupLock) {
+                            if (zchatPreferences.isZbootQuoted(peer) &&
+                                zbootAllowanceOwnedBy(peer, messageId)
+                            ) {
+                                withdrawZbootQuote(peer)
+                            }
+                        }
+                    }.onFailure { Log.w("KEX", "A deleted row's allowance not withdrawn: ${it.javaClass.simpleName}") }
+                }
+                return
+            }
+            if (withdrawnBeforeRemoval != null) return
             val hidden = zchatPreferences.getHiddenMessageIds()
             if (anotherUnsentRowNeedsSetup(peer, messageId, rows, hidden) || owedKexIsLone(peer)) return
             withdrawKexOwedOnlyFor(peer, messageId, rows, hidden, withdrawSetup)
@@ -22280,6 +27141,7 @@ class ChatViewModel(
     /**
      * ZC-1309, ZC-1992: the KEX owed to [peer] was owed only for the deleted [messageId]: the mark, the ZBOOT quoted with it
      * and the legs of its question go; the standing consent too ([withdrawSetup]) when the chat shows nothing else.
+     * @return whether no owed mark is left on disk (ZC-2113: false when the clear's commit was not saved).
      */
     private fun withdrawKexOwedOnlyFor(
         peer: String,
@@ -22287,14 +27149,38 @@ class ChatViewModel(
         rows: List<ZchatPreferences.PendingMessageData>,
         hidden: Set<String>,
         withdrawSetup: Boolean,
-    ) {
-        if (zchatPreferences.isKexOwed(peer)) zchatPreferences.setKexOwed(peer, false)
-        kexOwedPeers.remove(peer)
-        withdrawZbootQuote(peer)
-        unsentZbootQuotes.remove(peer)
-        storeQuotedChatSetup(peer, null)
+    ): Boolean = withdrawKexOwed(peer, messageId, rows, hidden, withdrawSetup).first
+
+    /**
+     * ZC-2192: [withdrawKexOwedOnlyFor] (the same withdraw a completed Delete writes), true only when the owed mark,
+     * the quoted ZBOOT and the covered legs are all off the disk.
+     */
+    private fun withdrawKexOwedFully(
+        peer: String,
+        messageId: String,
+        rows: List<ZchatPreferences.PendingMessageData>,
+        hidden: Set<String>,
+    ): Boolean = withdrawKexOwed(peer, messageId, rows, hidden, withdrawSetup = false).let { it.first && it.second }
+
+    /** [withdrawKexOwedOnlyFor]'s writes: (the owed mark is off the disk, the quoted ZBOOT and covered legs are). */
+    private fun withdrawKexOwed(
+        peer: String,
+        messageId: String,
+        rows: List<ZchatPreferences.PendingMessageData>,
+        hidden: Set<String>,
+        withdrawSetup: Boolean,
+    ): Pair<Boolean, Boolean> {
+        // ZC-2113: setKexOwed answers whether the clear was saved; an unsaved clear leaves the mark owed here too.
+        val cleared = !zchatPreferences.isKexOwed(peer) || zchatPreferences.setKexOwed(peer, false)
+        if (cleared) kexOwedPeers.remove(peer) else Log.w("KEX", "A deleted first message's owed-KEX clear was not saved")
+        // ZC-2192: whether the quoted ZBOOT and the covered legs went from the disk too.
+        // ZC-2637: the deleted row's own allowance and quote only; another send's of the contact stay.
+        val zbootWithdrawn = withdrawRowsZbootQuote(peer, messageId)
+        unstageUnsentZbootQuote(peer, messageId)
+        val legsWithdrawn = storeQuotedChatSetup(peer, null)
         if (withdrawSetup && !chatShowsAnotherRow(peer, messageId, rows, hidden)) withdrawAutomaticSetup(peer)
         Log.d("KEX", "A deleted first message took its owed KEX with it: nothing paid")
+        return cleared to (zbootWithdrawn && legsWithdrawn)
     }
 
     /**
@@ -22321,7 +27207,8 @@ class ChatViewModel(
                         it.submittedTxIds.isEmpty() &&
                         (it.isPending || it.status == MessageStatus.FAILED.name)
                 }
-            val notDeletedHere = unsent.filterNot { rowHiddenHere(it.id) }
+            // ZC-2160: a tombstoned row is deleted, also when its hide never reached the disk.
+            val notDeletedHere = unsent.filterNot { rowHiddenHere(it.id) || rowTombstoned(it.id) }
             when {
                 unsent.isEmpty() -> false
                 notDeletedHere.isEmpty() -> true
@@ -22350,8 +27237,64 @@ class ChatViewModel(
                 it.submittedTxIds.isEmpty() &&
                 it.id !in hidden &&
                 !rowHiddenHere(it.id) &&
+                // ZC-2160: nor a tombstoned row (a new row of the contact has none and still counts).
+                !rowTombstoned(it.id) &&
                 (it.isPending || it.status == MessageStatus.FAILED.name)
         }
+
+    /**
+     * ZC-2170: the stop a Delete could not save, written again: the waiting row (still waiting, under the claim lock)
+     * becomes a stopped FAILED row without its accepted price, not pending. It stays on disk, tombstoned, so the block
+     * guard still judges the owed KEX it stood for as owed for a deleted row (owedKexOnlyForDeletedRows).
+     */
+    private fun endTombstonedWaitingRow(rowId: String) {
+        runCatching {
+            synchronized(retryClaimLock) {
+                val rows = zchatPreferences.getPendingMessages()
+                val row = rows.firstOrNull { it.id == rowId && it.waitsForFunds() }
+                // ZC-2187 (money-path rule 2): while it waits, the row holds its contact's KEX back
+                // (firstMessageOwnsKex); its Delete may have died before the setup withdraw, so that withdraw is
+                // written first, as a completed Delete writes it, and the row ends only once it is saved (else it
+                // waits for the next block, still tombstoned and never paid). Any chat mode: the bootstrap's KEX gate
+                // skips only Open.
+                val hidden = zchatPreferences.getHiddenMessageIds()
+                // ZC-2191: the setup withdraw is committed every time and its commit decides; a failed commit can
+                // leave the live value reading "withdrawn" while the disk holds nothing.
+                // ZC-2192 (money-path rule 2): with the same withdraw a completed Delete writes (the owed mark, the
+                // quoted ZBOOT, the covered legs), so no later lift of the setup mark finds a covered leg of the
+                // deleted message to pay; the row ends only once both are saved.
+                val setupStands =
+                    row != null &&
+                        !anotherUnsentRowNeedsSetup(row.peerAddress, rowId, rows, hidden) &&
+                        !owedKexIsLone(row.peerAddress) &&
+                        !(
+                            withdrawKexOwedFully(row.peerAddress, rowId, rows, hidden) and
+                                withdrawAutomaticSetup(row.peerAddress)
+                        )
+                if (row != null && !setupStands) {
+                    zchatPreferences.commitPendingMessage(
+                        row.copy(
+                            status = MessageStatus.FAILED.name,
+                            isPending = false,
+                            acceptedPriceZatoshi = null,
+                            acceptedAccountKey = null,
+                            acceptedMode = null,
+                        ),
+                    )
+                }
+            }
+        }.onFailure { Log.w("ZCHAT_SEND", "A deleted waiting row not ended: ${it.javaClass.simpleName}") }
+    }
+
+    /** ZC-2160: writes [rowId]'s durable tombstone; a write that fails or throws is logged (the delete goes on). */
+    private fun tombstoneDeletedRow(rowId: String) {
+        val saved = runCatching { zchatPreferences.markPendingRowDeleted(rowId) }.getOrDefault(false)
+        if (!saved) Log.w("ZCHAT_SEND", "A deleted row's tombstone was not saved")
+    }
+
+    /** ZC-2160: whether [rowId] has a tombstone ([tombstoneDeletedRow]); a store that cannot be read says no. */
+    private fun rowTombstoned(rowId: String): Boolean =
+        runCatching { zchatPreferences.getDeletedPendingRowIds().contains(rowId) }.getOrDefault(false)
 
     /**
      * ZC-1352: anything else the user can see in [peer]'s chat, beside the row being deleted: a stored row, one on this
@@ -22375,12 +27318,7 @@ class ChatViewModel(
      * the standing consent covers no setup for this contact: durably none, also after a restart, until [userStartsSetupAgain].
      * The contact's own KEX is answered by the normal rules: the KEXACK is not withdrawn here.
      */
-    private fun withdrawAutomaticSetup(peer: String) {
-        if (!zchatPreferences.setAutomaticSetupWithdrawn(peer, true)) {
-            Log.w("KEX", "A deleted first message's withdrawn setup was not saved")
-        }
-        queuedAutomaticSetups.removeAll { it.target == peer && it.kind in SETUP_KINDS_A_DELETED_ROW_WITHDRAWS }
-    }
+    private fun withdrawAutomaticSetup(peer: String): Boolean = withdrawAutomaticSetupOf(zchatPreferences, peer)
 
     /** ZC-1352 — the user sends or asks for the setup again, or the contact wrote first: the normal rules decide again. */
     private fun userStartsSetupAgain(peer: String) {
@@ -22633,7 +27571,7 @@ class ChatViewModel(
             // proposal. A Tunnel or Open request goes over the relays, free, and is never asked about.
             // ZC-1822: refused before any row; the Request dialog keeps its amount and reason.
             if (refusedByTheSpendableMargin(paidActionConfirmation(PaidAction.PAYMENT_REQUEST, 1).totalCost)) return false
-            askBeforePaying(PaidAction.PAYMENT_REQUEST, onChainMessages = 1) {
+            askBeforePaying(PaidAction.PAYMENT_REQUEST, onChainMessages = 1, peer = peerAddress) {
                 sendPaymentRequest(peerAddress, amountZatoshi, reason, costConfirmed = true)
             }
             return true
@@ -22766,30 +27704,35 @@ class ChatViewModel(
                             ?.messageId
                             ?.takeIf { (delivered || onlyPublicRelay) && it.isNotEmpty() }
                             ?.let { "$RELAY_ROW_PREFIX$it" } ?: pendingId
+                    // ZC-2798: the user's own copy already under finalId (the same rumor) takes the result; no second row.
+                    // ZC-2820: a row of another message under finalId stays, this row keeps pendingId; a merge never
+                    // turns a delivered request FAILED. The store takes the row as resolved (id, status, reason).
+                    var resolvedRow: ChatMessage? = null
                     pendingMessages.update { list ->
-                        list.map { m ->
-                            if (m.id == pendingId) {
-                                m.copy(id = finalId, isPending = false, status = finalStatus, failureReason = failureReason)
-                            } else {
-                                m
-                            }
-                        }
+                        RowIds
+                            .rekeyed(list, pendingId, finalId, target = pendingChatMessage) { m ->
+                                m.copy(isPending = false, status = finalStatus, failureReason = failureReason)
+                            }.also { resolvedRow = it.resolved }
+                            .rows
                     }
-                    if (finalId != pendingId) zchatPreferences.removePendingMessage(pendingId)
+                    val storeId = resolvedRow?.id ?: finalId
+                    val storeStatus = resolvedRow?.status ?: finalStatus
+                    val storeReason = resolvedRow.let { if (it != null) it.failureReason else failureReason }
+                    if (storeId != pendingId) zchatPreferences.removePendingMessage(pendingId)
                     zchatPreferences.addPendingMessage(
                         ZchatPreferences.PendingMessageData(
-                            id = finalId,
+                            id = storeId,
                             text = reason.ifEmpty { "Payment request" },
                             timestampMillis = pendingChatMessage.timestamp.toEpochMilli(),
                             peerAddress = peerAddress,
                             isOutgoing = true,
                             isPending = false,
-                            status = finalStatus.name,
+                            status = storeStatus.name,
                             paymentRequestAmountZatoshi = amountZatoshi,
                             paymentRequestReason = reason,
                             // Never submitted on-chain: a FAILED free request stays freely resendable after a reload.
                             submitTracked = true,
-                            failureReason = failureReason,
+                            failureReason = storeReason,
                             // ZC-421: a request keeps its one rumor whatever the outcome; a row without one takes what the
                             // publish left.
                             relayRumorAtSec = if (requestPair?.rumorId != null) requestPair.atSec else sent?.atSec,
@@ -22938,6 +27881,21 @@ class ChatViewModel(
         // no address to pay. Refuse before the claim and before anything is built, and say why.
         if (!ZMSGConstants.isBareAddressShaped(peerAddress)) {
             _sendMessageState.value = SendMessageState.Error(ChatSendCopy.PAYMENT_SENDER_UNKNOWN)
+            return
+        }
+        // ZC-2820: two different requests under this id (rows keep their real id, RowIds.unique): a fulfil names the
+        // id only, so the requester could match it to the other request. Neither row pays.
+        val shownRows =
+            (_chatListState.value as? ChatListState.Success)
+                ?.conversations
+                ?.firstOrNull { it.peerAddress == peerAddress }
+                ?.messages
+                .orEmpty()
+        // Each list on its own: a shown row and its pending source may differ in form, never two requests in one list.
+        if (RowIds.ambiguousRequest(pendingMessages.value, originalRequestId) ||
+            RowIds.ambiguousRequest(shownRows, originalRequestId)
+        ) {
+            _sendMessageState.value = SendMessageState.Error(ChatSendCopy.PAYMENT_REQUEST_AMBIGUOUS)
             return
         }
 
@@ -23626,6 +28584,8 @@ class ChatViewModel(
         for (kind in HANDSHAKE_OFFER_KINDS) {
             for (entry in entries) {
                 if (entry.kind != kind || entry.state != SendAttemptState.NOT_SENT) continue
+                // ZC-1274 (2.6): a bundle proven not sent shows no notice; its row's Retry is the only offer.
+                if (entry.reason == BundleAttemptPayload.REASON) continue
                 if (entry.subject in offers || entry.key in retryInFlight) continue
                 if (ledgerIdentityStands(entry) != true || ledgerSettledAnotherWay(entry)) continue
                 offers[entry.subject] = HandshakeOffer(kind, entry.startedAtMillis)
@@ -23637,6 +28597,8 @@ class ChatViewModel(
     private suspend fun refreshHandshakeNotSent() {
         if (sendAttempts == null) return
         _handshakeNotSent.value = handshakeOffers()
+        // ZC-2848, ZC-2846: a pass may have proven an Accept's answer not sent: every Accept line is drawn again.
+        acceptWaitsChanged()
     }
 
     /** F8: read [handshakeNotSent] from the ledger now (a chat opened). It only reads; nothing is sent or paid. */
@@ -23678,6 +28640,8 @@ class ChatViewModel(
     ) {
         // ZC-739: no Retry is asked or paid while the contact's new key waits for the user; the tap says why.
         if (blockedByKeyChange(peerAddress)) return
+        // ZC-4069 (GPT r2 item 2): the user's Retry ends a Sapling-deposit block on this contact's automatic legs.
+        endSaplingDepositBlock(peerAddress)
         viewModelScope.launch {
             try {
                 if (keystoneAccountSelected()) {
@@ -23709,7 +28673,7 @@ class ChatViewModel(
     ) {
         // ZC-1822: the notice stays for a later Retry.
         if (refusedByTheSpendableMargin(paidActionConfirmation(PaidAction.HANDSHAKE_RETRY, 1).totalCost)) return
-        askBeforePaying(PaidAction.HANDSHAKE_RETRY, onChainMessages = 1) {
+        askBeforePaying(PaidAction.HANDSHAKE_RETRY, onChainMessages = 1, peer = peerAddress) {
             processSendScope().launch(Dispatchers.Main.immediate) { runHandshakeRetry(peerAddress, offer) }
         }
     }
@@ -23747,6 +28711,8 @@ class ChatViewModel(
         }
         try {
             refreshHandshakeNotSent()
+            // ZC-4069 (final round): the user's Retry ends the contact's block; a block found after it is this Retry's own.
+            endSaplingDepositBlock(peerAddress)
             if (keystoneAccountSelected()) {
                 _sendMessageState.value = SendMessageState.Error(ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP)
                 return
@@ -23812,7 +28778,7 @@ class ChatViewModel(
                     else -> null
                 }
             above?.let { actual ->
-                askKexAnswerTruePrice(actual, PaidAction.OWN_SETUP_TRUE_PRICE) { price ->
+                askKexAnswerTruePrice(actual, PaidAction.OWN_SETUP_TRUE_PRICE, peer = peerAddress) { price ->
                     processSendScope().launch(Dispatchers.Main.immediate) { runHandshakeRetry(peerAddress, offer, price) }
                 }
                 return
@@ -23823,10 +28789,15 @@ class ChatViewModel(
                 MemoSendOutcome.MAY_HAVE_BEEN_SENT ->
                     _sendMessageState.value = SendMessageState.Error(SubmitAttemptProof.MAY_HAVE_BEEN_SENT)
                 MemoSendOutcome.NOTHING_SENT, null -> {
-                    // A storage text the payer already raised stays; otherwise the Reconnect error.
+                    // A storage text the payer already raised stays; otherwise the Reconnect error. ZC-4069 (Fable F1,
+                    // final round): this Retry refused as a Sapling deposit says that, naming the contact and the step.
                     val shown = (_sendMessageState.value as? SendMessageState.Error)?.message
-                    if (shown != ChatSendCopy.STORAGE_PAUSED_PAID_STEP && shown != ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP) {
-                        _sendMessageState.value = SendMessageState.Error(ChatSendCopy.RECONNECT_FAILED)
+                    val deposit = saplingDepositRefusedPeers[peerAddress]?.text
+                    when {
+                        deposit != null ->
+                            _sendMessageState.value = SendMessageState.Error(saplingStepNotice(peerAddress, deposit, group = false))
+                        shown != ChatSendCopy.STORAGE_PAUSED_PAID_STEP && shown != ChatSendCopy.KEYSTONE_AUTOMATIC_SETUP ->
+                            _sendMessageState.value = SendMessageState.Error(ChatSendCopy.RECONNECT_FAILED)
                     }
                 }
             }
@@ -23892,6 +28863,8 @@ class ChatViewModel(
         val ledger = sendAttempts?.ledger ?: return
         try {
             if (ledger.all().none { it.kind != SendAttemptKind.ROTATION }) {
+                // ZC-2302 item 8: a complete pass of a wallet with no entries still drops another wallet's bundle maps.
+                if (historyScanComplete) dropBundleMapsOfAnotherWallet()
                 refreshHandshakeNotSent()
                 return
             }
@@ -23900,8 +28873,10 @@ class ChatViewModel(
                 SendAttemptProof.clearAll()
                 return
             }
+            var passGeneration: Long? = null
             sendAttemptLedgerMutex.withLock {
                 val generation = zchatPreferences.walletScopeGeneration()
+                passGeneration = generation
                 val proofEpoch = SendAttemptProof.epoch()
                 val entries = ledger.all().filter { it.kind != SendAttemptKind.ROTATION }
                 if (entries.isEmpty()) return@withLock
@@ -23913,12 +28888,16 @@ class ChatViewModel(
                 val mined =
                     synchronized(ZchatPreferences.walletScopeLock) { zbootPass.mined.mapValues { it.value.toSet() } }
                 val pass = LedgerPass(generation, proofEpoch, read, knownChainTip(), entries, mined, rowIds)
+                synchronized(ZchatPreferences.walletScopeLock) { if (bundleMapsWallet() == generation) lastZbootMined = mined }
                 for (entry in entries) {
                     // A wallet change ends the pass: nothing more is written.
                     if (zchatPreferences.walletScopeGeneration() != generation) break
                     reconcileLedgerEntry(ledger, pass, entry)
                 }
             }
+            // ZC-1274 (2.6): outside the pass's fence, under each contact's claims (busy: the next pass). ZC-2302 item 11:
+            // only in the pass's own wallet.
+            passGeneration?.let(::settleBundleSets)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -23943,21 +28922,31 @@ class ChatViewModel(
         }
         // Only against the account that made the attempt (a record with no account: by its ids only, below).
         if (entry.accountHash != null && entry.accountHash != pass.read.accountHash) return
-        when (ledgerIdentityStands(entry)) {
-            // A doubt: nothing is written and nothing is shown.
-            null -> return
-            false -> {
-                // A positively new identity: the old key is not the key of the next attempt.
-                SendAttemptProof.clear(proofKey)
-                if (deleteLedgerEntry(ledger, pass, entry)) {
-                    Log.d("ZCHAT_PAY", "${entry.kind} attempt dropped: what it was made for has moved on")
-                    noteDroppedGroupEntry(entry)
+        // ZC-1274 (2.6): a bundle's entries end only as a set (a Reset deletes the pair; a relay-key rotation never deletes
+        // the ZBOOT entry alone while its KEX partner stands): the chain judges them by their txid, whatever the identity.
+        val bundle = entry.reason == BundleAttemptPayload.REASON
+        if (!bundle) {
+            when (ledgerIdentityStands(entry)) {
+                // A doubt: nothing is written and nothing is shown.
+                null -> return
+                false -> {
+                    // A positively new identity: the old key is not the key of the next attempt.
+                    SendAttemptProof.clear(proofKey)
+                    if (deleteLedgerEntry(ledger, pass, entry)) {
+                        Log.d("ZCHAT_PAY", "${entry.kind} attempt dropped: what it was made for has moved on")
+                        noteDroppedGroupEntry(entry)
+                    }
+                    return
                 }
-                return
+                true -> Unit
             }
-            true -> Unit
         }
         val chain = ChainView(pass.read.tip, pass.read.transactions)
+        // ZC-1274 (2.6 "A set with no txid"): mined only by our mined KEX of its key; not sent only by the anchor rule.
+        if (bundle && entry.txIds.isEmpty()) {
+            judgeBundleNoIdEntry(ledger, pass, entry, proofKey)
+            return
+        }
         when (entry.state) {
             SendAttemptState.MINED ->
                 when (val step = SendAttemptLedgerRules.minedStep(entry, chain)) {
@@ -24012,7 +29001,7 @@ class ChatViewModel(
         val proven = SendAttemptProof.observe(proofKey, verdict, pass.read.tip)
         // ZC-773 beside the ledger: this pass read a mined ZBOOT of this identity for this contact, and this attempt's
         // own transaction is dead. The identity is delivered by another route: no notice, no Retry.
-        if (verdict == SendAttemptVerdict.NotSent && zbootMinedAnotherWay(pass, judged)) {
+        if (verdict == SendAttemptVerdict.NotSent && judged.reason != BundleAttemptPayload.REASON && zbootMinedAnotherWay(pass, judged)) {
             SendAttemptProof.clear(proofKey)
             deleteLedgerEntry(ledger, pass, judged)
             return
@@ -24046,6 +29035,66 @@ class ChatViewModel(
                 }
             SendAttemptLedgerRules.Step.DeleteDeep, SendAttemptLedgerRules.Step.Reopen -> Unit
         }
+    }
+
+    /**
+     * ZC-1274 (2.6 "A set with no txid", inside the pass's region: it writes the ledger only) — an entry of a bundle set
+     * that never got its txid (a kill between the stamp and the ids commit): it is MINED once our mined KEX of the set's
+     * key to the contact is read (any other mined payment is no candidate), and NOT_SENT only by the release-anchor rule
+     * (SendAttemptRules.window, 156 blocks from NU7), on two fresh rising reads. A MINED one is deleted when deep.
+     */
+    @Suppress("ReturnCount")
+    private fun judgeBundleNoIdEntry(
+        ledger: co.electriccoin.zcash.ui.common.sendattempt.SendAttemptLedger,
+        pass: LedgerPass,
+        entry: SendAttemptEntry,
+        proofKey: String,
+    ) {
+        val tip = pass.read.tip ?: return
+        val payload = BundleAttemptPayload.of(entry) ?: return
+        val kexKey =
+            if (entry.kind == SendAttemptKind.KEX) {
+                entry.identity
+            } else {
+                pass.entries
+                    .firstOrNull {
+                        it.kind == SendAttemptKind.KEX && it.subject == entry.subject && BundleAttemptPayload.of(it)?.rowId == payload.rowId
+                    }?.identity
+            }
+        if (entry.state == SendAttemptState.MINED) {
+            val mined = entry.minedHeight ?: return
+            if (tip - mined >= SendAttemptRules.reorgMargin(mined)) deleteLedgerEntry(ledger, pass, entry)
+            return
+        }
+        if (entry.state != SendAttemptState.LIVE) return
+        minedOwnKexHeight(entry.subject, kexKey)?.let { height ->
+            SendAttemptProof.clear(proofKey)
+            commitLedger(pass, entry) { ledger.settleMined(entry.key, entry.startedAtMillis, height, it) }
+            return
+        }
+        var judged = entry
+        if (entry.releaseAnchorHeight == null) {
+            val network = pass.network ?: return
+            val anchor = maxOf(network, tip)
+            if (!commitLedger(pass, entry) { ledger.setAnchor(entry.key, entry.startedAtMillis, anchor, it) }) return
+            judged = entry.copy(releaseAnchorHeight = anchor)
+        }
+        val anchor = judged.releaseAnchorHeight ?: return
+        val verdict =
+            if (tip >= anchor + SendAttemptRules.window(anchor, legacy = false)) {
+                SendAttemptVerdict.NotSent
+            } else {
+                SendAttemptVerdict.Waiting(null, tip)
+            }
+        val proven = SendAttemptProof.observe(proofKey, verdict, tip)
+        if (verdict != SendAttemptVerdict.NotSent || !proven) return
+        val committed =
+            commitLedger(pass, judged) { stillJudged ->
+                SendAttemptProof.ifEpoch(pass.proofEpoch) {
+                    ledger.markNotSent(judged.key, judged.startedAtMillis, tip, stillJudged)
+                } == true
+            }
+        if (committed) SendAttemptProof.clear(proofKey)
     }
 
     /** F8: the contact a no-id entry's candidates are matched against ("" when the entry names none). */
@@ -24126,6 +29175,8 @@ class ChatViewModel(
         entry: SendAttemptEntry,
     ) {
         if (ledger.attemptRunning(entry.key) || entry.key in GroupViewModel.groupResendsInFlight) return
+        // ZC-1274 (2.6): a bundle's set is exempt from the "another way" deletes and has no effect: the settle ends it.
+        if (entry.reason == BundleAttemptPayload.REASON) return
         if (zbootMinedAnotherWay(pass, entry) || ledgerSettledAnotherWay(entry)) {
             deleteLedgerEntry(ledger, pass, entry)
             return
@@ -24858,6 +29909,7 @@ class ChatViewModel(
                 askBeforePaying(
                     confirmation,
                     onDecline = undo,
+                    peer = peerAddress,
                 ) {
                     val accepted =
                         sendReply(
@@ -25156,7 +30208,7 @@ class ChatViewModel(
             zchatPreferences.getConversationMode(peerAddress) == co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT
         ) {
             if (refusedByTheSpendableMargin(paidActionConfirmation(PaidAction.REACTION, 1).totalCost)) return // ZC-1822
-            askBeforePaying(PaidAction.REACTION, onChainMessages = 1) {
+            askBeforePaying(PaidAction.REACTION, onChainMessages = 1, peer = peerAddress) {
                 sendReaction(peerAddress, messageId, emoji, costConfirmed = true)
             }
             return
@@ -25311,8 +30363,17 @@ class ChatViewModel(
         // soonest pending note's mined height (ZIP 315 defaults, see ConfirmationProgress).
         // ZC-1271: a row waiting for its funds counts them whichever pools the wallet holds.
         val progress = soonestConfirmationProgress(networkHeight, pendingReceipts)
-        if (!status.isIronwoodConfirming) return status.copy(pendingFundsProgress = progress)
-        return status.copy(confirmationProgress = progress, pendingFundsProgress = progress)
+        // ZC-2955: a waiting first message shows the receipt that pays it (its key exchange and message at their least),
+        // never the soonest one, which may be our own change too small to pay it.
+        val sendWait =
+            sendWaitProgress(
+                networkHeight = networkHeight,
+                receipts = pendingReceipts,
+                spendableZat = walletAccount.unified.ironwood.available.value,
+                needZat = FIRST_MESSAGE_LEGS * onChainSendMinimumCost().value,
+            )
+        if (!status.isIronwoodConfirming) return status.copy(pendingFundsProgress = sendWait)
+        return status.copy(confirmationProgress = progress, pendingFundsProgress = sendWait)
     }
 
     /**
@@ -26384,7 +31445,10 @@ class ChatViewModel(
         timestamp: Instant?,
         sealSender: String?,
     ): AnnounceState {
-        if (info == null || !info.isActive || eventId == null || sealSender == null || timestamp == null) return seenState
+        if (info == null || eventId == null || sealSender == null || timestamp == null) return seenState
+        // ZC-691 (spec draft 4, 2.4): a group this phone is no longer in keeps the copy only while the invite waits for
+        // the proof of the stored admin key (keyState is NOT_APPLICABLE there, so the stored source is read directly).
+        if (!info.isActive && !reinviteWaitsForProof(groupId, info, seenState, json, sealSender)) return seenState
         val tooLong =
             payload.length > KeptAdminChange.MAX_PAYLOAD_CHARS ||
                 eventId.length > KeptAdminChange.MAX_ID_CHARS ||
@@ -26400,7 +31464,7 @@ class ChatViewModel(
                 unwraps &&
                     keyEpoch >= 0 &&
                     GroupAdminCheck.finishedChatKey(zchatPreferences, sealSender) != null &&
-                    GroupAdminCheck.needsConfirmation(groupAdminKeyState(groupId))
+                    (!info.isActive || GroupAdminCheck.needsConfirmation(groupAdminKeyState(groupId)))
             if (!keep) return seenState
             val now = System.currentTimeMillis()
             val incoming =
@@ -26490,7 +31554,13 @@ class ChatViewModel(
                 try {
                     withGroupLock(groupId) {
                         val holdsInvite = announceState(groupId).keptAdminChanges.any { it.kind == KeptAdminChange.INVITE }
-                        if (holdsInvite && groupAdminKeyState(groupId) == AdminKeyState.OK) handOverKeptReinvites(groupId)
+                        // ZC-691: also a group this phone is no longer in whose admin key was proven (its state reads
+                        // NOT_APPLICABLE): the hand-over, then the offer of the invite it handed over.
+                        val inactiveTrusted = holdsInvite && inactiveWithTrustedAdmin(groupId)
+                        if (holdsInvite && (inactiveTrusted || groupAdminKeyState(groupId) == AdminKeyState.OK)) {
+                            handOverKeptReinvites(groupId)
+                            if (inactiveTrusted) offerKeptReinvite(groupId)
+                        }
                     }
                 } catch (e: Exception) {
                     Log.e("ZCHAT_GROUP", "Kept re-invites of $groupId not handed over before the pass (${e.javaClass.simpleName})")
@@ -26500,6 +31570,270 @@ class ChatViewModel(
             Log.e("ZCHAT_GROUP", "Kept re-invites not handed over before the pass (${e.javaClass.simpleName})")
         }
     }
+
+    // ── ZC-691 (KI-408): the stored proof of a group's admin key ─────────────────────────────────────────────────────
+
+    /** ZC-691 — the chat at [address] has no pre-update mark and no claim mark; a store that cannot say counts as marked. */
+    private fun keyUnmarked(address: String): Boolean =
+        runCatching { zchatPreferences.getLegacyKeyMark(address) == null && zchatPreferences.getKeyClaim(address) == null }
+            .getOrDefault(false)
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 writer 1) — the source a join writes with the creator key [creatorPub] it captured:
+     * `j` only when `k2` was unwrapped by the chat at the claimed inviter address [inviter] ([unwrappedByInviter], never
+     * the #197 fallback), that chat still holds [creatorPub], is a completed key exchange ([hasCompletedKeyExchange])
+     * and has no pre-update mark and no claim mark; otherwise none, and the group asks. Read under the key monitor;
+     * call inside the join's write (the group lock, then the held-reply and wallet-scope locks).
+     */
+    private fun joinSource(
+        inviter: String,
+        creatorPub: String?,
+        unwrappedByInviter: Boolean,
+    ): String? =
+        synchronized(peerKeyMonitor) {
+            val joined =
+                unwrappedByInviter &&
+                    !creatorPub.isNullOrEmpty() &&
+                    zchatPreferences.getE2EPeerPublicKey(inviter) == creatorPub &&
+                    hasCompletedKeyExchange(inviter) &&
+                    keyUnmarked(inviter)
+            if (joined) GroupAdminCheck.SOURCE_JOINED else null
+        }
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 writer 2, the `j` rule under the owner's "stay silent", W-197) — [info], an active group,
+     * was joined on 2.13 ([GroupAdminCheck.firstJoinOn213]) and the chat at its stored creator address (as stored, no
+     * alias) is a completed key exchange, unmarked, and holds exactly the stored key.
+     */
+    private fun joinedThroughAdminChat(
+        groupId: String,
+        info: GroupInfo,
+    ): Boolean {
+        val address = info.creatorAddress
+        return info.isActive &&
+            GroupAdminCheck.firstJoinOn213(zchatPreferences, groupId) &&
+            zchatPreferences.getE2EPeerPublicKey(address) == info.creatorPublicKey &&
+            hasCompletedKeyExchange(address) &&
+            keyUnmarked(address)
+    }
+
+    /** ZC-691 — the letter the sweep can write for [info] now: `p` first, then `j`; null when neither holds. */
+    private fun sweepSource(
+        groupId: String,
+        info: GroupInfo,
+    ): String? =
+        when {
+            GroupAdminCheck.chatAtAddressProves(zchatPreferences, info, verified = true) -> GroupAdminCheck.SOURCE_PROVEN
+            joinedThroughAdminChat(groupId, info) -> GroupAdminCheck.SOURCE_JOINED
+            else -> null
+        }
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 and 2.3) — write [letter] for [groupId]'s stored creator key when [proves] holds. Under
+     * the group lock, the wallet-scope lock and the key monitor, in that order, the record is read again and every
+     * condition with it: a stored key with no trusted source, not this phone's own group, [proves], and the wallet still
+     * [walletGeneration] (when given). The record is written once, durably, with the key unchanged and its source; a
+     * refused write changes nothing (the next pass tries again). After a write, the tail ([afterCreatorKeyProven]) runs
+     * inside the group lock, after leaving the other two, as the confirmation does. @return [ProofWrite.WRITTEN] when it
+     * was written; [ProofWrite.REFUSED] (ZC-2322) when the group qualified but the store refused the write or the wallet
+     * changed; [ProofWrite.NOT_ELIGIBLE] otherwise.
+     */
+    private fun proveCreatorKey(
+        groupId: String,
+        letter: String,
+        walletGeneration: Long?,
+        proves: (GroupInfo) -> Boolean,
+    ): ProofWrite =
+        withGroupLock(groupId) {
+            var outcome = ProofWrite.NOT_ELIGIBLE
+            val proven =
+                synchronized(ZchatPreferences.walletScopeLock) {
+                    synchronized(peerKeyMonitor) {
+                        val sameWallet = walletGeneration == null || zchatPreferences.walletScopeGeneration() == walletGeneration
+                        val info = zchatPreferences.getGroupInfo(groupId)?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) }
+                        val written =
+                            info
+                                ?.takeIf {
+                                    GroupAdminCheck.creatorKeyUnproven(it) &&
+                                        !isGroupAnnouncer(groupId, it) &&
+                                        proves(it)
+                                }?.let { it.withCreatorKey(it.creatorPublicKey, letter) }
+                        if (written != null) outcome = ProofWrite.REFUSED
+                        written?.takeIf {
+                            val record = mapOf(groupId to ZMSGGroupProtocol.serializeGroupInfo(it))
+                            // ZC-2323: the member-list re-arm goes BEFORE the proof (zero is harmless while the key is
+                            // unproven); a refused re-arm means no proof, and the next pass does both.
+                            sameWallet &&
+                                (!it.isActive || reArmRosterQuery(groupId)) &&
+                                runCatching { zchatPreferences.saveGroupInfosDurably(record) }.getOrDefault(false)
+                        }
+                    }
+                }
+            if (proven != null) {
+                Log.d("ZCHAT_GROUP", "Admin key of $groupId proven (source $letter)")
+                afterCreatorKeyProven(groupId, proven)
+                outcome = ProofWrite.WRITTEN
+            }
+            outcome
+        }
+
+    /** ZC-2322 — what [proveCreatorKey] did: wrote the source, found the group not eligible, or was refused. */
+    private enum class ProofWrite { WRITTEN, NOT_ELIGIBLE, REFUSED }
+
+    /**
+     * ZC-691 (spec draft 4, 2.3 "The tail") — after a source was written for [groupId] ([info], the record written),
+     * inside its group lock: the pass number is recorded and the pass signal raised (the next pass judges the admin's
+     * changes again and runs the kept ones); in an active group the member-list query is re-armed and one free relay
+     * roster query goes to the chat at the admin's address (never on the chain; when it does not go, the next open of
+     * the group sends it). The kept re-invites are handed over (and offered, in a group this phone is no longer in) by
+     * [handOverKeptReinvitesBeforeLoop]: for the sweep in the same pass, right after it; for the probe's answer in the
+     * pass the raised signal begins. The one hand-over function keeps its two call sites (the confirmation, the pass).
+     */
+    private fun afterCreatorKeyProven(
+        groupId: String,
+        info: GroupInfo,
+    ) {
+        adminConfirmedAtPass[groupId] = historyPassCounter.get()
+        historyPassSignal.update { it + 1 }
+        if (info.isActive) {
+            // ZC-2323: the member-list query was re-armed before the proof was written ([proveCreatorKey]).
+            // Relay only, and where Back does not reach; the send itself runs outside the locks, in that scope.
+            processSendScope().launch { sendRosterQuery(groupId, info.creatorAddress) }
+        }
+    }
+
+    /**
+     * ZC-2323 (spec draft 4, 2.3 tail step 3) — re-arm [groupId]'s member-list query (`rosterQueryAtMs = 0`) before its
+     * admin's proof is written, under the group lock. @return whether it is re-armed (already, or the store took it).
+     */
+    private fun reArmRosterQuery(groupId: String): Boolean {
+        val state = announceState(groupId)
+        if (state.rosterQueryAtMs == 0L || saveAnnounceState(groupId, state.copy(rosterQueryAtMs = 0L))) return true
+        Log.w("ZCHAT_GROUP", "Member-list query of $groupId not re-armed (store refused); the admin's proof waits")
+        return false
+    }
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 writer 2) — the sweep before each pass loop: for every group this phone did not create
+     * that stores a creator key with no trusted source, `p` when the chat at its creator address proves it
+     * ([GroupAdminCheck.chatAtAddressProves], marked as verified), else, for an active group, `j` when it was joined on
+     * 2.13 through that chat ([joinedThroughAdminChat]); each written by [proveCreatorKey] with its tail. Runs on the
+     * pass's thread. A group whose read throws is left for the next pass. The first sweep of a process logs one count
+     * line first ([logCreatorKeyCounts]).
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun proveCreatorKeysBeforeLoop(pass: HistoryPass) {
+        try {
+            if (zchatPreferences.walletScopeGeneration() != pass.walletGeneration) return
+            val groupIds = zchatPreferences.getAllGroupIds()
+            if (creatorKeyCountsLogged.compareAndSet(false, true)) logCreatorKeyCounts(groupIds)
+            for (groupId in groupIds) {
+                try {
+                    val info = zchatPreferences.getGroupInfo(groupId)?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) } ?: continue
+                    if (!GroupAdminCheck.creatorKeyUnproven(info) || isGroupAnnouncer(groupId, info)) continue
+                    val letter = sweepSource(groupId, info) ?: continue
+                    proveCreatorKey(groupId, letter, pass.walletGeneration) { now -> sweepSource(groupId, now) == letter }
+                } catch (e: Exception) {
+                    Log.e("ZCHAT_GROUP", "Admin key of $groupId not swept before the pass (${e.javaClass.simpleName})")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("ZCHAT_GROUP", "Admin keys not swept before the pass (${e.javaClass.simpleName})")
+        }
+    }
+
+    /**
+     * ZC-691 (spec draft 4, 2.6) — one log line with counts only (no ids), before any write of the first sweep of a
+     * process. It stores nothing and gates nothing.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun logCreatorKeyCounts(groupIds: Collection<String>) {
+        try {
+            val counts = sortedMapOf<String, Int>()
+            for (groupId in groupIds) {
+                val stored = runCatching { zchatPreferences.getGroupInfo(groupId) }.getOrNull()
+                val info = stored?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) }
+                if (info == null || info.creatorPublicKey.isNullOrEmpty() || isGroupAnnouncer(groupId, info)) continue
+                val address = info.creatorAddress
+                val bucket =
+                    when {
+                        !info.isActive -> "inactive"
+                        GroupAdminCheck.trustedCreatorKey(info) != null -> "trusted"
+                        sweepSource(groupId, info) == GroupAdminCheck.SOURCE_PROVEN -> "would_p"
+                        sweepSource(groupId, info) == GroupAdminCheck.SOURCE_JOINED -> "would_j"
+                        zchatPreferences.getE2EPeerPublicKey(address) != info.creatorPublicKey -> "asks_key_elsewhere"
+                        GroupAdminCheck.firstJoinOn213(zchatPreferences, groupId) -> "asks_marked_chat"
+                        else -> "asks_from_2124"
+                    }
+                counts.merge(bucket, 1, Int::plus)
+            }
+            Log.i("ZCHAT_GROUP", "Admin key sources at the first sweep: $counts")
+        } catch (e: Exception) {
+            Log.w("ZCHAT_GROUP", "Admin key counts not read (${e.javaClass.simpleName})")
+        }
+    }
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 writer 4) — the contact at [peerAddress] answered this phone's Shielded probe: `p` for
+     * every group whose stored creator address is [peerAddress] and whose stored key that chat proves without the
+     * verified flag ([GroupAdminCheck.chatAtAddressProves]), written before the mark is released ([clearLegacyMarkByAnswer]).
+     * @return false (ZC-2322) when such a group's write was refused: the mark and its probe record stay, so the answer is
+     * read again by the next pass.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun proveGroupsByAnswer(peerAddress: String): Boolean {
+        var allWritten = true
+        try {
+            val generation = zchatPreferences.walletScopeGeneration()
+            for (groupId in zchatPreferences.getAllGroupIds()) {
+                var matched = false
+                try {
+                    val info = zchatPreferences.getGroupInfo(groupId)?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) } ?: continue
+                    if (info.creatorAddress != peerAddress || !GroupAdminCheck.creatorKeyUnproven(info)) continue
+                    matched = true
+                    val outcome =
+                        proveCreatorKey(groupId, GroupAdminCheck.SOURCE_PROVEN, generation) { now ->
+                            now.creatorAddress == peerAddress &&
+                                GroupAdminCheck.chatAtAddressProves(zchatPreferences, now, verified = false)
+                        }
+                    if (outcome == ProofWrite.REFUSED) {
+                        Log.w("ZCHAT_GROUP", "Admin key of $groupId not proven by the answer (store refused); the mark stays")
+                        allWritten = false
+                    }
+                } catch (e: Exception) {
+                    Log.e("ZCHAT_GROUP", "Admin key of $groupId not proven by the answer (${e.javaClass.simpleName})")
+                    // ZC-2327: a group of this chat whose proof read threw keeps the mark; another creator's does not.
+                    if (matched) allWritten = false
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("ZCHAT_GROUP", "Admin keys not proven by the answer (${e.javaClass.simpleName})")
+            allWritten = false
+        }
+        return allWritten
+    }
+
+    /** ZC-691 — [groupId] is a group this phone is no longer in, not its own, whose stored admin key is proven. */
+    private fun inactiveWithTrustedAdmin(groupId: String): Boolean {
+        val info = zchatPreferences.getGroupInfo(groupId)?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) } ?: return false
+        return !info.isActive && !isGroupAnnouncer(groupId, info) && GroupAdminCheck.trustedCreatorKey(info) != null
+    }
+
+    /**
+     * ZC-691 (spec draft 4, 2.4) — a re-invite ([json]) to [groupId] waits for the proof of the admin's key: the stored
+     * key has no trusted source, the group is not this phone's own, and the invite passes the creator test
+     * ([reinviteFromCreator]) under the stored key.
+     */
+    private fun reinviteWaitsForProof(
+        groupId: String,
+        info: GroupInfo,
+        state: AnnounceState,
+        json: org.json.JSONObject,
+        authenticatedSender: String?,
+    ): Boolean =
+        GroupAdminCheck.creatorKeyUnproven(info) &&
+            !isGroupAnnouncer(groupId, info) &&
+            reinviteFromCreator(groupId, info, state, json, authenticatedSender, creatorPub = info.creatorPublicKey) != null
 
     /**
      * ZC-704 (KI-25 R19) — the hook at the end of every history pass that reaches its end, after its loop handed the
@@ -26570,7 +31904,15 @@ class ChatViewModel(
         val info = groupInfo()
         if (info == null || !info.isActive || isGroupAnnouncer(groupId, info)) {
             if (!zchatPreferences.flushGroupStores()) return
-            writeKeptAdminChanges(groupId, keptUnder) { emptyList() }
+            // ZC-691 (spec draft 4, 2.4): a group this phone is no longer in keeps its re-invites while it stores an admin
+            // key, under the 90-day rule (and the one-per-signer-chat rule of the keep), until the hand-over takes them:
+            // while the key waits for the proof, and also once it was proven in this pass (the probe's answer, or the
+            // sweep of another view model's pass) and the hand-over before the next loop has not run yet (ZC-2295).
+            val keepInvites =
+                info != null && !info.isActive && !isGroupAnnouncer(groupId, info) && !info.creatorPublicKey.isNullOrEmpty()
+            writeKeptAdminChanges(groupId, keptUnder) { now ->
+                if (keepInvites) now.filter { it.kind == KeptAdminChange.INVITE && live.containsKey(it.id) } else emptyList()
+            }
             return
         }
         val beganAfter = GroupAdminCheck.passBeganAfterConfirmation(pass.number, adminConfirmedAtPass[groupId])
@@ -27327,6 +32669,9 @@ class ChatViewModel(
             // Round 8 D4: true when the key was unwrapped under a key exchange with the inviter (k2, or enc_key under
             // our key for them). Only a key that did NOT come that way can come from an address we never chatted with.
             var keyFromKeyExchange = false
+            // ZC-691: true only when the session with the chat at the claimed inviter address unwrapped `k2` (not the
+            // #197 fallback); with that chat complete and unmarked, the creator key is written with its source `j`.
+            var unwrappedByInviter = false
 
             if (json.has("k2")) {
                 // Compact invite (#194): group key wrapped under the authenticated KEX session shared
@@ -27341,7 +32686,10 @@ class ChatViewModel(
                 // canonical authenticated sender already resolves any address-rep drift.
                 var decoded = getE2ESharedKey(inviterAddress)?.let { E2EEncryption.decrypt(k2, it) }
                 // The inviter's session decrypted k2 directly → they are the creator; capture their key.
-                if (decoded != null) creatorPub = zchatPreferences.getE2EPeerPublicKey(inviterAddress)
+                if (decoded != null) {
+                    creatorPub = zchatPreferences.getE2EPeerPublicKey(inviterAddress)
+                    unwrappedByInviter = true
+                }
                 if (decoded == null && authenticatedSender == null) {
                     // #197 FALLBACK: the inviter may have embedded a DIFFERENT valid representation of
                     // its own unified address than the one WE stored its KEX session under — the SAME
@@ -27426,7 +32774,10 @@ class ChatViewModel(
                         setGroupKeyEpochNeverLower(groupId, keyEpoch)
                         val record =
                             if (finishing.creatorPublicKey == null) {
-                                finishing.copy(groupKey = key, creatorPublicKey = creatorPub)
+                                // ZC-691: with its source `j` only for a join through the complete, unmarked chat at the
+                                // claimed inviter address (read again here, under the locks).
+                                val source = joinSource(inviterAddress, creatorPub, unwrappedByInviter)
+                                finishing.copy(groupKey = key).withCreatorKey(creatorPub, source)
                             } else {
                                 finishing.copy(groupKey = key)
                             }
@@ -27479,7 +32830,6 @@ class ChatViewModel(
                 currentEpoch = 0,
                 groupKey = groupKeyBase64,
                 isActive = true,
-                creatorPublicKey = creatorPub  // #187 [7]: drift-robust control authorization at JOIN
             )
 
             // Create member list. Compact invites carry no roster, so seed it with the inviter
@@ -27544,8 +32894,11 @@ class ChatViewModel(
                         Log.d("ZCHAT_GROUP", "GROUP_INVITE $groupId from an address with no chat waits for Join; nothing sent")
                     }
 
-                    // Save group info and members
-                    zchatPreferences.saveGroupInfo(groupId, ZMSGGroupProtocol.serializeGroupInfo(groupInfo))
+                    // Save group info and members. #187 [7]: the creator key captured at JOIN (drift-robust control
+                    // authorization); ZC-691: with its source `j` only for a join through the complete, unmarked chat at
+                    // the claimed inviter address, read here under the locks; otherwise with none, and the group asks.
+                    val joinedInfo = groupInfo.withCreatorKey(creatorPub, joinSource(inviterAddress, creatorPub, unwrappedByInviter))
+                    zchatPreferences.saveGroupInfo(groupId, ZMSGGroupProtocol.serializeGroupInfo(joinedInfo))
                     zchatPreferences.saveGroupMembers(groupId, ZMSGGroupProtocol.serializeGroupMembers(members))
                     // Joined successfully — re-mark the gift-wrap seen (it was un-seen if this invite was ever
                     // deferred) so the relay stops redelivering it.
@@ -27773,10 +33126,15 @@ class ChatViewModel(
                                         previous == null || info == null -> refused(AdminConfirmRefusal.NOT_NEEDED)
                                         else -> {
                                             val store = zchatPreferences
-                                            val confirmed = info.copy(creatorPublicKey = shownKey)
+                                            // ZC-691: the key with its source `c`, in the key's own write.
+                                            val confirmed = info.withCreatorKey(shownKey, GroupAdminCheck.SOURCE_CONFIRMED)
                                             val record = mapOf(groupId to ZMSGGroupProtocol.serializeGroupInfo(confirmed))
+                                            // ZC-2323: the member-list re-arm goes before the key's write (zero is harmless
+                                            // while unconfirmed); a refused re-arm confirms nothing.
                                             // The one write, durable: the group's record with the confirmed key.
-                                            if (!runCatching { store.saveGroupInfosDurably(record) }.getOrDefault(false)) {
+                                            if (!reArmRosterQuery(groupId) ||
+                                                !runCatching { store.saveGroupInfosDurably(record) }.getOrDefault(false)
+                                            ) {
                                                 refused(AdminConfirmRefusal.STORE_REFUSED)
                                             } else if (store.getE2EPeerPublicKey(candidate) != shownKey) {
                                                 // The contact's key changed while the record was written: the record from
@@ -27804,6 +33162,8 @@ class ChatViewModel(
                         if (written is AdminConfirmOutcome.Confirmed) {
                             adminConfirmedAtPass[groupId] = historyPassCounter.get()
                             historyPassSignal.update { it + 1 }
+                            // ZC-691 (spec draft 4, 2.3 tail step 3; ZC-2299, ZC-2323): the member-list query was re-armed
+                            // before the key's write, so a query that does not go is sent by the next open of the group.
                             // Relay only, and where Back does not reach; the send itself runs outside the locks, in that scope.
                             processSendScope().launch { sendRosterQuery(groupId, candidate) }
                             // ZC-704 (KI-25 R19): a re-invite kept while the admin was not confirmed goes to ZC-294's
@@ -28535,6 +33895,15 @@ class ChatViewModel(
             // GR-OPEN G2 (finding 4c, SPEC §2.2): the creator's sealed plaintext-key re-invite passes it too. Every rule
             // above (used ids, newer than the removal) stands, and the key epoch is never below the floor.
             val from = reinviteFromCreator(groupId, info, state, json, authenticatedSender)
+            // ZC-691 (spec draft 4, 2.4): an invite that passes the creator test only under the stored key, which is not
+            // proven yet, waits for the proof (read again at every pass on the chain, kept over the relays); every
+            // other one is refused as before.
+            if (from == null && keyEpoch >= epochFloor && reinviteWaitsForProof(groupId, info, state, json, authenticatedSender)) {
+                Log.d("ZCHAT_GROUP", "Re-invite to inactive group $groupId waits for its admin's proof")
+                // ZC-2300: an on-chain invite is not kept; the group's settings show its waiting line from this marker.
+                if (authenticatedSender == null) GroupAdminCheck.markChainReinviteWaits(zchatPreferences, groupId)
+                return ReinviteOffer.Undecided
+            }
             if (from == null || keyEpoch < epochFloor) {
                 Log.w(
                     "ZCHAT_GROUP",
@@ -28589,8 +33958,9 @@ class ChatViewModel(
         state: AnnounceState,
         json: org.json.JSONObject,
         authenticatedSender: String?,
+        // ZC-691: the key the test is made under; only [offerGroupReopen]'s "waits for the proof" test passes the stored one.
+        creatorPub: String? = effectiveCreatorPublicKey(info),
     ): CreatorReinvite? {
-        val creatorPub = effectiveCreatorPublicKey(info)
         val k2 = json.optString("k2", "")
         // ZC-022 (KI-25 R2): on-chain, the one lookup of the contact that holds the creator's key, over the one address
         // set ([GroupAdminCheck]): the first holder with a session, else the first holder (which unwraps nothing).
@@ -28708,10 +34078,13 @@ class ChatViewModel(
 
     /**
      * KI-25 D1 (pair 3, ZC-598) — the creator's key of [info]'s group: the one stored in its record, and nothing else.
-     * It was written by a join (from the `k2` session), by the first start's one look, or by the user's confirmation.
      * A key held at the creator address is never taken as the creator's by itself, and nothing here writes.
+     * ZC-691 (KI-408): and only with the stored proof of how it was obtained ([GroupAdminCheck.trustedCreatorKey]: a
+     * join on 2.13 through the chat at the admin's address, that chat proven, or the user's Confirm). A key with no
+     * proof (planted while the phone ran 2.12.4, or written by the first start's one look) is not obeyed. Reads
+     * nothing live.
      */
-    private fun effectiveCreatorPublicKey(info: GroupInfo): String? = info.creatorPublicKey
+    private fun effectiveCreatorPublicKey(info: GroupInfo): String? = GroupAdminCheck.trustedCreatorKey(info)
 
     /**
      * Round 8 MA2 (design §5.1) — a member announce (GP) from the group's creator: "S is in the group" (A) or "S is no
@@ -29265,8 +34638,8 @@ class ChatViewModel(
             currentGroupAcceptTokens.clear()
             heldGroupAcceptsRestored.set(false)
             // C5 (REVIEW_B1-B3 item 9 note 5): the setups the previous wallet queued for the consent question, and
-            // its answers, are not this wallet's; its question must not count them.
-            AutomaticSetupQueue.clearAllStored(zchatPreferences)
+            // its answers, are not this wallet's; its question must not count them (ZC-2937: memory only, re-read).
+            AutomaticSetupQueue.clearForWalletChange()
             heldGroupAcceptsWaitLogged.clear()
             unfundedSetupWaitLogged.clear()
             heldGroupAcceptsGeneration = live
@@ -31422,6 +36795,14 @@ private data class KexAckSighting(
     val height: Long,
     val payloadPub: String?,
     val own: Boolean,
+)
+
+/** ZC-2805 (O3): one mined key exchange received this pass whose signature verified: its id, txid, height and key. */
+private data class ReceivedKexSighting(
+    val convId: String,
+    val txId: String,
+    val height: Long,
+    val payloadPub: String,
 )
 
 /** ZC-1571 (W-133): one mined, received key exchange whose signature verified: its id, txid, signed sender and key. */

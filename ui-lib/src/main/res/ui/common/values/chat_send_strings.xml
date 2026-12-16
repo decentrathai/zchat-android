@@ -12,11 +12,25 @@
     <string name="chat_send_payment_unconfirmed">Payment submitted — not confirmed yet, check your transactions</string>
     <string name="chat_send_reaction_unconfirmed">Reaction submitted — not confirmed yet</string>
     <string name="chat_send_retry_mode_changed">Keep the original chat mode and accept its message cost before retrying.</string>
+    <!-- ZC-2804: a funds-wait row stopped by a mode change; its stored row proves nothing was paid, the chat is on the relays. -->
+    <string name="chat_send_mode_stopped_nothing_paid">Not sent — nothing was paid. This chat changed mode: send it again as a new message (free over the relays), then delete this row.</string>
     <string name="chat_send_retry_storage_failed">Could not finish recording this retry. Your message is kept; check its status before trying again.</string>
     <string name="chat_send_retry_already_claimed">This message is already being handled in another chat screen.</string>
     <string name="chat_send_payment_request_not_connected">Payment request not sent — not connected. Tap Retry once the chat reconnects.</string>
     <string name="chat_send_waiting_for_block">Not sent yet — waiting for your funds to confirm. It will try again after the next block.</string>
     <string name="chat_send_sapling_crossing">This send would be paid from your Sapling balance into another pool, which makes the amount public on chain. Nothing was sent. Send an amount your Ironwood balance can cover.</string>
+    <!-- ZC-4069 (NU8, ZIP 219): a payment into the old Sapling pool from other funds was refused; nothing was sent or paid -->
+    <string name="chat_send_sapling_deposit">Not sent. Nothing was paid: from the December 2026 Zcash upgrade, ZChat can\'t pay into the old Sapling pool from your other funds. Ask for a current address.</string>
+    <!-- ZC-4069 review round 2: only the change would land in the old Sapling pool (no payment into it); nothing was sent or paid -->
+    <string name="chat_send_sapling_deposit_change">Not sent. Nothing was paid: from the December 2026 Zcash upgrade, ZChat can\'t build this payment from your funds. Try a smaller amount or ask for a current address.</string>
+    <!-- ZC-4069 (GPT r2 item 3, Fable F2 final round): an automatic chat-setup step to this contact (%1$s: its name) was refused as a payment into the old Sapling pool; a toast, money clause first; only this step paid nothing. -->
+    <string name="chat_send_sapling_step_refused">%1$s: setup step not sent, nothing paid. Zcash upgrade blocks paying the old Sapling pool.</string>
+    <!-- ZC-4069 (Fable F3 final round): the same, when only the change would land in the old Sapling pool; no amount advice (the user chose none), wait for funds to confirm. -->
+    <string name="chat_send_sapling_step_refused_change">%1$s: setup step not sent, nothing paid. Zcash upgrade bars it. Try again after your funds confirm.</string>
+    <!-- ZC-4069 (Fable nit N4 final round): a group step (a group accept or key grant) to this member (%1$s: the name) was refused as a payment into the old Sapling pool. -->
+    <string name="chat_send_sapling_group_step_refused">%1$s: group step not sent, nothing paid. Zcash upgrade blocks paying the old Sapling pool.</string>
+    <!-- ZC-4069 (Fable nit N4 final round): the same group step, when only the change would land in the old Sapling pool. -->
+    <string name="chat_send_sapling_group_step_refused_change">%1$s: group step not sent, nothing paid. Zcash upgrade bars it. Try again after your funds confirm.</string>
     <!-- R2-7 (c): the shortfall text (CreateChunkedMessageProposalUseCase.INSUFFICIENT_BALANCE_MESSAGE) and why a failed message was not sent (ChatSendCopy.FAILED_*). -->
     <string name="chat_send_insufficient_balance">Insufficient balance for a Shielded message, which costs at least 0.00017 ZEC. Add ZEC and try again. Open chats are free, but only with a contact whose chat key you have (⋮ → Conversation mode).</string>
     <!-- ZC-1417: the SDK's own figures for a Shielded message the wallet cannot pay now. %1$s = ZEC that can be spent now,
@@ -32,6 +46,22 @@
     <string name="chat_send_failed_short_setup_paid">Not sent — the setup for this chat went out, but this message did not: your wallet does not have enough spendable ZEC for it now. Tap Retry once your balance covers it.</string>
     <!-- ZC-1338, ZC-1363: Accept tapped while the funds still confirm; a toast, one sentence under 80 characters (the chat's line says the rest). -->
     <string name="chat_send_kex_answer_waits_for_funds">Nothing paid yet; your Accept goes by itself once your ZEC confirms.</string>
+    <!-- ZC-2802, ZC-2803: why an Accept tap on a chat request sent nothing. -->
+    <string name="chat_send_accept_request_not_waiting">This chat request is no longer waiting for your Accept, so nothing was sent or paid for this tap.</string>
+    <string name="chat_send_accept_request_key_replaced">Your contact\'s key changed after this request arrived, so nothing was sent or paid. Check the chat before you accept again.</string>
+    <string name="chat_send_accept_address_loading">Your wallet address is still loading, so nothing was sent or paid. Tap Accept again in a moment.</string>
+    <string name="chat_send_accept_no_key_pair">This phone no longer has its chat keys for this contact, so no answer can be sent. Nothing was paid.</string>
+    <string name="chat_send_accept_answer_being_sent">Your answer to this chat request is already being sent. This tap pays nothing more.</string>
+    <!-- ZC-2823: the request banner's Accept line (in flight; may have been sent; last resorts). -->
+    <string name="chat_send_accept_answer_being_sent_line">Your answer is being sent.</string>
+    <string name="chat_send_accept_answer_may_have_been_sent">Your answer may have been sent and is being checked. Wait before you tap Accept again.</string>
+    <string name="chat_send_accept_not_sent_try_again">Nothing was sent or paid for this tap. Tap Accept to try again.</string>
+    <string name="chat_send_accept_answer_unfinished">Your answer could not be finished. Check the chat before you tap Accept again.</string>
+    <string name="chat_send_accept_answered_by_our_kex">Your own key exchange to this contact answers this request, so this tap sent and paid nothing.</string>
+    <!-- ZC-2802: Accept stopped at the funds gate. %1$s = what answering costs in ZEC (the price the handshake question quotes), %2$s = ZEC that can be spent now. -->
+    <string name="chat_send_accept_funds_add">Not sent, nothing paid: answering this chat request costs %1$s ZEC and %2$s ZEC can be spent now. Add ZEC, then tap Accept again.</string>
+    <!-- ZC-2802: the same, while Ironwood ZEC is still confirming. %1$s = what answering costs in ZEC, %2$s = ZEC that can be spent now. -->
+    <string name="chat_send_accept_funds_confirming">Not sent, nothing paid: answering this chat request costs %1$s ZEC and %2$s ZEC can be spent now; more ZEC is still confirming. Tap Accept again once your balance covers it.</string>
     <!-- ZC-1363: the line in the chat while that Accept waits. %1$d = confirmations so far, %2$d = confirmations needed, %3$d = minutes left, about. -->
     <string name="chat_accept_waits_for_funds_banner">Your ZEC is confirming: %1$d of %2$d, about %3$d min. Nothing is paid yet. Your Accept goes by itself once it can be spent, while ZChat is open.</string>
     <!-- ZC-1339: the unknown-sender banner, one body per reason. -->
@@ -45,6 +75,14 @@
     <string name="chat_send_failed_other_account_accepted">Not sent — another account accepted this message\'s price. Nothing was paid. Tap Retry to try again.</string>
     <string name="chat_send_failed_waited_too_long">Not sent — this message waited too long to go out. Tap Retry to try again.</string>
     <string name="chat_send_failed_above_accepted_price">Not sent — it would now cost more than the price you accepted. Tap Retry to send it at the current price.</string>
+    <!-- ZC-1274: a second typed on-chain message while the first contact in one transaction has not settled. Argument-free; each must equal ChatSendCopy.BUNDLE_HOLD_*. -->
+    <string name="chat_send_bundle_hold_not_gone_yet">Your first message to this contact has not gone out yet. Send this one after it; nothing was paid for this one.</string>
+    <string name="chat_send_bundle_hold_retry_or_delete">Your first message to this contact was not sent. Tap Retry on it or delete it first; nothing was paid for this one.</string>
+    <string name="chat_send_bundle_hold_still_going_out">Your first message to this contact is still going out. Send this one once it is through; nothing was paid for this one.</string>
+    <string name="chat_send_bundle_hold_still_being_checked">Your first message to this contact is still being checked, for up to about an hour. Nothing was paid for this one.</string>
+    <string name="chat_send_bundle_hold_deleted_still_checked">A message you deleted is still being checked, for up to about an hour; nothing is paid for it again.</string>
+    <!-- ZC-1274: a waiting one-transaction first contact whose plan changed before anything went out. Argument-free. -->
+    <string name="chat_send_failed_bundle_plan_changed">Not sent — what this first message needs to go out changed while it waited, and nothing was paid. Tap Retry to see its price now.</string>
     <string name="chat_send_failed_kex_above_price">Not sent — this chat\'s setup message costs more than the usual price right now. Nothing was paid. Tap Retry to try again.</string>
     <string name="chat_send_failed_no_relay">Not sent — no relay accepted it. Check your internet connection, then tap Retry.</string>
     <string name="chat_send_failed_only_public_relay">Not confirmed — only a public relay took it, and contacts on ZChat 2.12.4 or older don\'t read that relay. Tap Retry.</string>
@@ -63,6 +101,10 @@
     <string name="chat_payment_price_changed">Not sent — the price changed before it went out. Nothing was paid. Open it again to see the new price.</string>
     <!-- Round 8 P3: Pay in a chat with no real address; the request bubble and the refusal notice. -->
     <string name="chat_request_cannot_pay">Can\'t pay: the sender\'s address is unknown.</string>
+    <!-- ZC-2820: Pay on a request whose id a different request also holds; nothing is paid (ChatSendCopy.PAYMENT_REQUEST_AMBIGUOUS). -->
+    <string name="chat_request_ambiguous_id">Can\'t pay: two requests share this id. Ask the sender to send the request again.</string>
+    <!-- ZC-2820: Retry on a row whose id a different message also holds; nothing is sent (ChatSendCopy.RETRY_AMBIGUOUS_ID). -->
+    <string name="chat_send_retry_ambiguous_id">Can\'t retry: another message shares this id. Send it again as a new message.</string>
     <!-- C4 (HONOR check 3b): the "Delete message?" dialog. The not-sent body is shown only for a failed row that
          never reached the submit (ChatSendCopy.deleteConfirmBodyFor). -->
     <string name="chat_delete_message_title">Delete message?</string>
@@ -270,6 +312,10 @@
          _row texts stand above Retry on a queued or retried message. No placeholders. -->
     <string name="chat_first_message_plan_unfundable">Not sent: your wallet can\'t pay for both transactions of a first message (the key exchange, then the message). Nothing was paid and your text is still in the box. Add ZEC and try again.</string>
     <string name="chat_first_message_plan_unfundable_row">Not sent: your wallet can\'t pay for both transactions of a first message. Nothing was paid. Add ZEC, then tap Retry.</string>
+    <!-- ZC-2984 (W-276): the same refusal when the wallet's ZEC is all transparent or Sapling and nothing is in Ironwood
+         or Orchard: shielding helps, adding ZEC would not. No placeholders. -->
+    <string name="chat_first_message_plan_shield_needed">Not sent: your ZEC is not in Ironwood yet, and ZCHAT sends messages only from Ironwood. Nothing was paid and your text is still in the box. Shield your funds first (it costs a network fee and is public on-chain once), then try again.</string>
+    <string name="chat_first_message_plan_shield_needed_row">Not sent: your ZEC is not in Ironwood yet, and ZCHAT sends messages only from Ironwood. Nothing was paid. Shield your funds first (it costs a network fee and is public on-chain once), then tap Retry.</string>
     <string name="chat_first_message_plan_unchecked">Not sent: ZChat couldn\'t check that your wallet can pay for both transactions. Nothing was paid and your text is still in the box. Try again in a moment.</string>
     <string name="chat_first_message_plan_unchecked_row">Not sent: ZChat couldn\'t check that your wallet can pay for both transactions. Nothing was paid. Tap Retry in a moment.</string>
     <!-- ZC-880 (T11): shown after an Open action completes its free part and skips an on-chain step. -->

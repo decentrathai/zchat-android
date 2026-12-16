@@ -157,13 +157,24 @@ class NostrRelayPool(
     private fun wireClient(state: RelayState) {
         // KI-24 part B: every REQ to this relay carries its `since` line, and each end of stored events may move it.
         state.client.sinceProvider = sinceStore?.let { store -> { store.sinceFor(state.url) } }
-        state.client.onEose = { _ ->
+        // ZC-2747, ZC-2749: a REQ below the stored line (a new binding's re-fetch) goes out with a dedup clear, whichever
+        // path sends it (redelivery, a reconnect's replay, a re-subscribe after CLOSED): a copy the pool passed before the
+        // key was bound is delivered again. The line ties it to its subscription and REQ id.
+        state.client.reqSinceProvider =
+            sinceStore?.let { store ->
+                { filter, subId ->
+                    val answer = store.reqSince(state.url, subscriptionKey(filter), subId)
+                    if (answer.lowered) synchronized(seenEventIds) { seenEventIds.clear() }
+                    answer.sinceSec
+                }
+            }
+        state.client.onEose = { subId ->
             // Debug seams: events this relay sent were dropped unseen, so its stored events were not all handled.
             val seamDropped = FaultSeams.isArmed(FaultSeam.BLOCK_RELAYS) || isSeamBlocked(state)
             if (!seamDropped && !state.retired) {
                 liftOwnReadBlock(state)
                 state.resubWindowMs = 0L
-                sinceStore?.onEose(state.url, System.currentTimeMillis() / 1000)
+                sinceStore?.onEose(state.url, subId, System.currentTimeMillis() / 1000)
                 policy?.onEose(state.url, nowMs())
                 // RELAY-HEALTH: a relay that is back gets the wraps it missed right away, not at the next tick.
                 if (policy != null && !state.eosedOnSocket) {
@@ -213,6 +224,10 @@ class NostrRelayPool(
             }
         }
     }
+
+    /** ZC-2749: the pool subscription [filter] belongs to (the same filter object for every REQ of it), or "" if none. */
+    private fun subscriptionKey(filter: Map<String, Any>): String =
+        subscriptions.entries.firstOrNull { it.value.first === filter }?.key ?: ""
 
     /**
      * ZC-425: asks the socket in use now for the subscriptions it does not hold: the ones the relay CLOSED on it
@@ -389,8 +404,10 @@ class NostrRelayPool(
      * relay. Unlike [resubscribeLive]
      * it is deliberately NOT freshness-gated: the caller (NostrInboxManager's watchdog, via
      * NostrChatBridge.consumePendingRedelivery) invokes it ONLY when an event was received while no chat
-     * collector was alive AND a collector is alive now — so we specifically WANT the replay even if a recent
-     * event made the connection look fresh. Cost: one full re-decrypt of the stored backlog for our pubkey;
+     * collector was alive AND a collector is alive now, or (ZC-2735) a relay key was newly bound, with or without a
+     * collector (ZC-2739: its REQs then start below the `since` line, RelaySinceLine) — so we specifically WANT
+     * the replay even if a recent event made the connection look fresh. Cost: one full re-decrypt of the stored
+     * backlog for our pubkey;
      * already-handled events are still dropped downstream by the persistent hasSeenNostrEvent check, so only the
      * genuinely-missed event surfaces. Bounded to at most once per missed-event episode by the bridge's
      * consume-once flag. This is the same dedup-clear reconnectIfStale already does, minus the socket rebuild.

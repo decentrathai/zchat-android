@@ -12,8 +12,8 @@
     <!-- AI-KEY-S (spec 7.1): every sentence must match AiApiClient.SIGN_IN_TEXTS word for word. -->
     <string name="ai_signin_wallet_not_ready">ZCHAT is still opening your wallet. Tap Retry in a moment.</string>
     <string name="ai_signin_server_not_ready">ZCHAT\'s AI service cannot sign this wallet in yet. Try again later.</string>
-    <string name="ai_signin_too_many">Too many AI sign-in attempts from this network. Try again later.</string>
-    <string name="ai_signup_limit">ZCHAT cannot open another new AI account from this network right now. Try again later.</string>
+    <string name="ai_signin_too_many">Too many AI sign-in attempts right now. Try again later.</string>
+    <string name="ai_signup_limit">ZCHAT cannot open another new AI account right now. Try again later.</string>
     <string name="ai_signin_refused">The AI service did not accept this wallet\'s sign-in. Try again later.</string>
     <string name="ai_signin_elsewhere">This wallet\'s AI account was just opened on another phone. Tap Retry to use it here.</string>
     <string name="ai_notice_other_wallet_dropped">The AI account this phone used before is one that ZCHAT could not match to this wallet, and it held no paid credit. ZCHAT opened this wallet\'s own AI account.</string>
@@ -45,7 +45,7 @@
     <string name="ai_balance_usd">Balance: $%1$.4f USD</string>
     <string name="ai_topup_button">⚡ Top up</string>
     <string name="ai_topup_history">Top-up history</string>
-    <string name="ai_privacy_notice">Prompts go to Venice.ai (not E2E). Do not paste seeds or private keys.</string>
+    <string name="ai_privacy_notice">Prompts pass through ZChat\'s server to Venice.ai, not end-to-end encrypted. For GPT, Claude, Gemini and other non-Venice models, the model\'s maker also receives your prompt and may keep it. Don\'t paste recovery phrases or private keys.</string>
     <string name="ai_low_balance">Low balance (%1$s) — tap to top up</string>
     <string name="ai_mode_chat">Chat</string>
     <string name="ai_mode_image">Image</string>
@@ -141,9 +141,13 @@
     <string name="ai_amount_usd">Amount (USD)</string>
     <string name="ai_custom_amount_usd">Custom amount (USD)</string>
     <string name="ai_min_topup">Minimum top-up is $1.00.</string>
+    <!-- ZC-2540: under the custom amount when it is over the AI server's per-deposit credit limit (no quote is shown then). %1$s = the limit in whole USD, formatted for the app language (10,000 in en, 10.000 in es). -->
+    <string name="ai_max_topup">One top-up can be at most $%1$s.</string>
     <string name="ai_amount">Amount</string>
     <string name="ai_tier_zec">$%1$s USD ≈ %2$s ZEC</string>
     <string name="ai_tier_zec_unavailable">$%1$s USD worth of ZEC (current ZEC/USD price unavailable)</string>
+    <!-- ZC-2357, ZC-2358 (W-219, W-226): under the top-up quote and on a pending row of Top-up history. The AI server credits at the ZEC price when it sees the payment (mined, then 3 confirmations, checked every 2 minutes), not the quoted price. Never promise seconds. -->
+    <string name="ai_topup_arrival_note">Credited at the ZEC price when your payment arrives, usually in ~10 mins.</string>
     <string name="ai_pay_with_wallet">Pay with this wallet</string>
     <string name="ai_or_send_other">Or send from another wallet — shielded address</string>
     <string name="ai_address_copied_toast">Address copied. The MEMO is MANDATORY — paste it into the payment too, or your credits won\'t apply.</string>
@@ -167,10 +171,21 @@
     <string name="ai_status_confirming">Confirming</string>
     <string name="ai_status_failed">Failed</string>
     <string name="ai_status_unknown">Unknown</string>
+    <!-- ZC-2355: status of a top-up this phone sent that the AI server has not listed for a day. -->
+    <string name="ai_status_not_received">Not received yet</string>
     <string name="ai_unknown_date">Unknown date</string>
     <string name="ai_copy_code">Copy code</string>
     <string name="ai_image_prepare_failed">Couldn\'t prepare the image to send.</string>
     <string name="ai_payment_start_failed">Could not start payment — copy address+memo instead.</string>
     <!-- ZC-1265: the small entry that opens ai_look_for_old_credit. -->
     <string name="ai_old_credit_entry">Used AI before version 2.13?</string>
+    <!-- ZC-2120 (W-174): spoken label of the official "Built in Venice" badge on the AI tab; keep the badge name and venice.ai in English. -->
+    <string name="ai_venice_badge_cd">Built in Venice. Opens venice.ai in your browser.</string>
+    <!-- ZC-2557: lost-phone note in the AI tab balance area. -->
+    <string name="ai_account_restore_note">If your AI account is linked to your recovery phrase, restoring the phrase on a new phone brings your AI balance back there and signs this phone out. Until then, this phone can still use the credit, even if it is lost.</string>
+    <!-- ZC-2969: an image model refused the prompt for its content rules; the backend refunds this request. -->
+    <string name="ai_image_content_refused">This model won\'t make that. Its content rules blocked the request. You were not charged. Try different wording or pick another model.</string>
+    <string name="ai_rate_limited">Rate limited — try again in a moment.</string>
+    <!-- ZC-2969: an image request answered without an image; the backend keeps the charge, so never say not charged. -->
+    <string name="ai_image_none_returned">No image came back. The model may have refused this prompt. This request was charged. Try different wording or pick another model.</string>
 </resources>

@@ -69,7 +69,7 @@ class AResetThatCannotClearTheSavedWalletStillStopsTheSyncServiceTest {
         runBlocking {
             val source = File(repoRoot(), USE_CASE).readText()
             assertFalse("the Reset still clears the plain settings in the living process", "standardPreferenceProvider" in source)
-            for (step in listOf(ResetDriver.STEP_OWNER_NONE, ResetDriver.STEP_FLEXA)) {
+            for (step in listOf(ResetDriver.STEP_OWNER_NONE)) {
                 events.clear()
                 val reset = driver()
                 reset.phone.failAt += step

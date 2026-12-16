@@ -25,6 +25,11 @@ import kotlin.test.assertTrue
  * consent was never given, was answered "Not now", or a failed attempt is on record. So the cost line must say what
  * happens in both cases and must not promise a price question ("before anything is paid").
  *
+ * ZC-2933 (W-262) supersedes ZC-1729's wording: a tap that would pay on-chain now always asks with the price first, even
+ * under the standing consent (askTapKexPrice / the ZBOOT price question). So the cost line says ZChat shows the price and
+ * asks first, even with handshake transactions allowed, that nothing is paid until the user agrees, and never "without
+ * another question".
+ *
  * Source and resource checks (Compose dialog). The resource's name is not dictated.
  */
 class AttachmentKexNotSentDialogHasItsOwnSubtitleTest {
@@ -107,42 +112,45 @@ class AttachmentKexNotSentDialogHasItsOwnSubtitleTest {
     }
 
     @Test
-    fun `the cost line does not promise a price question that standing consent skips`() {
+    fun `the cost line says ZChat shows the price and asks first, even under standing consent`() {
         val key = "chat_attachment_kex_not_sent_cost"
         val english = ChatResourceText.strings("values").getValue(key)
         val spanish = ChatResourceText.strings("values-es").getValue(key)
         assertFalse("before anything is paid" in english, "$key (English) still says the price is shown before anything is paid: $english")
         assertFalse("antes de pagar nada" in spanish, "$key (Spanish) still says the price is shown before anything is paid: $spanish")
-        // It says both outcomes: paid without another question under the allowed handshake transactions, otherwise asks first.
+        // ZC-2933 (W-262): the priced question comes even with the consent, so the line names the consent and the question.
         assertTrue(
             Regex("""(?i)allowed handshake transactions""").containsMatchIn(english),
             "$key (English) does not name the consent: $english",
         )
         assertTrue(
-            Regex("""(?i)without another question""").containsMatchIn(english),
-            "$key (English) does not say it is paid without a question: $english",
+            Regex("""(?i)shows you the price and asks first""").containsMatchIn(english),
+            "$key (English) does not say ZChat shows the price and asks first: $english",
         )
-        // ZC-1756 (QA2 p3c, Fable review of P3b, finding 4): "otherwise ZChat asks first" promised a question that three
-        // states skip (a second "Not now" to the same queued setup, a wallet that cannot pay one handshake, a Keystone
-        // account). Nothing is paid in any of them, so the line says that.
         assertTrue(
-            Regex("""(?i)otherwise nothing is paid until you agree""").containsMatchIn(english),
+            Regex("""(?i)nothing is paid until you agree""").containsMatchIn(english),
             "$key (English) does not say nothing is paid until the user agrees: $english",
         )
-        assertFalse("asks first" in english, "$key (English) still promises a question: $english")
+        assertFalse(
+            Regex("""(?i)without another question""").containsMatchIn(english),
+            "$key (English) still says it is paid without a question: $english",
+        )
         assertTrue(
             Regex("""(?i)permitido las transacciones de enlace""").containsMatchIn(spanish),
             "$key (Spanish) does not name the consent: $spanish",
         )
         assertTrue(
-            Regex("""(?i)sin (otra|ninguna) pregunta""").containsMatchIn(spanish),
-            "$key (Spanish) does not say it is paid without a question: $spanish",
+            Regex("""(?i)te muestra el precio y te pregunta antes""").containsMatchIn(spanish),
+            "$key (Spanish) does not say ZChat shows the price and asks first: $spanish",
         )
         assertTrue(
-            Regex("""(?i)si no, no se paga nada hasta que aceptes""").containsMatchIn(spanish),
+            Regex("""(?i)no se paga nada hasta que aceptes""").containsMatchIn(spanish),
             "$key (Spanish) does not say nothing is paid until the user agrees: $spanish",
         )
-        assertFalse("te pregunta antes" in spanish, "$key (Spanish) still promises a question: $spanish")
+        assertFalse(
+            Regex("""(?i)sin (otra|ninguna) pregunta""").containsMatchIn(spanish),
+            "$key (Spanish) still says it is paid without a question: $spanish",
+        )
         assertTrue("0.00017 ZEC" in english && "0,00017 ZEC" in spanish, "the floor price left the line")
     }
 

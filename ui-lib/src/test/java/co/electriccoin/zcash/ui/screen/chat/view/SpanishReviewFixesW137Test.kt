@@ -44,8 +44,8 @@ class SpanishReviewFixesW137Test {
                 "de Nostr.",
             "chat_menu_reconnect_subtitle" to
                 "Gratis si los relays llegan a tu contacto. Si no, se envía una transacción de enlace en la " +
-                "cadena que cuesta al menos 0,00017 ZEC. Si ya permitiste las transacciones de enlace, se paga " +
-                "sin otra pregunta; si no, no se paga nada hasta que aceptes. " +
+                "cadena que cuesta al menos 0,00017 ZEC: ZChat te muestra el precio y te pregunta antes, aunque " +
+                "hayas permitido las transacciones de enlace. No se paga nada hasta que aceptes. " +
                 "Puede que tu contacto tenga que actualizar ZChat.",
             "chat_privacy_chip_nostr" to
                 "Cifrado de extremo a extremo; envío por los relays de Nostr, fuera de la cadena",

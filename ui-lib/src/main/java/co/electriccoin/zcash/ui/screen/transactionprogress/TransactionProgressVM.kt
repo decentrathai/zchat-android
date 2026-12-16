@@ -14,6 +14,7 @@ import co.electriccoin.zcash.ui.common.datasource.SwapTransactionProposal
 import co.electriccoin.zcash.ui.common.datasource.TransactionProposal
 import co.electriccoin.zcash.ui.common.datasource.Zip321TransactionProposal
 import co.electriccoin.zcash.ui.common.model.NetworkUpgradeRequiredException
+import co.electriccoin.zcash.ui.common.model.SaplingDepositException
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.repository.SubmitProposalState
 import co.electriccoin.zcash.ui.common.sendattempt.SendAttemptRules
@@ -452,6 +453,12 @@ class TransactionProgressVM(
                     updateRequired -> stringRes(R.string.update_required_refusal)
 
                     stored -> stringRes(R.string.send_confirmation_failure_stored_subtitle)
+
+                    // ZC-4069: the builder refused a ZIP 219 Sapling deposit; nothing was stored or paid.
+                    result.description == SaplingDepositException.MESSAGE ->
+                        stringRes(R.string.send_dialog_error_reason_sapling_deposit)
+                    result.description == SaplingDepositException.CHANGE_MESSAGE ->
+                        stringRes(R.string.send_dialog_error_reason_sapling_deposit_change)
 
                     proposal is ExactInputSwapTransactionProposal ->
                         stringRes(R.string.send_confirmation_error_swap_subtitle)

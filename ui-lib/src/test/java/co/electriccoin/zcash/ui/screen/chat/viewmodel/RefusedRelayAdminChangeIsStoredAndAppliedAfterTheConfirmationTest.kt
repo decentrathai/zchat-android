@@ -132,7 +132,9 @@ class RefusedRelayAdminChangeIsStoredAndAppliedAfterTheConfirmationTest {
     /** The confirmation's write as the store holds it after a kill: the key is in the record, no number is recorded. */
     private fun writeConfirmedKey(p: AdminCheckPhone) {
         val confirmed = p.base.info(GID).copy(creatorPublicKey = p.admin.publicKey)
-        assertTrue(p.prefs.saveGroupInfosDurably(mapOf(GID to ZMSGGroupProtocol.serializeGroupInfo(confirmed))))
+        // ZC-691: the confirmation's write carries the source `c` with the key.
+        val written = TrustedAdminSource.trustedRecord(ZMSGGroupProtocol.serializeGroupInfo(confirmed), TrustedAdminSource.CONFIRMED)
+        assertTrue(p.prefs.saveGroupInfosDurably(mapOf(GID to written)))
         AdminCheck.forgetConfirmedPasses()
     }
 

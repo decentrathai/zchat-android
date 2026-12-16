@@ -1,5 +1,6 @@
 package co.electriccoin.zcash.ui.common.usecase
 
+import cash.z.ecc.android.sdk.model.Zatoshi
 import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.common.datasource.AccountDataSource
 import co.electriccoin.zcash.ui.common.datasource.MessageAvailabilityDataSource
@@ -29,13 +30,20 @@ class ShieldFundsUseCase(
 
     private var job: Job? = null
 
-    operator fun invoke(closeCurrentScreen: Boolean) {
+    /**
+     * @param shownFee the shielding fee the screen showed before this tap (ZC-2997); null means the account's estimate
+     * [ZashiAccount.shieldingFee]. A proposal charging more than it is never submitted.
+     */
+    operator fun invoke(
+        closeCurrentScreen: Boolean,
+        shownFee: Zatoshi? = null,
+    ) {
         if (job?.isActive == true) return
         job =
             scope.launch {
                 messageAvailabilityDataSource.onShieldingInitiated()
 
-                when (accountDataSource.getSelectedAccount()) {
+                when (val account = accountDataSource.getSelectedAccount()) {
                     is KeystoneAccount -> {
                         createKeystoneShieldProposal()
                     }
@@ -44,17 +52,28 @@ class ShieldFundsUseCase(
                         if (closeCurrentScreen) {
                             navigationRouter.back()
                         }
-                        shieldZashiFunds()
+                        shieldZashiFunds(account, shownFee ?: account.shieldingFee)
                     }
                 }
             }
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun shieldZashiFunds() {
+    private suspend fun shieldZashiFunds(
+        account: ZashiAccount,
+        shownFee: Zatoshi,
+    ) {
         try {
             // ZC-101: submit the shield proposal THIS call created, not the shared cell's current value.
             val proposal = zashiProposalRepository.createShieldProposal()
+            // ZC-2997: never charge beyond the fee the user saw, and never shield funds the fee would eat.
+            val fee = proposal.proposal.totalFeeRequired()
+            val transparent = account.totalTransparentBalance
+            // Too small: the fee would take all of it (a zero fee takes nothing).
+            if (fee > Zatoshi(0) && fee >= transparent) {
+                throw ShieldFeeRefusedException.TooSmall(transparent = transparent, fee = fee)
+            }
+            if (fee > shownFee) throw ShieldFeeRefusedException.AboveShownFee(shown = shownFee, fee = fee)
             when (val result = zashiProposalRepository.submit(proposal)) {
                 is SubmitResult.Failure,
                 is SubmitResult.GrpcFailure,

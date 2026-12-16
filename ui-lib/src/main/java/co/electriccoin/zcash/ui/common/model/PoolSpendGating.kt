@@ -112,6 +112,81 @@ internal fun saplingCrossingRefusal(
 }
 
 /**
+ * ZC-4069 (NU8 hotfix on 2.13.1) — ZIP 219 (NU8: mainnet 3,685,000, testnet 4,726,000) makes Sapling
+ * withdrawal-only: a transaction whose Sapling outputs are worth more than its Sapling spends is invalid, and SDK
+ * build 30 refuses to build it. ZChat refuses such a send first, so nothing is built, stored or paid, and says why.
+ * Conservative and fail-closed: a proposal that pays or returns change into Sapling is refused unless every input is
+ * Sapling ([saplingDepositRefusal]). Refused at every height (the app has no reliable activation check; a deposit
+ * built just before activation could expire unmined after it).
+ *
+ * Review round 2 (GPT 6.3 item 5): two sentences, neither saying the upgrade already happened. [MESSAGE] when a payment
+ * goes INTO Sapling (the recipient's address is the old kind: ask for a current one); [CHANGE_MESSAGE] when only the
+ * change would land in Sapling, and for the builder's own refusal ([isSaplingBuilderRefusalText]), which cannot tell the
+ * two apart (that sentence is true in both cases).
+ */
+class SaplingDepositException(
+    message: String,
+) : IllegalStateException(message) {
+    constructor() : this(MESSAGE)
+
+    companion object {
+        const val MESSAGE =
+            "Not sent. Nothing was paid: from the December 2026 Zcash upgrade, ZChat can't pay into the old Sapling " +
+                "pool from your other funds. Ask for a current address."
+        const val CHANGE_MESSAGE =
+            "Not sent. Nothing was paid: from the December 2026 Zcash upgrade, ZChat can't build this payment from " +
+                "your funds. Try a smaller amount or ask for a current address."
+        val MESSAGES: List<String> = listOf(MESSAGE, CHANGE_MESSAGE)
+    }
+}
+
+/**
+ * ZC-4069: refuse a built proposal that pays or returns change into Sapling while any of its inputs is not Sapling.
+ * A payment into Sapling is the recipient case ([SaplingDepositException.MESSAGE]); Sapling change alone is the change
+ * case ([SaplingDepositException.CHANGE_MESSAGE]).
+ */
+internal fun saplingDepositRefusal(shape: SweepShape): SaplingDepositException? {
+    val paysSapling = shape.paymentPools.any { it == PROPOSAL_POOL_SAPLING }
+    val changeToSapling = shape.change.any { it.pool == PROPOSAL_POOL_SAPLING }
+    if (!paysSapling && !changeToSapling) return null
+    val onlySaplingInputs = shape.inputPools.isNotEmpty() && shape.inputPools.all { it == PROPOSAL_POOL_SAPLING }
+    if (onlySaplingInputs) return null
+    return SaplingDepositException(if (paysSapling) SaplingDepositException.MESSAGE else SaplingDepositException.CHANGE_MESSAGE)
+}
+
+/**
+ * ZC-4069 review round 2 (Fable F3) — the user's sentence for a ZIP 219 refusal anywhere in [error]'s cause chain, or
+ * null: the typed refusal's own sentence; one of the two sentences carried as text (a submit Failure's description
+ * becomes a cause-less SubmitRejectedException); or the builder's own refusal (the change-case sentence).
+ */
+fun saplingDepositMessageOf(error: Throwable): String? {
+    for (cause in generateSequence(error) { it.cause.takeIf { next -> next !== it } }.take(MAX_CAUSE_DEPTH)) {
+        if (cause is SaplingDepositException) return cause.message
+        val text = cause.message.orEmpty()
+        SaplingDepositException.MESSAGES.firstOrNull { it in text }?.let { return it }
+        if (SAPLING_DEPOSIT_REFUSAL.containsMatchIn(text)) return SaplingDepositException.CHANGE_MESSAGE
+    }
+    return null
+}
+
+/**
+ * ZC-4069: the SDK builder's own ZIP 219 refusal (`SaplingPoolDeposit`), matched only in its two whole forms, never
+ * on a bare mention of the name. The builder refuses before anything is stored.
+ */
+private val SAPLING_DEPOSIT_REFUSAL =
+    Regex(
+        """Sapling outputs exceed Sapling spends by \d+ zatoshis; """ +
+            """ZIP 219 forbids adding value to the Sapling pool from NU8""" +
+            """|SaplingPoolDeposit \{ value_balance: ZatBalance\(-\d+\) \}""",
+    )
+
+/**
+ * ZC-4069 (Fable F3 on 8c0c069bd0): the SDK builder's own ZIP 219 refusal (whole forms only) inside [text]. Only this is
+ * the proof that a create step stored nothing; ZChat's own sentences are not.
+ */
+fun isSaplingBuilderRefusalText(text: String): Boolean = SAPLING_DEPOSIT_REFUSAL.containsMatchIn(text)
+
+/**
  * Refuse a proposal that would publish its amount. [proposalUsesOrchardInputs] comes from
  * `Proposal.usesOrchardInputs()` on the proposal the SDK just built.
  */
@@ -155,7 +230,8 @@ private const val MAX_CAUSE_DEPTH = 20
  * whose message is written FOR the user, so they are named here and rendered as themselves.
  */
 fun moneyRefusalMessage(error: Throwable): String? =
-    generateSequence(error) { it.cause }
+    // ZC-4069 review round 2 (GPT 6.3 item 4): the ZIP 219 refusal is written for the user too, typed or as its text.
+    saplingDepositMessageOf(error) ?: generateSequence(error) { it.cause }
         .take(MAX_CAUSE_DEPTH)
         .firstOrNull {
             it is NetworkUpgradeRequiredException ||

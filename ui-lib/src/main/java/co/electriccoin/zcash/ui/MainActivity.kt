@@ -38,6 +38,7 @@ import co.electriccoin.zcash.ui.common.compose.DisableScreenTimeout
 import co.electriccoin.zcash.ui.common.notification.InAppNotificationBanner
 import co.electriccoin.zcash.ui.common.notification.InAppNotificationManager
 import co.electriccoin.zcash.ui.common.extension.setContentCompat
+import co.electriccoin.zcash.ui.common.model.VersionInfo
 import co.electriccoin.zcash.ui.common.viewmodel.AuthenticationUIState
 import co.electriccoin.zcash.ui.common.viewmodel.AuthenticationViewModel
 import co.electriccoin.zcash.ui.common.viewmodel.OldHomeViewModel
@@ -59,7 +60,10 @@ import co.electriccoin.zcash.ui.screen.authentication.WrapAuthentication
 import co.electriccoin.zcash.ui.screen.authentication.view.AnimationConstants
 import co.electriccoin.zcash.ui.screen.authentication.view.WelcomeAnimationAutostart
 import co.electriccoin.zcash.ui.screen.chat.ChatDetail
+import co.electriccoin.zcash.ui.screen.update.RequiredUpdateNotification
+import co.electriccoin.zcash.ui.screen.update.RequiredUpdateWorker
 import co.electriccoin.zcash.ui.screen.update.UpdateCheckOverlay
+import co.electriccoin.zcash.ui.screen.update.UpdateCheckTrigger
 import co.electriccoin.zcash.ui.screen.scan.thirdparty.ThirdPartyScan
 import co.electriccoin.zcash.ui.nostr.NostrChatBridge
 import co.electriccoin.zcash.ui.service.SyncForegroundService
@@ -154,6 +158,9 @@ class MainActivity : FragmentActivity() {
 
         observePostUpgrade()
 
+        // ZC-2143: a required-update notice whose refusal no longer holds (or a store install) is taken back.
+        lifecycleScope.launch(Dispatchers.IO) { RequiredUpdateNotification.cancelIfNoRefusal(applicationContext) }
+
         observeAppLanguage()
 
         // ZC-1901: the notification ask waits for app access (AuthenticationForAppAccess); asked here, its dialog
@@ -188,6 +195,11 @@ class MainActivity : FragmentActivity() {
      * when the NavigationRouter channel has no receiver yet.
      */
     private fun handleDeepLinkIntent(intent: Intent) {
+        // ZC-2025: the required-update notification opens the update dialog (kept until the overlay listens).
+        if (intent.getBooleanExtra(RequiredUpdateNotification.EXTRA_OPEN_UPDATE, false)) {
+            intent.removeExtra(RequiredUpdateNotification.EXTRA_OPEN_UPDATE)
+            UpdateCheckTrigger.trigger()
+        }
         // ZC-1938: the wallet never answers a call. Answer opens IncomingCallActivity (not exported) or the
         // CallActionReceiver broadcast; MainActivity is reachable from other apps through the exported launcher alias.
         // B8 — deep link to the Requests sheet (a contact-request notification/banner tap). Arm the
@@ -580,6 +592,7 @@ class MainActivity : FragmentActivity() {
             }
             walletSnapshotDataSource.observe().filterNotNull().collect { snapshot ->
                 postUpgradeNotice.onWalletSnapshot(snapshot.status, snapshot.progress.decimal)
+                RequiredUpdateWorker.onWalletSnapshot(applicationContext, snapshot.status, snapshot.progress.decimal)
             }
         }
     }
@@ -620,6 +633,9 @@ class MainActivity : FragmentActivity() {
                         runCatching { SyncForegroundService.start(appContext) }
                             .onFailure { Twig.warn(it) { "Relay inbox not started at foreground" } }
                     }
+                    // ZC-2025: the background check for a required update (Destroy All and Reset cancel all work).
+                    RequiredUpdateWorker.watchNetworkRefusals(appContext, VersionInfo.new(appContext).versionCode)
+                    RequiredUpdateWorker.schedule(appContext)
                 } else {
                     NostrChatBridge.unregisterInboxStarter()
                 }

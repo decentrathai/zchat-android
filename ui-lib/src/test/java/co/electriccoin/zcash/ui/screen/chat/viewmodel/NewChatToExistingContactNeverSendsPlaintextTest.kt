@@ -12,6 +12,7 @@ import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.common.datasource.ProposalDataSource
 import co.electriccoin.zcash.ui.common.datasource.Zip321TransactionProposal
 import co.electriccoin.zcash.ui.common.model.FeeProbe
+import co.electriccoin.zcash.ui.common.model.PlanProbe
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.SweepProposalBytes
 import co.electriccoin.zcash.ui.common.model.SynchronizerError
@@ -487,6 +488,8 @@ class NewChatToExistingContactNeverSendsPlaintextTest {
                     }
                     "hasDraft" -> !drafts[peer()].isNullOrBlank()
                     "getAllDrafts" -> drafts.toMap()
+                    // ZC-2653 (ZC-2580/2350): a store that keeps the first-contact hold, so New Chat may ask and reach Pay.
+                    "setFirstContactDeclined" -> true
                     else -> unset(method.returnType)
                 }
             } as ZchatPreferences
@@ -552,6 +555,12 @@ class NewChatToExistingContactNeverSendsPlaintextTest {
             account: WalletAccount,
             zip321Uri: String,
         ): FeeProbe = zip317ChatPrice(ironwoodNotes, zip321Amounts(zip321Uri))
+
+        // ZC-2780: New Chat's first-contact plan check, over the same notes.
+        override suspend fun probeZip321Plan(
+            account: WalletAccount,
+            zip321Uri: String,
+        ): PlanProbe = zip317ChatPlan(ironwoodNotes, zip321Uri)
 
         override suspend fun createZip321Proposal(
             account: WalletAccount,

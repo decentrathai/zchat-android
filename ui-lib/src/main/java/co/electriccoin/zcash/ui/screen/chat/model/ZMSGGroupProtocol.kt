@@ -1375,6 +1375,8 @@ object ZMSGGroupProtocol {
             // ZC-757: emitted only for a rebuilt group past its new key / past a member reached.
             if (info.rekeyedAfterRebuild) put("rekeyed_after_rebuild", true)
             if (info.rebuiltKeyReachedMember) put("rebuilt_key_reached_member", true)
+            // ZC-691: emitted only when set, so a record with no proven creator key serializes as before.
+            info.creatorKeySource?.let { put("creator_pub_src", it) }
         }.toString()
     }
 
@@ -1401,6 +1403,8 @@ object ZMSGGroupProtocol {
                 announcerRebuilt = obj.optBoolean("announcer_rebuilt", false),
                 rekeyedAfterRebuild = obj.optBoolean("rekeyed_after_rebuild", false),
                 rebuiltKeyReachedMember = obj.optBoolean("rebuilt_key_reached_member", false),
+                // ZC-691: absent on every record 2.12.4 and 2.13.0 wrote (not proven).
+                creatorKeySource = obj.optString("creator_pub_src", "").ifEmpty { null },
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to deserialize GroupInfo", e)

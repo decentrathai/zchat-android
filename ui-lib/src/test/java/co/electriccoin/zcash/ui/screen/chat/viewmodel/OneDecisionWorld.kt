@@ -5,8 +5,11 @@ import cash.z.ecc.android.sdk.model.TransactionId
 import cash.z.ecc.android.sdk.model.WalletBalance
 import cash.z.ecc.android.sdk.model.Zatoshi
 import cash.z.ecc.android.sdk.type.AddressType
+import co.electriccoin.zcash.ui.common.datasource.ProposalDataSource
 import co.electriccoin.zcash.ui.common.model.FeeProbe
+import co.electriccoin.zcash.ui.common.model.PlanProbe
 import co.electriccoin.zcash.ui.common.model.SynchronizerError
+import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.provider.SynchronizerProvider
 import co.electriccoin.zcash.ui.common.repository.Transaction
 import co.electriccoin.zcash.ui.common.repository.TransactionRepository
@@ -102,7 +105,7 @@ internal class OneDecisionWorld(
                         zashiProposalRepository =
                             ZashiProposalRepositoryImpl(
                                 accountDataSource = accounts,
-                                proposalDataSource = wallet,
+                                proposalDataSource = PlanProbingFunds(wallet),
                                 zashiSpendingKeyDataSource = Zc101FakeZashiSpendingKeyDataSource(),
                             ).also { SendHarnessScopes.current().own(it) },
                         accountDataSource = accounts,
@@ -119,6 +122,19 @@ internal class OneDecisionWorld(
         ready(vm).onRecipientChange(peer)
         ready(vm).onMessageChange(text)
         return vm
+    }
+
+    /**
+     * ZC-2780: [wallet] for New Chat, answering the chat's first-contact plan check over this wallet's one note (the chat
+     * screen gets its answer from [FundsConfirmingChat.plan]); everything else is [wallet]'s.
+     */
+    private class PlanProbingFunds(
+        private val funds: FundsConfirmingChat.MeteredFunds,
+    ) : ProposalDataSource by funds {
+        override suspend fun probeZip321Plan(
+            account: WalletAccount,
+            zip321Uri: String,
+        ): PlanProbe = zip317ChatPlan(listOf(ONE_NOTE), zip321Uri)
     }
 
     fun ready(vm: ZchatComposeVM): ZchatComposeState.Ready =

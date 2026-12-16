@@ -1,0 +1,9 @@
+2.13.1
+- Messages and calls arrive after a phone restart without opening ZChat.
+- A notice when an update is required. Hang up on the lock screen.
+- Swaps go via ZChat's server to NEAR Intents, without your IP, no record kept.
+- Store installs are updated by the store.
+- Send File removes location and camera data from pictures.
+- Pay waits 1 s and pays only the price shown, never for an unsaved message.
+- The free AI trial needs 2.13.1.
+- Known issues: release notes on GitHub.

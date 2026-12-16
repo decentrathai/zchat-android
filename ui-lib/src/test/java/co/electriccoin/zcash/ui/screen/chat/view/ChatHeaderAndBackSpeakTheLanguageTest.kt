@@ -30,7 +30,7 @@ class ChatHeaderAndBackSpeakTheLanguageTest {
     @Test
     fun the_header_mode_word_is_a_resource() {
         val lexed = KotlinUiLiterals.lex(ChatResourceText.source("$chat/view/ChatDetailView.kt"))
-        val block = KotlinUiLiterals.block(lexed, "val modeLabel = when (conversationMode) {")
+        val block = KotlinUiLiterals.block(lexed, "fun modeChipLabelRes(")
         val shown = lexed.literals.filter { it.offset in block }.map { it.text }
         for ((key, pair) in modeKeys) {
             assertFalse(pair.first in shown, "the chat header still shows the English literal \"${pair.first}\"")

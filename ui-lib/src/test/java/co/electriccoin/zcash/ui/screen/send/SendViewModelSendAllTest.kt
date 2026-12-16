@@ -1,5 +1,7 @@
 package co.electriccoin.zcash.ui.screen.send
 
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import cash.z.ecc.android.sdk.Synchronizer
 import cash.z.ecc.android.sdk.fixture.AccountFixture
 import cash.z.ecc.android.sdk.model.WalletAddress
@@ -43,6 +45,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +56,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -75,6 +79,10 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SendViewModelSendAllTest {
+    /** The screens' collectors and the ViewModels this test made; tearDown ends them before it unsets Main. */
+    private val screens = ArrayList<Job>()
+    private val viewModels = ArrayList<SendViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -82,6 +90,17 @@ class SendViewModelSendAllTest {
 
     @After
     fun tearDown() {
+        // ZC-2004: an uncleared ViewModel's WhileSubscribed stop timer delays on Main after resetMain and
+        // its uncaught exception fails the next runTest class in the JVM. Screens first, then the
+        // ViewModels (cleared and joined), then Main.
+        screens.forEach { it.cancel() }
+        viewModels.forEach { vm -> ViewModelStore().apply { put("send", vm) }.clear() }
+        runBlocking {
+            screens.forEach { withTimeoutOrNull(TIMEOUT_MS) { it.join() } }
+            viewModels.forEach { vm ->
+                withTimeoutOrNull(TIMEOUT_MS) { vm.viewModelScope.coroutineContext[Job]?.join() }
+            }
+        }
         Dispatchers.resetMain()
     }
 
@@ -109,6 +128,7 @@ class SendViewModelSendAllTest {
 
             vm.onSendAllClick { filled.complete(it) }
             withTimeout(TIMEOUT_MS) { vm.sendAllState.first { it == SendAllState.Calculating } }
+            withTimeout(TIMEOUT_MS) { gate.started.await() }
             vm.onFormEdited()
 
             withTimeout(TIMEOUT_MS) { gate.cancelled.await() }
@@ -124,6 +144,7 @@ class SendViewModelSendAllTest {
 
             vm.onSendAllClick { filled.complete(it) }
             withTimeout(TIMEOUT_MS) { vm.sendAllState.first { it == SendAllState.Calculating } }
+            withTimeout(TIMEOUT_MS) { gate.started.await() }
             vm.onRecipientAddressChanged(RecipientAddressState(PEER_TRANSPARENT, AddressType.Transparent))
 
             withTimeout(TIMEOUT_MS) { gate.cancelled.await() }
@@ -180,8 +201,9 @@ class SendViewModelSendAllTest {
 
     // --------------------------------------------------------------------------------- harness
 
-    /** A probe the test can hold, and learn that it was cancelled while held. */
+    /** A probe the test can hold, learn that it was entered, and learn that it was cancelled while held. */
     private class HeldProbe {
+        val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
     }
@@ -203,6 +225,7 @@ class SendViewModelSendAllTest {
             send: ZecSend,
         ): FeeProbe {
             held?.let { probe ->
+                probe.started.complete(Unit)
                 try {
                     probe.release.await()
                 } catch (e: CancellationException) {
@@ -258,7 +281,9 @@ class SendViewModelSendAllTest {
                 computeSendMax = ComputeSendMaxUseCase(accountDataSource, dataSource),
             )
         // The screen collects the link state; onSendAllClick reads it.
+        viewModels += vm
         val screen = launch(Dispatchers.Unconfined) { vm.sendAllState.collect {} }
+        screens += screen
         vm.onRecipientAddressChanged(RecipientAddressState(PEER, AddressType.Unified))
         withTimeout(TIMEOUT_MS) { vm.sendAllState.first { it != SendAllState.Hidden } }
         try {

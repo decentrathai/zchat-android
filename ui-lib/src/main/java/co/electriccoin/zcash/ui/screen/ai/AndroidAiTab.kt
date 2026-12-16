@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import co.electriccoin.zcash.ui.screen.ExternalUrl
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -126,6 +127,8 @@ fun AndroidAiTab() {
                 navigationRouter.forward(co.electriccoin.zcash.ui.screen.chat.SharePicker)
             }
         },
+        // ZC-2120 (W-174): the Built in Venice badge opens venice.ai in a browser tab (no data, no share).
+        onVeniceBadge = { navigationRouter.forward(ExternalUrl(VeniceBadge.URL)) },
         onChatsTab = { navigationRouter.replace(ChatList) },
         onWalletTab = { navigationRouter.replace(WalletTab) },
         onMoreTab = { navigationRouter.forward(MoreArgs) },

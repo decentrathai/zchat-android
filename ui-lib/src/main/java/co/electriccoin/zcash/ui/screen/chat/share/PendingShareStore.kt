@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import co.electriccoin.zcash.spackle.Twig
+import co.electriccoin.zcash.ui.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -154,6 +155,7 @@ object PendingShareStore {
         val cacheDir = File(context.cacheDir, "share-inbox").apply { mkdirs() }
         val copied = ArrayList<File>(uris.size)
         var skipped = 0
+        var refusedOwn = 0
         var overCap = false
 
         for (uri in uris) {
@@ -164,6 +166,7 @@ object PendingShareStore {
             if (uri.authority == ownAuthority) {
                 Twig.warn { "Share: refusing our own FileProvider URI" }
                 skipped++
+                refusedOwn++
                 continue
             }
             // SF-5 — only read content:// URIs. A hostile file:///data/data/<pkg>/... EXTRA_STREAM
@@ -208,6 +211,11 @@ object PendingShareStore {
             }
         }
 
+        if (copied.isEmpty() && refusedOwn > 0) {
+            // ZC-2799: ZChat refused its own file; nothing was revoked, so say what happened.
+            onWarn(context.getString(R.string.chat_share_refused_own_app))
+            return null
+        }
         if (copied.isEmpty()) {
             onWarn("Couldn't read the shared image — the app that shared it may have revoked access.")
             return null

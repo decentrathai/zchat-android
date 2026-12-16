@@ -23,12 +23,12 @@ fun localizeAiMessage(
         .replace(AiApiClient.NETWORK_UNREACHABLE_MESSAGE, networkUnreachable)
         .replace(AiTabVM.AI_STORE_UNAVAILABLE_MESSAGE, storeUnavailable)
 
-/** AI-KEY-S: swaps each sentence of [AiApiClient.SIGN_IN_TEXTS] for the text of its key in [localized]. */
+/** AI-KEY-S: swaps each sentence of [AiApiClient.SIGN_IN_TEXTS] (and the other key maps, ZC-2969 [AiApiClient.RESULT_TEXTS]) for the text of its key in [localized]. */
 fun localizeAiMessage(
     text: String,
     localized: Map<String, String>,
 ): String =
-    (AiApiClient.SIGN_IN_TEXTS + AiApiClient.OTHER_ACCOUNT_TEXTS + AiApiClient.LINK_AGAIN_TEXTS)
+    (AiApiClient.SIGN_IN_TEXTS + AiApiClient.OTHER_ACCOUNT_TEXTS + AiApiClient.LINK_AGAIN_TEXTS + AiApiClient.RESULT_TEXTS)
         .entries
         .fold(text) { swapped, (key, sentence) ->
             localized[key]?.let { swapped.replace(sentence, it) } ?: swapped
@@ -66,5 +66,8 @@ fun localizedAiMessage(text: String): String =
             "ai_topup_not_linked" to stringResource(R.string.ai_topup_not_linked),
             "ai_link_again_done" to stringResource(R.string.ai_link_again_done),
             "ai_link_again_not_done" to stringResource(R.string.ai_link_again_not_done),
+            "ai_image_content_refused" to stringResource(R.string.ai_image_content_refused),
+            "ai_rate_limited" to stringResource(R.string.ai_rate_limited),
+            "ai_image_none_returned" to stringResource(R.string.ai_image_none_returned),
         ),
     )

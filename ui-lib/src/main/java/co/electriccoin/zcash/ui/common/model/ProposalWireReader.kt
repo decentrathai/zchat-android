@@ -15,6 +15,15 @@ data class ProposalChange(
 )
 
 /**
+ * ZC-1274 (SPEC draft 3.2, 2.7) — one payment of a proposal step: its index in the step's ZIP 321 request
+ * (`PaymentOutputPool.paymentIndex`, proto field 1; proto3 leaves 0 out, so an absent index is 0) and its pool.
+ */
+data class ProposalPayment(
+    val paymentIndex: Int,
+    val valuePool: Int,
+)
+
+/**
  * What a serialized proposal says about its own shape, summed over every step. A prior-step input counts
  * as a non-Orchard input of unknown value.
  */
@@ -34,6 +43,15 @@ internal data class SweepShape(
 ) {
     val changeOutputs: Int
         get() = change.size
+
+    /**
+     * ZC-1274: every payment with its request index and pool, in listing order (the index kept, unlike [paymentPools]).
+     * Set once by the reader; outside the constructor, so a shape compared or copied as before is unchanged.
+     */
+    var payments: List<ProposalPayment> = emptyList()
+        private set
+
+    internal fun withPayments(read: List<ProposalPayment>): SweepShape = also { payments = read }
 
     override fun toString(): String =
         "steps=$steps inputs=${inputPools.size} inputPools=${inputPools.distinct()} inputTotal=$inputTotal " +
@@ -55,6 +73,7 @@ private const val STEP_TRANSACTION_REQUEST = 1
 private const val STEP_PAYMENT_POOLS = 2
 private const val STEP_INPUTS = 4
 private const val STEP_BALANCE = 5
+private const val PAYMENT_INDEX = 1
 private const val PAYMENT_VALUE_POOL = 2
 private const val INPUT_RECEIVED_OUTPUT = 1
 private const val INPUT_PRIOR_STEP_OUTPUT = 2
@@ -214,6 +233,7 @@ private class StepShape {
     val inputPools = mutableListOf<Int>()
     var inputTotal = 0L
     val paymentPools = mutableListOf<Int>()
+    val payments = mutableListOf<ProposalPayment>()
     val change = mutableListOf<ProposalChange>()
     var fee = 0L
     var transactionRequest: String? = null
@@ -236,7 +256,7 @@ private fun readProposal(reader: WireReader): SweepShape {
         change = steps.flatMap { it.change },
         fee = steps.fold(0L) { total, step -> Math.addExact(total, step.fee) },
         transactionRequests = steps.mapNotNull { it.transactionRequest },
-    )
+    ).withPayments(steps.flatMap { it.payments })
 }
 
 private fun readStep(reader: WireReader): StepShape {
@@ -245,8 +265,11 @@ private fun readStep(reader: WireReader): StepShape {
         when {
             field == STEP_TRANSACTION_REQUEST && wireType == WIRE_LENGTH_DELIMITED ->
                 step.transactionRequest = reader.text()
-            field == STEP_PAYMENT_POOLS && wireType == WIRE_LENGTH_DELIMITED ->
-                step.paymentPools += reader.message().lastVarint(PAYMENT_VALUE_POOL).toPool()
+            field == STEP_PAYMENT_POOLS && wireType == WIRE_LENGTH_DELIMITED -> {
+                val payment = readPayment(reader.message())
+                step.paymentPools += payment.valuePool
+                step.payments += payment
+            }
             field == STEP_INPUTS && wireType == WIRE_LENGTH_DELIMITED -> {
                 val (pool, value) = readInput(reader.message())
                 step.inputPools += pool
@@ -257,6 +280,38 @@ private fun readStep(reader: WireReader): StepShape {
         }
     }
     return step
+}
+
+/** ZC-1274: a PaymentOutputPool: its payment index (0 when absent, the proto3 default) and its pool. */
+private fun readPayment(reader: WireReader): ProposalPayment {
+    var index = 0L
+    var pool = 0L
+    reader.forEachField { field, wireType ->
+        when {
+            field == PAYMENT_INDEX && wireType == WIRE_VARINT -> index = reader.varint()
+            field == PAYMENT_VALUE_POOL && wireType == WIRE_VARINT -> pool = reader.varint()
+            else -> reader.skip(wireType)
+        }
+    }
+    return ProposalPayment(paymentIndex = index.toPool(), valuePool = pool.toPool())
+}
+
+/**
+ * ZC-1274 (SPEC draft 3.2, 2.7) — the one mapping from a proposal to its fee probe: the SDK's own fee, Orchard flag and
+ * transaction count, and what the bytes say about change, inputs and each payment's index and pool (null when the bytes
+ * could not be read; every caller refuses on null).
+ */
+internal fun feeProbeOf(proposal: cash.z.ecc.android.sdk.model.Proposal): FeeProbe.Built {
+    val shape = readSweepShape(proposal.toByteArray())
+    val built =
+        FeeProbe.Built(
+            fee = proposal.totalFeeRequired(),
+            usesOrchardInputs = proposal.usesOrchardInputs(),
+            transactionCount = proposal.transactionCount(),
+            change = shape?.change,
+            inputPools = shape?.inputPools,
+        )
+    return built.withPayments(shape?.payments)
 }
 
 /** A ProposedInput: its pool and value. A prior-step output or change is [POOL_UNKNOWN] with no value. */

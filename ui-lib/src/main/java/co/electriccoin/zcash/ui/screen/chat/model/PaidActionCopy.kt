@@ -38,6 +38,15 @@ object PaidActionCopy {
             confirmation.setupLegCost != null -> R.string.paid_action_chat_setup
             confirmation.action == PaidAction.FIRST_MESSAGE && confirmation.includesRelayIdentity ->
                 R.string.paid_action_first_message_relay
+            // ZC-1274: one transaction; what rides in it in words, and whether it waits for the funds.
+            confirmation.action == PaidAction.FIRST_CONTACT_ONE_TRANSACTION && confirmation.waitsForFunds ->
+                if (confirmation.includesRelayIdentity) {
+                    R.string.paid_action_first_contact_one_transaction_relay_waits
+                } else {
+                    R.string.paid_action_first_contact_one_transaction_waits
+                }
+            confirmation.action == PaidAction.FIRST_CONTACT_ONE_TRANSACTION && confirmation.includesRelayIdentity ->
+                R.string.paid_action_first_contact_one_transaction_relay
             confirmation.action == PaidAction.MODE_CHANGE && confirmation.includesChatSetup ->
                 R.string.paid_action_mode_change_setup
             // SR-A: a link of more than one memo names the memo count (the text takes it as %1$d).
@@ -92,5 +101,9 @@ object PaidActionCopy {
             PaidAction.KEX_ANSWER_TRUE_PRICE -> R.string.paid_action_kex_answer_true_price
             PaidAction.OWN_SETUP_TRUE_PRICE -> R.string.paid_action_own_setup_true_price
             PaidAction.PEER_MOVED_TO_SHIELDED -> R.string.paid_action_peer_moved_to_shielded
+            PaidAction.FIRST_CONTACT_ONE_TRANSACTION -> R.string.paid_action_first_contact_one_transaction
+            PaidAction.KEY_EXCHANGE_AFTER_CANCEL -> R.string.paid_action_key_exchange_after_cancel
+            PaidAction.RELAY_IDENTITY_RESEND -> R.string.paid_action_relay_identity_resend
+            PaidAction.KEY_EXCHANGE_ON_TAP -> R.string.paid_action_key_exchange_on_tap
         }
 }

@@ -292,7 +292,14 @@ class AfterTheConfirmationWhatIsCaughtUpTest {
                 .mainSources()
                 .mapValues { (_, code) -> AdminCheckSource.SIGNAL_RAISED.findAll(code).count() }
                 .filterValues { it > 0 }
-        assertEquals("the pass signal is raised somewhere else than in the confirmation", mapOf("ChatViewModel.kt" to 1), places)
+        // ZC-691 (spec draft 4 sections 2.2 writer 3 and 2.3 tail step 2): the signal is raised at exactly three places, once
+        // each: the confirmation, the verified tap, and the tail that runs when a source was written.
+        assertEquals("the pass signal is raised somewhere else than the spec's three places", mapOf("ChatViewModel.kt" to 3), places)
+        for (member in listOf("confirmGroupAdmin", "markE2EVerified", "afterCreatorKeyProven")) {
+            val code = AdminCheckSource.structure(AdminCheckSource.chatMember(member))
+            val raisedThere = AdminCheckSource.SIGNAL_RAISED.findAll(code).count()
+            assertEquals("$member does not raise the pass signal exactly once", 1, raisedThere)
+        }
 
         assertTrue("the group's pass number is not recorded inside the withGroupLock( block", source.recorded in source.groupLock)
         assertTrue("the pass signal is not raised inside the withGroupLock( block", source.raised.single() in source.groupLock)

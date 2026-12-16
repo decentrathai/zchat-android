@@ -98,10 +98,6 @@ sealed interface HomeMessageData {
     data object EnableCurrencyConversion : Prioritized {
         override val priority: Int = 2
     }
-
-    data object CrashReport : Prioritized {
-        override val priority: Int = 1
-    }
 }
 
 /**

@@ -106,8 +106,13 @@ class NewChatPriceQuestionTextsTest {
         assertTrue(start >= 0, "fixture: AndroidZchatCompose in AndroidChat.kt")
         val body = source.substring(start, source.indexOf("\n}\n", start))
         assertTrue("PaidActionConfirmDialog(" in body, "New Chat shows no PaidActionConfirmDialog: nothing can ask")
-        assertTrue("viewModel.paidActionConfirmation" in body, "the dialog is not driven by the view model's question")
-        assertTrue(Regex("""onConfirm\s*=\s*\{\s*viewModel\.confirmPaidAction\(\)\s*}""").containsMatchIn(body), "Pay")
+        assertTrue("viewModel.priceQuestion" in body, "the dialog is not driven by the view model's question")
+        // ZC-2611: the Pay names the question it was shown; a no-argument Pay would pay whatever is waiting now.
+        assertTrue(
+            Regex("""onConfirm\s*=\s*\{\s*viewModel\.confirmPaidAction\(\s*\w+\.questionId\s*\)\s*}""").containsMatchIn(body),
+            "Pay does not name the question it was shown (confirmPaidAction(question.questionId))",
+        )
+        assertFalse(Regex("""confirmPaidAction\(\s*\)""").containsMatchIn(body), "New Chat still has a no-argument Pay")
         assertTrue(Regex("""onDismiss\s*=\s*\{\s*viewModel\.dismissPaidAction\(\)\s*}""").containsMatchIn(body), "Cancel")
     }
 

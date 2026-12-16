@@ -173,6 +173,9 @@ internal class AdminCheckHistoryView(
  * - `getPeerNostrPubkey(address)`: [AnnouncePhone.nostrKeys] of [base];
  * - `saveGroupAnnounceState(groupId, state)` while [announceWritesRefused]: the state is kept in memory and the call
  *   answers false, as a refused `commit()` does on the platform; otherwise the call goes to [base] as before.
+ * - ZC-2323: `saveGroupAnnounceState(groupId, state)` for which [loseAnnounceWrite] answers true: nothing is stored
+ *   and the call answers false (what the disk holds after a refused commit and a restart, or after a kill before the
+ *   commit); checked before [announceWritesRefused].
  * [callLog] holds every store call with its arguments, in call order (the same calls as [calls]). A case that makes a
  * store read throw does it in [onCall] (the exception leaves the store call as a store's own would).
  *
@@ -218,6 +221,9 @@ internal class AdminCheckPhone(
     /** KI-25 pair 1b: `saveGroupAnnounceState` keeps the value in memory and answers false. */
     @Volatile var announceWritesRefused: Boolean = false
 
+    /** ZC-2323: a `saveGroupAnnounceState` this answers true for is lost (nothing stored, answers false). */
+    @Volatile var loseAnnounceWrite: ((String, co.electriccoin.zcash.ui.screen.chat.model.AnnounceState) -> Boolean)? = null
+
     /** KI-25 pair 1b: every store call with its arguments, in call order. */
     val callLog: MutableList<Pair<String, List<Any?>>> = Collections.synchronizedList(mutableListOf())
 
@@ -249,6 +255,12 @@ internal class AdminCheckPhone(
                         method.name == "flushGroupStores" -> return@newProxyInstance flushAnswers
                         method.name == "groupKeyStoreCommitFailed" -> return@newProxyInstance keyCommitFails
                         method.name == "getPeerNostrPubkey" -> return@newProxyInstance base.nostrKeys[a[0] as String]
+                        method.name == "saveGroupAnnounceState" &&
+                            loseAnnounceWrite?.invoke(
+                                a[0] as String,
+                                a[1] as co.electriccoin.zcash.ui.screen.chat.model.AnnounceState,
+                            ) == true ->
+                            return@newProxyInstance false
                         method.name == "saveGroupAnnounceState" && announceWritesRefused -> {
                             base.states[a[0] as String] = a[1] as co.electriccoin.zcash.ui.screen.chat.model.AnnounceState
                             return@newProxyInstance false
@@ -504,6 +516,8 @@ internal object AdminCheck {
             1,
             AnnounceDriver.newGroupKey(),
         )
+        // ZC-691: the record a confirmation leaves carries its source `c`.
+        if (pinned) p.base.infos[GID] = TrustedAdminSource.trustedRecord(p.base.infos.getValue(GID), TrustedAdminSource.CONFIRMED)
         return p
     }
 
@@ -966,6 +980,8 @@ internal object AdminCheck {
         setIfUnset(vm, "unsavedPaidMarks") { ConcurrentHashMap.newKeySet<String>() }
         setIfUnset(vm, "addressCache") { NoOpAddressCache.proxy }
         setIfUnset(vm, "_blockHeight") { MutableStateFlow<Long?>(null) }
+        // ZC-691: the pass reads reply links (untagReply); a view model built without its constructor has no prefix.
+        setIfUnset(vm, "replyRefPrefix") { "\u0001RPL:" }
         setField(vm, "synchronizerProvider", ScanPassHarness.synchronizerProvider(scannedSynchronizer()))
         setField(vm, "ttlClock", clock)
         setField(vm, "renderDispatcher", scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)

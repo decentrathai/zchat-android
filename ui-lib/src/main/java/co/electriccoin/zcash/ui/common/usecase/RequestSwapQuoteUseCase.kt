@@ -20,11 +20,13 @@ import co.electriccoin.zcash.ui.common.repository.KeystoneProposalRepository
 import co.electriccoin.zcash.ui.common.repository.SwapQuoteData
 import co.electriccoin.zcash.ui.common.repository.SwapRepository
 import co.electriccoin.zcash.ui.common.repository.ZashiProposalRepository
+import co.electriccoin.zcash.ui.common.swap.IsSwapAvailableUseCase
 import co.electriccoin.zcash.ui.screen.error.ErrorArgs
 import co.electriccoin.zcash.ui.screen.error.NavigateToErrorUseCase
 import co.electriccoin.zcash.ui.screen.insufficientfunds.InsufficientFundsArgs
 import co.electriccoin.zcash.ui.screen.insufficientfunds.InsufficientFundsContext
 import co.electriccoin.zcash.ui.screen.swap.quote.SwapQuoteArgs
+import co.electriccoin.zcash.ui.screen.swap.unavailable.SwapUnavailableArgs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -39,6 +41,9 @@ class RequestSwapQuoteUseCase(
     private val keystoneProposalRepository: KeystoneProposalRepository,
     private val accountDataSource: AccountDataSource,
     private val synchronizerProvider: SynchronizerProvider,
+    // ZC-2282 (W-206, money-path rule 1): the Google Play build quotes and pays nothing, even on a swap or pay screen
+    // reached some other way.
+    private val isSwapAvailable: IsSwapAvailableUseCase,
 ) {
     suspend fun requestExactInput(
         amount: BigDecimal,
@@ -113,6 +118,11 @@ class RequestSwapQuoteUseCase(
         createProposal: Boolean,
         canNavigateToSwapQuote: () -> Boolean
     ) = withContext(Dispatchers.Default) {
+        if (!isSwapAvailable()) {
+            // Before anything else: no NEAR quote, no address reserved, no proposal, no quote screen.
+            navigationRouter.forward(SwapUnavailableArgs)
+            return@withContext
+        }
         requestQuote()
 
         val result = swapRepository.quote.filter { it !in listOf(null, SwapQuoteData.Loading) }.first()

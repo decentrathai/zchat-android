@@ -6,11 +6,8 @@ import androidx.lifecycle.viewModelScope
 import cash.z.ecc.sdk.ANDROID_STATE_FLOW_TIMEOUT
 import co.electriccoin.zcash.ui.BuildConfig
 import co.electriccoin.zcash.ui.NavigationRouter
-import co.electriccoin.zcash.ui.NavigationTargets
 import co.electriccoin.zcash.ui.R
-import co.electriccoin.zcash.ui.common.model.DistributionDimension
 import co.electriccoin.zcash.ui.common.model.WalletRestoringState
-import co.electriccoin.zcash.ui.common.provider.GetVersionInfoProvider
 import co.electriccoin.zcash.ui.common.usecase.GetWalletRestoringStateUseCase
 import co.electriccoin.zcash.ui.common.usecase.NavigateToExportPrivateDataUseCase
 import co.electriccoin.zcash.ui.common.usecase.NavigateToResetWalletUseCase
@@ -49,7 +46,6 @@ class AdvancedSettingsVM(
     private val navigationRouter: NavigationRouter,
     private val navigateToTaxExport: NavigateToTaxExportUseCase,
     private val navigateToWalletBackup: NavigateToWalletBackupUseCase,
-    private val getVersionInfo: GetVersionInfoProvider,
     private val navigateToResetWallet: NavigateToResetWalletUseCase,
     private val navigateToExportPrivateData: NavigateToExportPrivateDataUseCase,
     private val restoreOldChats: RestoreOldChats,
@@ -57,8 +53,6 @@ class AdvancedSettingsVM(
     private val context: Context,
     private val destroyManager: DestroyManager,
 ) : ViewModel() {
-    private val versionInfo by lazy { getVersionInfo() }
-
     // F10 (fix-all 2.13.0, chat copy #16): whether a kept chat copy is held back (read on IO, never in createState),
     // and whether the confirm before the restart is shown.
     private val showRestoreOldChatsRow = MutableStateFlow(false)
@@ -198,11 +192,6 @@ class AdvancedSettingsVM(
                 //     onClick = ::onCurrencyConversionClick
                 // ),
                 ListItemState(
-                    title = stringRes(R.string.advanced_settings_crash_reporting),
-                    bigIcon = imageRes(R.drawable.ic_advanced_settings_crash_reporting),
-                    onClick = ::onCrashReportingClick
-                ).takeIf { versionInfo.distribution == DistributionDimension.STORE },
-                ListItemState(
                     title = stringRes(R.string.advanced_settings_debug_menu),
                     // QA2 Q2-14 (ZC-1617): a settings gear; the (i) belongs to About only.
                     bigIcon = imageRes(R.drawable.ic_advanced_settings),
@@ -279,8 +268,6 @@ class AdvancedSettingsVM(
     private fun onCurrencyConversionClick() = navigationRouter.forward(ExchangeRateSettingsArgs)
 
     private fun onDebugMenuClick() = navigationRouter.forward(DebugArgs)
-
-    private fun onCrashReportingClick() = navigationRouter.forward(NavigationTargets.CRASH_REPORTING_OPT_IN)
 
     private fun onTaxExportClick() = viewModelScope.launch { navigateToTaxExport() }
 

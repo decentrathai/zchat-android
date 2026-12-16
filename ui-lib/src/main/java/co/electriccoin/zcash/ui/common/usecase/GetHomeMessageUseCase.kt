@@ -8,7 +8,6 @@ import co.electriccoin.zcash.ui.common.datasource.WalletSnapshotDataSource
 import co.electriccoin.zcash.ui.common.model.SynchronizerError
 import co.electriccoin.zcash.ui.common.model.WalletRestoringState
 import co.electriccoin.zcash.ui.common.model.WalletSnapshot
-import co.electriccoin.zcash.ui.common.provider.CrashReportingStorageProvider
 import co.electriccoin.zcash.ui.common.repository.ExchangeRateRepository
 import co.electriccoin.zcash.ui.common.repository.HomeMessageCacheRepository
 import co.electriccoin.zcash.ui.common.repository.HomeMessageData
@@ -37,7 +36,6 @@ import kotlin.time.Duration.Companion.seconds
 
 class GetHomeMessageUseCase(
     private val walletBackupMessageUseCase: WalletBackupMessageUseCase,
-    private val crashReportingStorageProvider: CrashReportingStorageProvider,
     private val walletSnapshotDataSource: WalletSnapshotDataSource,
     private val exchangeRateRepository: ExchangeRateRepository,
     private val accountDataSource: AccountDataSource,
@@ -56,13 +54,11 @@ class GetHomeMessageUseCase(
                     observeRuntimeMessage(),
                     walletBackupMessageUseCase.observe(),
                     observeIsExchangeRateMessageVisible(),
-                    crashReportingStorageProvider.observe().map { it == null },
-                ) { runtimeMessage, backup, isCCAvailable, isCrashReportingEnabled ->
+                ) { runtimeMessage, backup, isCCAvailable ->
                     createMessage(
                         runtimeMessage = runtimeMessage,
                         backup = backup,
                         isCurrencyConversionEnabled = isCCAvailable,
-                        isCrashReportingVisible = isCrashReportingEnabled,
                     )
                 }
 
@@ -154,13 +150,11 @@ class GetHomeMessageUseCase(
         runtimeMessage: RuntimeMessage?,
         backup: WalletBackupData,
         isCurrencyConversionEnabled: Boolean,
-        isCrashReportingVisible: Boolean,
     ) = when {
         runtimeMessage != null -> runtimeMessage
         backup is WalletBackupData.Available -> HomeMessageData.Backup
         // Hidden for now - Currency Conversion is a Zashi feature
         // isCurrencyConversionEnabled -> HomeMessageData.EnableCurrencyConversion
-        isCrashReportingVisible -> HomeMessageData.CrashReport
         else -> null
     }
 

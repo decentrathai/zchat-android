@@ -158,7 +158,6 @@ val dataSourceModule =
                 synchronizerProvider = get(),
                 standardPreferenceProvider = get(),
                 encryptedPreferenceProvider = get(),
-                flexaRepository = get(),
                 contactBook = get()
             )
         }

@@ -8,10 +8,9 @@ pluginManagement {
     // forward-compatible with this AGP. See https://r8.googlesource.com/r8 ("Overriding the R8 version").
     buildscript {
         repositories {
+            // ZC-2058: Google's Maven repository serves R8 8.13.19 itself; the storage.googleapis.com R8 bucket that
+            // F-Droid's scanner flags is not needed.
             google {
-                content { includeModule("com.android.tools", "r8") }
-            }
-            maven("https://storage.googleapis.com/r8-releases/raw") {
                 content { includeModule("com.android.tools", "r8") }
             }
         }
@@ -89,18 +88,25 @@ pluginManagement {
 
 // ZC-1554 (W-130, 6 Nov 2026): NU7 is live on mainnet and the official Zcash Android SDK ended at 4.0.0 without it.
 // ZChat ships our own build of the official MIT SDK on the stable NU7 crates (ZCASH_SDK_VERSION, "3.0.0-nu7-zchat.N").
-// The four SDK modules come at exactly that version from the local Maven folder ZCHAT_NU7_SDK_REPO (blank:
-// ~/zchat-nu7-sdk/maven-repo) and from no other repository; kotlin-bip39 (same group) keeps coming from Maven Central.
-// There is no switch back: a build that resolved the official 3.0.0 would compile, pass the tests and not send.
+// ZC-2058 (W-183.1, F-Droid B1): that build is public (github.com/decentrathai/zcash-android-wallet-sdk-nu7, tag
+// v3.0.0-nu7-zchat.3) and on Maven Central as io.github.decentrathai:<module>:3.0.0-nu7-zchat.3. The four SDK modules
+// come at exactly that version from Maven Central (exclusiveContent below; ZC-3080, ported for ZC-4068: plus, for test
+// builds only, the local mirror ZCHAT_SDK_LOCAL_REPO), and their files are pinned by SHA-256 in
+// gradle/verification-metadata.xml to the recorded sums. kotlin-bip39 keeps its own coordinates
+// (cash.z.ecc.android, Maven Central). The official SDK's coordinates (cash.z.ecc.android:<module>) are refused at any
+// version: a build that resolved the official 3.0.0 would compile, pass the tests and not send.
+val zchatSdkGroup = "io.github.decentrathai"
+val officialSdkGroup = "cash.z.ecc.android"
 val zchatSdkModules =
     listOf("zcash-android-sdk", "zcash-android-sdk-incubator", "zcash-android-backend", "lightwallet-client")
 val zchatSdkVersion = extra["ZCASH_SDK_VERSION"].toString()
-val zchatSdkRepo: File =
-    extra["ZCHAT_NU7_SDK_REPO"].toString().trim().ifEmpty { System.getProperty("user.home") + "/zchat-nu7-sdk/maven-repo" }
-        .let(::File)
 // ZC-1560: builds .1 and .2 (October, pre-release crates) know only the testnet NU7 height; .3 is the first with mainnet
 // NU7 at 3,543,405.
 val zchatSdkMinBuild = 3
+// ZC-4068 (NU8 hotfix on the 2.13.1 line): from mainnet block 3,685,000 every build below NU8 signs under NU7 and nodes
+// refuse its sends. This line takes exactly build 30 (.3 plus NU8 only): .4 to .7 also carry the ZIP 2009 fee rule, the
+// SDK's own Tor lightwalletd calls and own full fetch, which the 2.13.1 app was never changed or tested for.
+val zchatSdkRequiredBuild = 30
 val zchatSdkBuild = Regex("""-nu7-zchat\.(\d+)$""").find(zchatSdkVersion)?.groupValues?.get(1)?.toIntOrNull()
 if (zchatSdkBuild == null || zchatSdkBuild < zchatSdkMinBuild) {
     throw GradleException(
@@ -108,23 +114,25 @@ if (zchatSdkBuild == null || zchatSdkBuild < zchatSdkMinBuild) {
             "height can send; set it to 3.0.0-nu7-zchat.N with N >= $zchatSdkMinBuild"
     )
 }
-if (extra["SDK_INCLUDED_BUILD_PATH"].toString().isEmpty()) {
-    val missing =
-        zchatSdkModules
-            .map { File(zchatSdkRepo, "cash/z/ecc/android/$it/$zchatSdkVersion/$it-$zchatSdkVersion.pom") }
-            .filterNot { it.isFile }
-    if (missing.isNotEmpty()) {
-        throw GradleException(
-            "ZCHAT_NU7_SDK_REPO: $zchatSdkRepo holds no complete SDK build $zchatSdkVersion (missing: ${missing.joinToString()})"
-        )
-    }
+if (zchatSdkBuild != zchatSdkRequiredBuild) {
+    throw GradleException(
+        "ZCASH_SDK_VERSION is $zchatSdkVersion: the 2.13.1 line (NU8 hotfix, ZC-4068) takes exactly " +
+            "3.0.0-nu7-zchat.$zchatSdkRequiredBuild (.3 plus NU8 only)"
+    )
 }
-// Our version name sorts BELOW the official one for Gradle ("3.0.0-nu7-zchat.3" < "3.0.0"): a request for another
-// version of one of the four modules fails the build instead of quietly resolving the official SDK.
+// Our version name sorts BELOW the official one for Gradle ("3.0.0-nu7-zchat.30" < "3.0.0"): a request for another
+// version of one of the four modules, or for the official coordinates, fails the build instead of quietly resolving
+// the official SDK or a mix of two builds.
 gradle.allprojects {
     configurations.configureEach {
         resolutionStrategy.eachDependency {
-            if (requested.group == "cash.z.ecc.android" &&
+            if (requested.group == officialSdkGroup && requested.name in zchatSdkModules) {
+                throw GradleException(
+                    "${requested.group}:${requested.name}:${requested.version} is the official Zcash SDK, which cannot " +
+                        "send since NU7; ZChat uses $zchatSdkGroup:${requested.name}:$zchatSdkVersion"
+                )
+            }
+            if (requested.group == zchatSdkGroup &&
                 requested.name in zchatSdkModules &&
                 requested.version != zchatSdkVersion
             ) {
@@ -137,6 +145,75 @@ gradle.allprojects {
     }
 }
 
+// ZC-3080 (FEE-15), ported onto 2.13.1 for the ZC-4068 NU8 hotfix: before the owner publishes a new SDK build to Maven
+// Central, a test build can read it from a local Maven folder: -PZCHAT_SDK_LOCAL_REPO=<absolute path>. The folder is
+// one more repository of the SDK's exclusiveContent block below (our four modules at ZCASH_SDK_VERSION only; Maven
+// Central stays, mavenLocal never), and its files are checked here against the SHA-256 pins of
+// gradle/verification-metadata.xml (ZC-3085: Gradle itself did not). A release, bundle or publish task (or a bare
+// assemble/build, which includes release) fails while it is set. Review round 2 (Fable F4): decided on the RESOLVED
+// task graph, so an aggregate (assembleZcashmainnetFoss) or an abbreviation that reaches a release task fails as well;
+// `--tests` filters are not tasks. Nothing on this line's release gate checks for the mirror: the guard is the check.
+val zchatSdkLocalRepo = providers.gradleProperty("ZCHAT_SDK_LOCAL_REPO").orNull?.trim()?.takeIf { it.isNotEmpty() }
+if (zchatSdkLocalRepo != null) {
+    val refusedWords = listOf("release", "bundle", "publish")
+    fun refuseMirrorFor(tasks: List<String>) {
+        if (tasks.isNotEmpty()) {
+            throw GradleException(
+                "ZCHAT_SDK_LOCAL_REPO is set: the SDK may come from the local folder $zchatSdkLocalRepo, which is for " +
+                    "test builds only; ${tasks.take(5)} would build a release (${refusedWords.joinToString()} tasks). Release builds " +
+                    "take the SDK from Maven Central."
+            )
+        }
+    }
+    // A bare assemble or build, refused before anything is configured.
+    refuseMirrorFor(gradle.startParameter.taskNames.filter { it.substringAfterLast(':') in listOf("assemble", "build") })
+    // Every task the request resolved to, aggregates and abbreviations included, decided by one predicate (GPT r2 items
+    // 4 and 5): a task of a release variant (its name holds "release"), every publish task (a publishDebug… one too), and
+    // a bundle task of no debug variant (a library's own bundleDebugAar and bundleLibCompileToJarDebug stay test-build
+    // tasks). SdkLocalMirrorGuardReadsTaskGraphTest exercises this regex on the task names.
+    val zchatMirrorRefusedTask = Regex("""(?i:.*release.*)|publish.*|bundle(?!.*Debug).*""")
+    gradle.taskGraph.whenReady {
+        refuseMirrorFor(allTasks.filter { zchatMirrorRefusedTask.matches(it.name) }.map { it.path })
+    }
+    if (!File(zchatSdkLocalRepo).isAbsolute || !File(zchatSdkLocalRepo).isDirectory) {
+        throw GradleException("ZCHAT_SDK_LOCAL_REPO must name an existing folder by its absolute path: $zchatSdkLocalRepo")
+    }
+    // ZC-3085: Gradle's dependency verification did not check the files of this file repository (a tampered .module
+    // passed on 30 Nov), so every file of our modules' version folders is hashed here against the same pins first.
+    val pinnedSums =
+        Regex("""<artifact name="([^"]+)">\s*<sha256 value="([0-9a-f]{64})"""")
+            .findAll(File(rootDir, "gradle/verification-metadata.xml").readText())
+            .associate { it.groupValues[1] to it.groupValues[2] }
+    zchatSdkModules.forEach { module ->
+        val folder = File(zchatSdkLocalRepo, "${zchatSdkGroup.replace('.', '/')}/$module/$zchatSdkVersion")
+        val files = folder.listFiles().orEmpty().filter { it.isFile }
+        if (files.isEmpty()) {
+            throw GradleException(
+                "ZCHAT_SDK_LOCAL_REPO has no files for $module $zchatSdkVersion to check against a pinned sum: $folder"
+            )
+        }
+        files.forEach { file ->
+            val want =
+                pinnedSums[file.name] ?: throw GradleException(
+                    "ZCHAT_SDK_LOCAL_REPO holds ${file.name}, which has no pin in gradle/verification-metadata.xml"
+                )
+            val got =
+                java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+            if (got != want) {
+                throw GradleException(
+                    "ZCHAT_SDK_LOCAL_REPO: ${file.name} does not match its pinned SHA-256 sum in " +
+                        "gradle/verification-metadata.xml; the mirror is refused"
+                )
+            }
+        }
+    }
+    logger.lifecycle(
+        "ZCHAT_SDK_LOCAL_REPO: the SDK may come from the local mirror $zchatSdkLocalRepo (test builds only; the SHA-256 " +
+            "pins of gradle/verification-metadata.xml apply)"
+    )
+}
+
 dependencyResolutionManagement {
     @Suppress("UnstableApiUsage")
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
@@ -144,16 +221,22 @@ dependencyResolutionManagement {
     @Suppress("UnstableApiUsage")
     repositories {
         val isRepoRestrictionEnabled = true
-        // ZC-1554: the four SDK modules at ZCASH_SDK_VERSION from our NU7 build's folder only (see above).
+        // ZC-1554 / ZC-2058: the four SDK modules at ZCASH_SDK_VERSION from Maven Central only (see above); ZC-3080: the
+        // local mirror first when ZCHAT_SDK_LOCAL_REPO names one (test builds only).
         exclusiveContent {
-            forRepository {
-                maven {
-                    name = "zchatNu7Sdk"
-                    url = zchatSdkRepo.toURI()
-                }
-            }
+            forRepositories(
+                *listOfNotNull(
+                    zchatSdkLocalRepo?.let { path ->
+                        maven {
+                            name = "zchatSdkLocalMirror"
+                            url = File(path).toURI()
+                        }
+                    },
+                    mavenCentral(),
+                ).toTypedArray()
+            )
             filter {
-                zchatSdkModules.forEach { includeVersion("cash.z.ecc.android", it, zchatSdkVersion) }
+                zchatSdkModules.forEach { includeVersion(zchatSdkGroup, it, zchatSdkVersion) }
             }
         }
 
@@ -201,26 +284,8 @@ dependencyResolutionManagement {
                 }
             }
         }
-        maven("https://oss.sonatype.org/content/repositories/snapshots") {
-            mavenContent {
-                snapshotsOnly()
-            }
-            if (isRepoRestrictionEnabled) {
-                content {
-                    includeGroup("cash.z.ecc.android")
-                }
-            }
-        }
-        maven("https://central.sonatype.com/repository/maven-snapshots") {
-            mavenContent {
-                snapshotsOnly()
-            }
-            if (isRepoRestrictionEnabled) {
-                content {
-                    includeGroup("cash.z.ecc.android")
-                }
-            }
-        }
+        // ZC-2058: the two Sonatype snapshot repositories are gone: the SDK modules are releases on Maven Central
+        // (above) and so is kotlin-bip39, so no snapshot was ever resolved.
         // start wtf maven
         maven("https://maven.emulator.wtf/releases/") {
             if (isRepoRestrictionEnabled) {
@@ -280,14 +345,12 @@ dependencyResolutionManagement {
             val kotlinxSerializableJsonVersion = extra["KOTLINX_SERIALIZABLE_JSON_VERSION"].toString()
             val lottieVersion = extra["LOTTIE_VERSION"].toString()
             val markdownVersion = extra["MARKDOWN_VERSION"].toString()
-            val mlkitScanningVersion = extra["MLKIT_SCANNING_VERSION"].toString()
             val tinkVersion = extra["TINK_VERSION"].toString()
             val zcashBip39Version = extra["ZCASH_BIP39_VERSION"].toString()
             val zcashSdkVersion = extra["ZCASH_SDK_VERSION"].toString()
             val zip321Version = extra["ZIP_321_VERSION"].toString()
             val zxingVersion = extra["ZXING_VERSION"].toString()
             val koinVersion = extra["KOIN_VERSION"].toString()
-            val flexaVersion = extra["FLEXA_VERSION"].toString()
             val keystoneVersion = extra["KEYSTONE_VERSION"].toString()
             val shimmerVersion = extra["SHIMMER_VERSION"].toString()
             val ktorVersion = extra["KTOR_VERSION"].toString()
@@ -333,10 +396,6 @@ dependencyResolutionManagement {
             library("androidx-workmanager", "androidx.work:work-runtime-ktx:$androidxWorkManagerVersion")
             library("androidx-browser", "androidx.browser:browser:$androidxBrowserVersion")
             library("desugaring", "com.android.tools:desugar_jdk_libs:$coreLibraryDesugaringVersion")
-            library("firebase-bom", "com.google.firebase:firebase-bom:${extra["FIREBASE_BOM_VERSION_MATCHER"]}")
-            library("firebase-installations", "com.google.firebase", "firebase-installations").withoutVersion()
-            library("firebase-crashlytics", "com.google.firebase", "firebase-crashlytics-ktx").withoutVersion()
-            library("firebase-crashlytics-ndk", "com.google.firebase", "firebase-crashlytics-ndk").withoutVersion()
             library("kotlin-stdlib", "org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlinVersion")
             library("kotlin-reflect", "org.jetbrains.kotlin:kotlin-reflect:$kotlinVersion")
             library("kotlin-test", "org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
@@ -348,18 +407,15 @@ dependencyResolutionManagement {
             library("kotlinx-serializable-json", "org.jetbrains.kotlinx:kotlinx-serialization-json:$kotlinxSerializableJsonVersion")
             library("lottie", "com.airbnb.android:lottie-compose:$lottieVersion")
             library("markdown", "org.jetbrains:markdown:$markdownVersion")
-            library("mlkit-scanning", "com.google.mlkit:barcode-scanning:$mlkitScanningVersion")
             library("tink", "com.google.crypto.tink:tink-android:$tinkVersion")
-            library("zcash-sdk", "cash.z.ecc.android:zcash-android-sdk:$zcashSdkVersion")
-            library("zcash-sdk-incubator", "cash.z.ecc.android:zcash-android-sdk-incubator:$zcashSdkVersion")
+            library("zcash-sdk", "io.github.decentrathai:zcash-android-sdk:$zcashSdkVersion")
+            library("zcash-sdk-incubator", "io.github.decentrathai:zcash-android-sdk-incubator:$zcashSdkVersion")
             library("zcash-bip39", "cash.z.ecc.android:kotlin-bip39:$zcashBip39Version")
             library("zip321", "org.zecdev:zip321:$zip321Version")
             library("zxing", "com.google.zxing:core:$zxingVersion")
             library("zxing-cpp", "io.github.zxing-cpp:android:3.0.2")
             library("koin", "io.insert-koin:koin-android:$koinVersion")
             library("koin-compose", "io.insert-koin:koin-androidx-compose:$koinVersion")
-            library("flexa-core", "co.flexa:core:$flexaVersion")
-            library("flexa-spend", "co.flexa:spend:$flexaVersion")
             library("keystone", "com.github.KeystoneHQ:keystone-sdk-android:$keystoneVersion")
             library("compose-shimmer", "com.valentinilk.shimmer:compose-shimmer:$shimmerVersion")
             library("haze", "dev.chrisbanes.haze:haze:$hazeVersion")
@@ -475,8 +531,8 @@ if (zcashSdkIncludedBuildPath.isNotEmpty()) {
     logger.lifecycle("The SDK will be used from $zcashSdkIncludedBuildPath instead of Maven Central.")
     includeBuild(zcashSdkIncludedBuildPath) {
         dependencySubstitution {
-            substitute(module("cash.z.ecc.android:zcash-android-sdk")).using(project(":sdk-lib"))
-            substitute(module("cash.z.ecc.android:zcash-android-sdk-incubator")).using(project(":sdk-incubator-lib"))
+            substitute(module("io.github.decentrathai:zcash-android-sdk")).using(project(":sdk-lib"))
+            substitute(module("io.github.decentrathai:zcash-android-sdk-incubator")).using(project(":sdk-incubator-lib"))
         }
     }
 }

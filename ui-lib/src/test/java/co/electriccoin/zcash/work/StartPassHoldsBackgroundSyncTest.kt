@@ -1,8 +1,16 @@
 package co.electriccoin.zcash.work
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import co.electriccoin.zcash.ui.screen.chat.util.DestroySources
 import co.electriccoin.zcash.ui.screen.chat.util.FakePhone
+import co.electriccoin.zcash.ui.screen.chat.util.ResetWipe
 import co.electriccoin.zcash.ui.screen.chat.view.SourceScan
+import co.electriccoin.zcash.ui.service.BootListenerReceiver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -147,7 +155,10 @@ class StartPassHoldsBackgroundSyncTest {
                 .shipped(setOf("kt", "java"))
                 .filter { "backgroundSyncHeld" in SourceScan.stripComments(it.readText()) }
                 .map { DestroySources.relative(it) }
-        assertEquals(listOf(SERVICE, DestroySources.WIPE, RECEIVER, WORK_IDS, RESET_WIPE).sorted(), namers.sorted())
+        assertEquals(
+            listOf(SERVICE, DestroySources.WIPE, RECEIVER, BOOT_RECEIVER, WORK_IDS, RESET_WIPE).sorted(),
+            namers.sorted()
+        )
         // ZC-090-P: the Reset's start pass holds background sync after a valid record, as Destroy's does; it only sets it.
         assertEquals(
             "ResetWipe only sets it",
@@ -162,10 +173,19 @@ class StartPassHoldsBackgroundSyncTest {
         val write = Regex("""backgroundSyncHeld\s*=[^=]""")
         assertFalse("the receiver only reads it", write.containsMatchIn(DestroySources.code(RECEIVER)))
         assertFalse("the service only reads it", write.containsMatchIn(DestroySources.code(SERVICE)))
+        assertFalse("the boot receiver only reads it", write.containsMatchIn(DestroySources.code(BOOT_RECEIVER)))
         val receiver = DestroySources.block(DestroySources.code(RECEIVER), "override fun onReceive(").orEmpty()
         assertTrue(
             "the receiver looks at the flag before it does anything; found: ${receiver.take(80)}",
             receiver.removePrefix("{").trimStart().startsWith("if (DestroyWipe.backgroundSyncHeld) return")
+        )
+        // ZC-2049 (Fable review 17 Nov, F1): the boot receiver checks its action first, then the hold of a Destroy All
+        // and of a Reset together, before it does anything else (a cut-off Destroy All or Reset can leave files).
+        val boot = DestroySources.block(DestroySources.code(BOOT_RECEIVER), "override fun onReceive(").orEmpty()
+        assertTrue(
+            "ZC-2049: the boot receiver checks the action, then 'DestroyWipe.backgroundSyncHeld || " +
+                "ResetWipe.resetRunning', before anything else; found: ${boot.take(160)}",
+            BOOT_HOLD_FIRST.containsMatchIn(boot)
         )
         assertEquals(
             "WorkIds only clears it",
@@ -184,7 +204,88 @@ class StartPassHoldsBackgroundSyncTest {
         )
     }
 
+    /** A broadcast with [action]; the JVM's Android stubs keep no fields, so the action is overridden. */
+    private fun broadcast(action: String?): Intent =
+        object : Intent() {
+            override fun getAction(): String? = action
+        }
+
+    /** A context that only records what is asked of it; the receiver must ask it nothing while held. */
+    private class RecordingContext : ContextWrapper(null) {
+        val asked = mutableListOf<String>()
+
+        override fun getApplicationContext(): Context? {
+            asked += "getApplicationContext"
+            return null
+        }
+
+        override fun getApplicationInfo(): ApplicationInfo {
+            asked += "getApplicationInfo"
+            return ApplicationInfo()
+        }
+
+        override fun getSystemService(name: String): Any? {
+            asked += "getSystemService:$name"
+            return null
+        }
+
+        override fun startService(service: Intent?): ComponentName? {
+            asked += "startService"
+            return null
+        }
+
+        override fun startForegroundService(service: Intent?): ComponentName? {
+            asked += "startForegroundService"
+            return null
+        }
+
+        override fun getSharedPreferences(
+            name: String?,
+            mode: Int
+        ): SharedPreferences? {
+            asked += "getSharedPreferences:$name"
+            return null
+        }
+    }
+
+    @Test
+    fun `the boot receiver does nothing while held`() {
+        val resetBefore = ResetWipe.resetRunning
+        try {
+            FakePhone().use { phone ->
+                phone.setWipeField("backgroundSyncHeld", true)
+                ResetWipe.resetRunning = false
+                val context = RecordingContext()
+                BootListenerReceiver().onReceive(context, broadcast(Intent.ACTION_BOOT_COMPLETED))
+                assertEquals(
+                    "ZC-2049: after a Destroy All's start pass the boot receiver asks nothing of Android",
+                    emptyList<String>(),
+                    context.asked
+                )
+            }
+            FakePhone().use { phone ->
+                phone.setWipeField("backgroundSyncHeld", false)
+                ResetWipe.resetRunning = true
+                val context = RecordingContext()
+                BootListenerReceiver().onReceive(context, broadcast(Intent.ACTION_BOOT_COMPLETED))
+                assertEquals(
+                    "ZC-2049: while a Reset runs the boot receiver asks nothing of Android",
+                    emptyList<String>(),
+                    context.asked
+                )
+            }
+        } finally {
+            ResetWipe.resetRunning = resetBefore
+        }
+    }
+
     private companion object {
+        const val BOOT_RECEIVER = "ui-lib/src/main/java/co/electriccoin/zcash/ui/service/BootListenerReceiver.kt"
+        val BOOT_HOLD_FIRST =
+            Regex(
+                """^\{\s*if \(intent\?\.action != Intent\.ACTION_BOOT_COMPLETED\) return\s+""" +
+                    """if \(DestroyWipe\.backgroundSyncHeld \|\| ResetWipe\.resetRunning\) return\s"""
+            )
         const val RECEIVER = "ui-lib/src/main/java/co/electriccoin/zcash/work/SyncAlarmReceiver.kt"
         const val SERVICE = "ui-lib/src/main/java/co/electriccoin/zcash/ui/service/SyncForegroundService.kt"
         const val WORK_IDS = "ui-lib/src/main/java/co/electriccoin/zcash/work/WorkIds.kt"

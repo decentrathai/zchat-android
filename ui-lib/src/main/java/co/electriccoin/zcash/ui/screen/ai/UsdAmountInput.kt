@@ -39,8 +39,15 @@ internal fun acceptUsdAmountInputResult(
 ): AmountEditResult<AmountFieldState> =
     field.editResult(raw, locale, AmountUnit.USD.maxDecimals, AmountUnit.USD, true, selectionBefore)
 
-/** Upper bound of a custom top-up in whole USD; mirrors AiApiClient.MAX_USD. */
-internal const val MAX_CUSTOM_TOPUP_USD = 1_000_000L
+/**
+ * The largest custom top-up the app quotes, in whole USD: the owner's starting maximum of $1,000 per top-up (ZC-2556,
+ * W-230.1). The server also applies a per-account daily limit of $1,000 (W-231). The limit stays well under the
+ * server's per-deposit credit cap of $10,000 (backend ADMIN_CREDIT_MAX_MICRO_USD), so a quoted deposit valued at a ZEC
+ * price up to 25% off the quote's (ZC-2540) is never above that cap.
+ * Server tiers above this limit are not offered either (AiApiClient.topupAddress).
+ * (AiApiClient.MAX_USD is a different bound: it sanitizes USD values the server sends back.)
+ */
+internal const val MAX_CUSTOM_TOPUP_USD = 1_000L
 
 /**
  * The whole-dollar top-up for the custom field [text] (its settled '.' text), or null when there is none.
@@ -50,16 +57,24 @@ internal const val MAX_CUSTOM_TOPUP_USD = 1_000_000L
  * amount to $1: sub-$1 input shows a hint instead.
  */
 internal fun customUsdTier(text: String): Int? {
-    val parsed = text.takeIf { it.any(Char::isDigit) }?.toBigDecimalOrNull()
+    val whole = customWholeUsd(text) ?: return null
     return when {
-        parsed == null -> null
-        parsed < BigDecimal.ONE -> null
-        // Clamp on the whole-dollar value BEFORE narrowing to Int, so a huge fat-fingered amount (> 2^31) never wraps
-        // to a bogus or negative tier.
-        else ->
-            parsed
-                .setScale(0, RoundingMode.DOWN)
-                .min(BigDecimal.valueOf(MAX_CUSTOM_TOPUP_USD))
-                .toInt()
+        whole < BigDecimal.ONE -> null
+        // ZC-2540: above the server's credit limit there is no quote (the sheet shows ai_max_topup), never a silent
+        // clamp to a different amount. Checked on the whole-dollar BigDecimal BEFORE narrowing to Int, so a huge
+        // fat-fingered amount (> 2^31) never wraps to a bogus or negative tier.
+        whole > BigDecimal.valueOf(MAX_CUSTOM_TOPUP_USD) -> null
+        else -> whole.toInt()
     }
 }
+
+/** ZC-2540: true when the custom field [text] (its settled '.' text) asks for more than [MAX_CUSTOM_TOPUP_USD]. */
+internal fun customUsdOverLimit(text: String): Boolean =
+    customWholeUsd(text)?.let { it > BigDecimal.valueOf(MAX_CUSTOM_TOPUP_USD) } == true
+
+/** The whole-dollar value of [text], rounded DOWN (F1), or null when it is not a number. */
+private fun customWholeUsd(text: String): BigDecimal? =
+    text
+        .takeIf { it.any(Char::isDigit) }
+        ?.toBigDecimalOrNull()
+        ?.setScale(0, RoundingMode.DOWN)

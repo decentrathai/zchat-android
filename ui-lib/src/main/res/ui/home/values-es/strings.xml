@@ -59,22 +59,15 @@
     <string name="home_info_syncing_message">ZCHAT está escaneando la blockchain para mostrar tus transacciones más recientes y asegurar que tus balances estén correctos. Mantén la app de ZCHAT abierta en la pantalla activa del teléfono para evitar interrupciones.</string>
     <string name="home_info_updating_title">Actualizando Balance</string>
     <string name="home_info_updating_message">Tu última transacción se está minando y confirmando.</string>
-    <string name="crash_report_detail_title">Ayuda a Mejorar ZCHAT</string>
-    <string name="crash_report_detail_subtitle">Los reportes de fallos son una herramienta esencial para que los desarrolladores mejoren la calidad y confiabilidad de las apps. Son muy útiles en la práctica para corregir errores que causan cierres inesperados.</string>
-    <string name="crash_report_detail_item_title_2">¿Qué no se comparte?</string>
-    <string name="crash_report_detail_item_subtitle_1">Usamos Firebase Crashlytics para recopilar reportes de fallos. Incluyen información sobre la versión de la app, la hora del fallo y el stack trace para identificar dónde ocurrió dentro de la app.</string>
-    <string name="crash_report_detail_item_subtitle_2">No hay información disponible (ni visible ni recolectada) para ZCHAT sobre usuarios individuales, sus dispositivos, transacciones o actividad en la app.\nLos datos recopilados están completamente anonimizados.</string>
-    <string name="crash_report_detail_item_title_1">¿Qué se comparte?</string>
-    <string name="crash_report_detail_opt_out">No aceptar</string>
-    <string name="crash_report_detail_opt_in">Aceptar</string>
-    <string name="home_message_crash_reporting_title">Ayuda a mejorar ZCHAT</string>
-    <string name="home_message_crash_reporting_subtitle">Permitir compartir reportes de fallos</string>
-    <string name="home_message_crash_reporting_button">Revisar</string>
     <string name="balance_action_title">Balance Disponible</string>
     <string name="balance_action_all_shielded">Todos tus fondos están protegidos y disponibles.</string>
     <string name="balance_action_pending">Pendiente de recibir el cambio de una transacción previa.</string>
     <string name="balance_action_syncing">ZCHAT está escaneando la blockchain para asegurar que tus balances se muestren correctamente.</string>
-    <string name="balance_action_shield_message">Protege tu %1$s transparente para hacerlo utilizable y privado. Esto creará una transacción de protección dentro de la billetera, consolidando tus fondos transparentes y protegidos. (Comisión típica: %2$s %3$s)</string>
+    <!-- W-276: %1$s = símbolo de la moneda (ZEC), %2$s = comisión de protección ZIP 317 con símbolo (estimación antes de la propuesta),
+         %3$s = lo que llega al saldo protegido (monto transparente menos la comisión), con símbolo -->
+    <string name="balance_action_shield_message">Protege tu %1$s transparente para hacerlo utilizable y privado. Esto creará una transacción de protección dentro de la billetera. Comisión: unos %2$s (más si los fondos llegaron en varios pagos), así que llegarán unos %3$s a tu saldo protegido. La protección en sí es pública en la cadena una vez: muestra el monto transparente que entra.</string>
+    <!-- W-276: %1$s = el monto transparente con símbolo, %2$s = la comisión de protección ZIP 317 con símbolo -->
+    <string name="balance_action_transparent_too_small">Demasiado poco para proteger: tus fondos transparentes (%1$s) no cubren la comisión de protección de unos %2$s. Siguen en tu billetera, y Proteger aparecerá aquí cuando valgan más que la comisión.</string>
     <string name="balance_action_info_shielded">Protegido (Disponible)</string>
     <string name="balance_action_info_pending">Pendiente</string>
     <string name="balance_action_info_peer">Se puede enviar a otros</string>

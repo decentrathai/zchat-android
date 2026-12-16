@@ -1,0 +1,23 @@
+ZChat es una mensajería con cifrado de extremo a extremo integrada en una billetera Zcash. Tú eliges cómo viaja cada chat:
+
+* <b>Shielded</b>: cada mensaje va dentro de una transacción blindada de Zcash, el modo más privado. La cadena oculta al remitente, al destinatario y el monto. Un mensaje corto cuesta al menos 0,00017 ZEC: la comisión de la red Zcash, una comisión de ZChat de 0,00001 ZEC y 0,00001 ZEC que se entregan con el mensaje.
+* <b>Tunnel</b>: un intercambio de claves pagado en la cadena (dos o tres pagos de al menos 0,00017 ZEC cada uno; la app muestra el número antes), y después mensajes gratis por relays de Nostr.
+* <b>Open</b>: mensajes gratis por relays de Nostr desde el primero.
+
+<b>Qué pueden ver otros</b>
+* Los mensajes Open y Tunnel pasan por tres relays de Nostr, uno de ellos de ZChat. Los relays no pueden leerlos, pero ven tu clave de chat, tu dirección IP, cuándo estás en línea y a qué claves de chat escribes.
+* El servidor con el que se sincroniza tu billetera ve tu dirección IP. La Protección Tor (Configuración avanzada) cubre los envíos, los datos de transacciones, las fotos y archivos, los intercambios y los tipos de cambio. Los relays, las llamadas, la pestaña de IA y la búsqueda de actualizaciones no usan Tor.
+* Las fotos y archivos se cifran y se suben a servidores públicos de archivos, que ven tu clave de chat, el tamaño y la hora, y tu dirección IP si Tor no está activado.
+* Las llamadas de voz y video están cifradas. Se establecen por los relays. El servidor STUN de Cloudflare y el servidor de llamadas de ZChat ven tu dirección IP; en una llamada directa también la ve tu contacto.
+
+<b>Billetera</b>
+* Envía y recibe ZEC. El ZEC que te envían se puede gastar tras 10 confirmaciones (unos 4 a 5 minutos).
+* Tu frase de recuperación restaura tu ZEC. Guárdala bien: sin ella, el ZEC de un teléfono perdido no se puede recuperar.
+* Intercambios con otros tokens a través de NEAR Intents, un servicio de terceros. ZChat añade una comisión del 0,5 %, que se muestra en la cotización antes de confirmar. Las cotizaciones y los depósitos pasan por el servidor de ZChat, que los envía a NEAR Intents sin tu dirección IP y no guarda ningún registro de ellos.
+
+<b>Servicios opcionales</b>
+* Un asistente de IA con modelos alojados por Venice AI. Tus solicitudes pasan por el servidor de ZChat hasta Venice. El uso de pago se compra con ZEC; los precios se muestran antes de pagar.
+
+ZChat no tiene anuncios ni analíticas. Es de código abierto (MIT) y se basa en la billetera Zashi de Electric Coin Co. ZChat no es un producto de Electric Coin Co.
+
+Código fuente: https://github.com/decentrathai/zchat-android

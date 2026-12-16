@@ -106,6 +106,9 @@ object ZchatShareExclusions {
     /** Every ZChat build's application id starts with this (release, foss, debug, testnet). */
     const val PACKAGE_PREFIX = "xyz.zsend.zchat"
 
+    /** ZC-2203: the Google Play build's application id (W-186). */
+    const val PLAY_PACKAGE = "io.zchat"
+
     /**
      * ZChat's own share target is always excluded; so is every resolved target of another installed ZChat
      * build. Pairs are (package name, class name).
@@ -119,5 +122,6 @@ object ZchatShareExclusions {
                 resolvedTargets.filter { (pkg, _) -> pkg == ownPackage || isZchatPackage(pkg) }
         ).distinct()
 
-    private fun isZchatPackage(pkg: String): Boolean = pkg == PACKAGE_PREFIX || pkg.startsWith("$PACKAGE_PREFIX.")
+    private fun isZchatPackage(pkg: String): Boolean =
+        pkg == PACKAGE_PREFIX || pkg.startsWith("$PACKAGE_PREFIX.") || pkg == PLAY_PACKAGE || pkg.startsWith("$PLAY_PACKAGE.")
 }

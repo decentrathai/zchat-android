@@ -18,7 +18,11 @@ import java.time.Instant
  *   (`ZMSGGroupProtocol.deserializeGroupInfo`, `ChatViewModel.processGroupInviteLocked`,
  *   `ChatViewModel.rebuildGroupFromOwnInvite`, `GroupViewModel.createGroup`); outside the deserializer a
  *   `creatorPublicKey =` that is not null is assigned by exactly three functions: `processGroupInviteLocked` (with the
- *   `k2` capture), `firstLook` and `confirmGroupAdmin`.
+ *   `k2` capture), `firstLook` and `confirmGroupAdmin`. ZC-691 (spec draft 4 section 2.2; review of ae96055a6, finding 2):
+ *   since the fix that assignment is made only by the helper `GroupInfo.withCreatorKey(key, source)`, and the helper's
+ *   callers are exactly `processGroupInviteLocked` (with its `k2` capture), `confirmGroupAdmin`, `proveCreatorKey` (the
+ *   sweep and the probe's answer) and `GroupAdminCheck.firstLook`, which passes `null` as the source; `creatorKeySource =`
+ *   is assigned only inside `withCreatorKey` and the record reader (`deserializeGroupInfo`).
  * - The record has no new field: a group serialized by this build has exactly the keys 2.12.4 wrote plus `creator_pub`,
  *   and `GroupModels.kt` and `ZMSGGroupProtocol.kt` contain no `admin_checked`.
  * - The join cases (a plaintext relay join with a key, or a finished chat, already at the inviter's address stores no
@@ -88,14 +92,64 @@ class CreatorKeyIsWrittenOnlyByJoinLookAndConfirmTest {
                 sites += "$file:$function=$value"
             }
         }
-        val functions = sites.map { it.substringBefore("=") }.toSortedSet()
+        // ZC-691 (spec draft 4 section 2.2; review of ae96055a6, finding 2): the helper is the single writer path.
         assertEquals(
-            "a creator key is written somewhere else: $sites",
-            sortedSetOf("ChatViewModel.kt:processGroupInviteLocked", "GroupAdminCheck.kt:firstLook", "ChatViewModel.kt:confirmGroupAdmin"),
-            functions,
+            "a creator key is written outside GroupInfo.withCreatorKey: $sites",
+            sortedSetOf("GroupAdminCheck.kt:withCreatorKey"),
+            sites.map { it.substringBefore("=") }.toSortedSet(),
         )
-        val join = sites.filter { it.startsWith("ChatViewModel.kt:processGroupInviteLocked=") }.map { it.substringAfter("=") }
-        assertEquals("the join assigns something other than its k2 capture", listOf("creatorPub"), join)
+        val sources = mainSources()
+        val helper = sources.values.any { Regex("""\bfun\s+(?:<[^>]*>\s*)?GroupInfo\.withCreatorKey\s*\(""").containsMatchIn(it) }
+        assertTrue("withCreatorKey is not an extension of GroupInfo", helper)
+        // Its callers, with their key and source arguments as written.
+        val calls = mutableListOf<Triple<String, String, String>>()
+        for ((file, text) in sources) {
+            for (m in Regex("""\.withCreatorKey\s*\(\s*([^,()]+(?:\([^()]*\))?)\s*,\s*""").findAll(text)) {
+                if (inComment(text, m.range.first)) continue
+                // The helper's own declaration (`fun GroupInfo.withCreatorKey(`) is not a call.
+                if (text.substring(maxOf(0, m.range.first - 20), m.range.first).trimEnd().endsWith("fun GroupInfo")) continue
+                val rest = text.substring(m.range.last + 1)
+                var depth = 0
+                var end = 0
+                while (end < rest.length) {
+                    val c = rest[end]
+                    if (c == '(') depth++
+                    if (c == ')') {
+                        if (depth == 0) break
+                        depth--
+                    }
+                    end++
+                }
+                calls += Triple("$file:${enclosing(text, m.range.first)}", m.groupValues[1].trim(), rest.substring(0, end).trim())
+            }
+        }
+        assertEquals(
+            "the callers of withCreatorKey are not exactly the join, Confirm, the proof and the first look: $calls",
+            sortedSetOf(
+                "ChatViewModel.kt:processGroupInviteLocked",
+                "ChatViewModel.kt:confirmGroupAdmin",
+                "ChatViewModel.kt:proveCreatorKey",
+                "GroupAdminCheck.kt:firstLook",
+            ),
+            calls.map { it.first }.toSortedSet(),
+        )
+        val look = calls.filter { it.first == "GroupAdminCheck.kt:firstLook" }
+        assertTrue("the first look passes a source to withCreatorKey: $look", look.isNotEmpty() && look.all { it.third == "null" })
+        val join = calls.filter { it.first == "ChatViewModel.kt:processGroupInviteLocked" }.map { it.second }.toSortedSet()
+        assertEquals("the join assigns something other than its k2 capture", sortedSetOf("creatorPub"), join)
+        // The stored source is assigned only by the helper and by the record reader.
+        val sourceSites = sortedSetOf<String>()
+        for ((file, text) in sources) {
+            for (m in Regex("""\bcreatorKeySource\s*=(?!=)""").findAll(text)) {
+                if (inComment(text, m.range.first)) continue
+                sourceSites += "$file:${enclosing(text, m.range.first)}"
+            }
+        }
+        assertEquals(
+            "creatorKeySource is assigned outside withCreatorKey and the record reader: $sourceSites",
+            sortedSetOf("GroupAdminCheck.kt:withCreatorKey", "ZMSGGroupProtocol.kt:deserializeGroupInfo"),
+            sourceSites,
+        )
     }
 
     @Test

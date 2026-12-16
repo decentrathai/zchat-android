@@ -12,6 +12,7 @@ fun AndroidOnboardingHowItWorks() {
     OnboardingHowItWorksView(
         onIHaveZec = { viewModel.completeOnboarding() },
         onINeedZec = { viewModel.navigateToGetZec() },
-        onWhatIsZec = { viewModel.navigateToGetZec() }
+        onWhatIsZec = { viewModel.navigateToGetZec() },
+        isSwapAvailable = viewModel.isSwapAvailable,
     )
 }

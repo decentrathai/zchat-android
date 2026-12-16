@@ -135,6 +135,27 @@ object MessageAuthentication {
     }
 
     /**
+     * ZC-2805 (owner test 24 Nov, O3) — [messages] (one chat) with [ChatMessage.preSession] also set on the contact's
+     * unauthenticated rows mined at or below [kexHeight], the height of the contact's mined key exchange that brought the
+     * key held for it, or in one of those transactions ([kexTxIds]: a one-transaction first contact's own message). No
+     * session existed then, so such a row could not have been signed. Own rows, ratcheted rows, rows already pre-session
+     * and rows mined after the key exchange are unchanged; a plain payment request keeps its own chip ([unverifiedChip]).
+     */
+    fun markAtOrBeforeContactKex(
+        messages: List<ChatMessage>,
+        kexHeight: Long,
+        kexTxIds: Set<String>,
+    ): List<ChatMessage> =
+        messages.map { m ->
+            val exempt =
+                !m.isOutgoing &&
+                    !m.authenticated &&
+                    !m.preSession &&
+                    (m.id in kexTxIds || isPreSession(m.minedHeight, kexHeight))
+            if (exempt) m.copy(preSession = true) else m
+        }
+
+    /**
      * The "Sender not verified" chip: an incoming body that was not ratcheted, in a chat that now has a session,
      * mined after that session existed. Never on our own messages, before the chat has a session, or on a message
      * sent before it ([preSession]; plaintext was expected then).
@@ -150,6 +171,10 @@ object MessageAuthentication {
      * The chip a bubble shows, or null. An unauthenticated incoming payment request gets [UnverifiedChip.PAYMENT_REQUEST]
      * whenever the chat has a session, pre-session or not: a ZREQ travels as a plain on-chain memo, so anyone who knows
      * the sender's hash can forge one, and paying it moves money. Any other message follows [showsUnverifiedChip].
+     *
+     * ZC-2805 (owner test 24 Nov, O3): the sender chip also needs [senderSessionExists], a session that could have signed
+     * the message (Conversation.senderChipSessionExists: our answer settled). A held first contact's KEX makes [isE2EReady]
+     * true before our answer, so the first message read "Sender not verified". The payment-request chip keeps [isE2EReady].
      */
     fun unverifiedChip(
         isOutgoing: Boolean,
@@ -157,12 +182,30 @@ object MessageAuthentication {
         isE2EReady: Boolean,
         preSession: Boolean,
         isPaymentRequest: Boolean,
+        senderSessionExists: Boolean,
     ): UnverifiedChip? =
         when {
             isPaymentRequest && isE2EReady && !authenticated && !isOutgoing -> UnverifiedChip.PAYMENT_REQUEST
-            showsUnverifiedChip(isOutgoing, authenticated, isE2EReady, preSession) -> UnverifiedChip.SENDER
+            senderSessionExists && showsUnverifiedChip(isOutgoing, authenticated, isE2EReady, preSession) -> UnverifiedChip.SENDER
             else -> null
         }
+
+    /** The rule before ZC-2805: the sender chip's session is [isE2EReady] (callers that hold no answer state). */
+    fun unverifiedChip(
+        isOutgoing: Boolean,
+        authenticated: Boolean,
+        isE2EReady: Boolean,
+        preSession: Boolean,
+        isPaymentRequest: Boolean,
+    ): UnverifiedChip? =
+        unverifiedChip(
+            isOutgoing = isOutgoing,
+            authenticated = authenticated,
+            isE2EReady = isE2EReady,
+            preSession = preSession,
+            isPaymentRequest = isPaymentRequest,
+            senderSessionExists = isE2EReady,
+        )
 }
 
 /** Which unverified chip a bubble shows (chat_unverified_sender / chat_unverified_payment_request). */

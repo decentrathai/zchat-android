@@ -236,7 +236,7 @@ class AiApiClient(
                     val text = resp.bodyAsText()
                     return@execute when {
                         resp.status.value == 402 && !isServiceOutage(text) -> parseOutOfCredit(text)
-                        resp.status.value == 429 -> ChatResult.Failure("Rate limited — try again in a moment.")
+                        resp.status.value == 429 -> ChatResult.Failure(RESULT_TEXTS.getValue("ai_rate_limited"))
                         else -> ChatResult.Failure(readableHttpFailure(resp.status.value, text), refusesAccessKey(resp.status.value, text))
                     }
                 }
@@ -370,7 +370,9 @@ class AiApiClient(
             if (!resp.status.isSuccess()) {
                 return@withContext when {
                     resp.status.value == 402 && !isServiceOutage(text) -> ImageResult.OutOfCredit(outOfCreditMessage(text))
-                    resp.status.value == 429 -> ImageResult.Failure("Rate limited — try again in a moment.")
+                    resp.status.value == 429 -> ImageResult.Failure(RESULT_TEXTS.getValue("ai_rate_limited"))
+                    isContentPolicyRefusal(resp.status.value, text) ->
+                        ImageResult.Failure(RESULT_TEXTS.getValue("ai_image_content_refused"))
                     else -> ImageResult.Failure(readableHttpFailure(resp.status.value, text), refusesAccessKey(resp.status.value, text))
                 }
             }
@@ -384,9 +386,8 @@ class AiApiClient(
                 // 2xx but no image — the model produced nothing, typically because it refused the
                 // prompt (content policy) or the request was filtered. Tell the user explicitly so
                 // it doesn't look like a silent no-op; suggest a different model/prompt.
-                return@withContext ImageResult.Failure(
-                    "No image was returned. The selected model may have refused this prompt — try a different image model or rephrase.",
-                )
+                // ZC-2969: the backend keeps the charge on a 200, so this text must not say "not charged".
+                return@withContext ImageResult.Failure(RESULT_TEXTS.getValue("ai_image_none_returned"))
             }
             val meta = obj.optJSONObject("zchat_meta")
             ImageResult.Success(
@@ -417,13 +418,13 @@ class AiApiClient(
             }
             val obj = JSONObject(text)
             val tiers = obj.optJSONArray("tiers") ?: JSONArray()
-            val tiersList = mutableListOf<Int>()
-            for (i in 0 until tiers.length()) tiersList += tiers.getInt(i)
+            val tiersList = mutableListOf<Int>() // ZC-2540: only tiers in 1..MAX_CUSTOM_TOPUP_USD (credit-cap headroom)
+            for (i in 0 until tiers.length()) tiers.getInt(i).takeIf { it > 0 }?.let { tiersList += it }
             val zecUsd = if (obj.isNull("zecUsdPrice")) null else obj.optDouble("zecUsdPrice", -1.0).takeIf { it > 0 }
             TopupAddressResult.Success(
                 address = obj.getString("address"),
                 memo = obj.getString("memo"),
-                tiers = tiersList,
+                tiers = tiersList.filter { it <= MAX_CUSTOM_TOPUP_USD },
                 zecUsdPrice = zecUsd,
             )
         } catch (e: CancellationException) {
@@ -558,8 +559,8 @@ class AiApiClient(
             mapOf(
                 "ai_signin_wallet_not_ready" to "ZCHAT is still opening your wallet. Tap Retry in a moment.",
                 "ai_signin_server_not_ready" to "ZCHAT's AI service cannot sign this wallet in yet. Try again later.",
-                "ai_signin_too_many" to "Too many AI sign-in attempts from this network. Try again later.",
-                "ai_signup_limit" to "ZCHAT cannot open another new AI account from this network right now. Try again later.",
+                "ai_signin_too_many" to "Too many AI sign-in attempts right now. Try again later.",
+                "ai_signup_limit" to "ZCHAT cannot open another new AI account right now. Try again later.",
                 "ai_signin_refused" to "The AI service did not accept this wallet's sign-in. Try again later.",
                 "ai_signin_elsewhere" to "This wallet's AI account was just opened on another phone. Tap Retry to use it here.",
                 "ai_notice_other_wallet_dropped" to
@@ -617,6 +618,40 @@ class AiApiClient(
                 "ai_link_again_not_done" to
                     "ZCHAT's server did not link this AI account to your recovery phrase. This phone's key still opens it.",
             )
+
+        /**
+         * ZC-2969: chat and image answers that are not an outage, each word for word its resource. A map of its own: the
+         * other three are pinned. "Not charged" only in the refusal: the backend refunds every non-2xx, but keeps the
+         * charge on a 200 that carries no image.
+         */
+        val RESULT_TEXTS: Map<String, String> =
+            mapOf(
+                "ai_image_content_refused" to
+                    "This model won't make that. Its content rules blocked the request. You were not charged. " +
+                    "Try different wording or pick another model.",
+                "ai_rate_limited" to "Rate limited — try again in a moment.",
+                "ai_image_none_returned" to
+                    "No image came back. The model may have refused this prompt. This request was charged. " +
+                    "Try different wording or pick another model.",
+            )
+
+        private const val HTTP_BAD_GATEWAY = 502
+
+        /**
+         * ZC-2969: the backend relays a Venice refusal as 502 {"error":"Venice error (<status>)","detail":"<Venice body>"}.
+         * It is a content-policy refusal, not an outage, when the detail names the content policy (a sentence or the
+         * CONTENT_POLICY_VIOLATION code). Any other Venice error stays an outage.
+         */
+        internal fun isContentPolicyRefusal(
+            status: Int,
+            body: String,
+        ): Boolean {
+            if (status != HTTP_BAD_GATEWAY || looksLikeHtml(body)) return false
+            val obj = runCatching { JSONObject(body) }.getOrNull() ?: return false
+            if (!obj.optString("error", "").trimStart().startsWith("Venice", ignoreCase = true)) return false
+            val detail = obj.optString("detail", "")
+            return "CONTENT_POLICY_VIOLATION" in detail || detail.contains("content policy", ignoreCase = true)
+        }
 
         /** AI-KEY-S: the server refused this access key (401); a page in front of the server says nothing about the key. */
         internal fun refusesAccessKey(
@@ -856,7 +891,18 @@ data class AiTopupEntry(
     val status: String,
     val createdAtMillis: Long?,
     val creditedAtMillis: Long?,
-)
+) {
+    companion object {
+        /** ZC-2355: a top-up this phone sent that the server does not list yet ([AiPreferences.recordPendingTopup]). */
+        const val STATUS_PENDING = "pending"
+
+        /** ZC-2355: such a row once [NOT_RECEIVED_AFTER_MS] went by and the server still does not list it. */
+        const val STATUS_NOT_RECEIVED = "not_received"
+
+        /** ZC-2355: a credit normally comes minutes after the send; a day without it is "not received yet". */
+        const val NOT_RECEIVED_AFTER_MS = 24L * 60 * 60 * 1000
+    }
+}
 
 sealed class TopupHistoryResult {
     data class Success(val deposits: List<AiTopupEntry>) : TopupHistoryResult()

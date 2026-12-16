@@ -8,7 +8,6 @@ import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.RECORD
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_ACCOUNTS
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_AI_READ
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_ALARM_ARM
-import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_FLEXA
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_JOB_ENQUEUE
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_KEPT_DELETE
 import co.electriccoin.zcash.ui.screen.deletewallet.ResetDriver.Companion.STEP_KEPT_WRITE
@@ -292,7 +291,7 @@ class ResetWritesItsRecordFirstAndNeverWaitsTest {
     @Test
     fun `nothing holds it - after the record each of these never answers, and the restart still comes within the limits`() =
         runBlocking {
-            for (step in listOf(STEP_OWNER_NONE, STEP_STOP, STEP_FLEXA, STEP_WALLET_CLEAR)) {
+            for (step in listOf(STEP_OWNER_NONE, STEP_STOP, STEP_WALLET_CLEAR)) {
                 val reset = driver()
                 reset.phone.hangAt += step
                 assertEquals("$step: the answer", STARTED, reset.reset(keepFiles = false))
@@ -306,7 +305,7 @@ class ResetWritesItsRecordFirstAndNeverWaitsTest {
     @Test
     fun `it always restarts - a step after the record that throws an Error`() =
         runBlocking {
-            for (step in listOf(STEP_OWNER_NONE, STEP_STOP, STEP_FLEXA, STEP_ALARM_ARM, STEP_WALLET_CLEAR)) {
+            for (step in listOf(STEP_OWNER_NONE, STEP_STOP, STEP_ALARM_ARM, STEP_WALLET_CLEAR)) {
                 val reset = driver()
                 reset.phone.errorAt += step
                 val answer = runCatching { reset.reset(keepFiles = false) }
@@ -423,7 +422,7 @@ class ResetWritesItsRecordFirstAndNeverWaitsTest {
         what: String,
     ) {
         val events = reset.phone.events
-        for (step in listOf(STEP_WALLET_CLEAR, STEP_RESTART, STEP_STOP, STEP_OWNER_NONE, STEP_FLEXA, STEP_ALARM_ARM)) {
+        for (step in listOf(STEP_WALLET_CLEAR, STEP_RESTART, STEP_STOP, STEP_OWNER_NONE, STEP_ALARM_ARM)) {
             assertFalse("$what: $step happened: $events", events.any { it.startsWith(step) })
         }
         assertFalse("$what: a file was deleted: $events", events.any { it.startsWith("delete:") })

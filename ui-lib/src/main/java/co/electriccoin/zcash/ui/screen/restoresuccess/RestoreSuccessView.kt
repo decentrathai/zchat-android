@@ -136,6 +136,15 @@ private fun RestoreSuccessContent(
             color = ZashiColors.Text.textPrimary,
         )
 
+        Spacer(Modifier.height(12.dp))
+
+        // ZC-2557: what restoring does to the AI balance and the old phone.
+        Text(
+            text = stringResource(id = R.string.restore_success_ai_note),
+            style = ZashiTypography.textXs,
+            color = ZashiColors.Text.textTertiary,
+        )
+
         Spacer(Modifier.weight(1f))
 
         Text(

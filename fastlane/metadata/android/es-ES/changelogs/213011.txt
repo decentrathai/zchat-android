@@ -1,0 +1,9 @@
+2.13.1
+- Mensajes y llamadas llegan tras reiniciar, sin abrir ZChat.
+- Aviso si hay que actualizar. Colgar en la pantalla de bloqueo.
+- Swaps vía el servidor de ZChat a NEAR Intents, sin tu IP ni registros.
+- Si lo instaló una tienda, la tienda lo actualiza.
+- Enviar archivo quita ubicación y datos de cámara de las imágenes.
+- Pagar espera 1 s y paga solo el precio mostrado, nunca un mensaje sin guardar.
+- La prueba gratis de IA requiere la 2.13.1.
+- Problemas conocidos: notas en GitHub.

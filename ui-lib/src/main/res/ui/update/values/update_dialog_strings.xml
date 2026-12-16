@@ -13,6 +13,8 @@
     <string name="update_dialog_available_title">Update Available</string>
     <!-- %1$s is the published version name, %2$s the installed one. -->
     <string name="update_dialog_available_body">v%1$s is available. You have v%2$s.</string>
+    <!-- ZC-2026: shown in the update prompt before Update Now; names Android's own setting as Android shows it. -->
+    <string name="update_dialog_install_unknown_apps_hint">Android may ask you to turn on “Install unknown apps” for ZCHAT. Turn it on, then go back to finish the update.</string>
     <string name="update_dialog_show_details">View Details</string>
     <string name="update_dialog_hide_details">Hide Details</string>
     <string name="update_dialog_update_now">Update Now</string>

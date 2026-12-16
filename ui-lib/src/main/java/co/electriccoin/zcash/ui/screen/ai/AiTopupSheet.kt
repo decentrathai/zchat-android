@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import cash.z.ecc.android.sdk.ext.convertZatoshiToZecString
+import cash.z.ecc.android.sdk.model.Zatoshi
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.design.component.AmountReadingChooser
 import co.electriccoin.zcash.ui.design.component.AmountUnit
@@ -52,6 +54,7 @@ import co.electriccoin.zcash.ui.design.util.stringRes
 import co.electriccoin.zcash.ui.screen.chat.view.chatColors
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.NumberFormat
 
 /**
  * Top-up bottom sheet — shown when user taps "Top up" in the AI tab.
@@ -202,15 +205,29 @@ fun AiTopupSheet(
                     fontSize = 11.sp,
                 )
             }
+            // ZC-2540: over the server's per-deposit credit limit there is no tier (no quote, Pay or QR); say why.
+            if (customUsdOverLimit(customAmountText)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text =
+                        stringResource(
+                            R.string.ai_max_topup,
+                            NumberFormat.getIntegerInstance(formatLocale).format(MAX_CUSTOM_TOPUP_USD),
+                        ),
+                    color = cc.warning,
+                    fontSize = 11.sp,
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             val tier = selectedAmount
             if (tier != null) {
                 // Compute ZEC amount for the tier if we have a live price; otherwise show "—".
-                val amountZec: BigDecimal? = zecUsdPrice
-                    ?.takeIf { it > 0 }
-                    ?.let { BigDecimal(tier).divide(BigDecimal.valueOf(it), 8, RoundingMode.HALF_UP) }
+                // ZC-2521: one exact computation for the shown estimate and the ZIP-321 request; null (never a throw)
+                // for out-of-range server values.
+                val amountZatoshi: Long? = zecUsdPrice?.let { aiTierZecEstimateZatoshi(tier, it) }
+                val amountZec: BigDecimal? = amountZatoshi?.let { BigDecimal.valueOf(it, 8) }
                 val zip321Uri: String? = if (amountZec != null && buildZip321Uri != null) {
                     runCatching { buildZip321Uri(address, amountZec, memo) }.getOrNull()
                 } else null
@@ -218,14 +235,33 @@ fun AiTopupSheet(
                 Text(stringResource(R.string.ai_amount), color = cc.textTertiary, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (amountZec != null) {
-                        stringResource(R.string.ai_tier_zec, tier.toString(), amountZec.stripTrailingZeros().toPlainString())
-                    } else {
-                        stringResource(R.string.ai_tier_zec_unavailable, tier.toString())
-                    },
+                    text =
+                        if (amountZatoshi != null) {
+                            // ZC-2423: both numbers follow the app language (es: decimal comma), as
+                            // StringResource.ByZatoshi.
+                            // Display only: the ZIP-321 request above keeps the exact BigDecimal amountZec.
+                            stringResource(
+                                R.string.ai_tier_zec,
+                                NumberFormat.getIntegerInstance(formatLocale).format(tier),
+                                Zatoshi(amountZatoshi)
+                                    .convertZatoshiToZecString(locale = formatLocale, maxDecimals = 8),
+                            )
+                        } else {
+                            stringResource(
+                                R.string.ai_tier_zec_unavailable,
+                                NumberFormat.getIntegerInstance(formatLocale).format(tier),
+                            )
+                        },
                     color = cc.textPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                )
+                // ZC-2357, ZC-2358 (W-219): the credit uses the ZEC price when the payment arrives, minutes later.
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.ai_topup_arrival_note),
+                    color = cc.textSecondary,
+                    fontSize = 12.sp,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -379,4 +415,24 @@ private fun CopyableField(
             )
         }
     }
+}
+
+/**
+ * ZC-2521: exact zatoshi count of [tierUsd] / [zecUsdPrice], rounded HALF_UP to 8 ZEC decimals (the amount of the
+ * ZIP-321 request). Returns null instead of throwing for a negative tier, a non-finite or non-positive price, or a
+ * result above [Zatoshi.MAX_INCLUSIVE] (so it fits a Long and `Zatoshi(...)` cannot throw either); both inputs come
+ * unbounded from the server.
+ */
+internal fun aiTierZecEstimateZatoshi(
+    tierUsd: Int,
+    zecUsdPrice: Double
+): Long? {
+    // ZC-2525: a 0 USD tier or a result that rounds to 0 zatoshi would offer a 0-amount payment; null instead.
+    if (tierUsd <= 0 || !zecUsdPrice.isFinite() || zecUsdPrice <= 0.0) return null
+    val zatoshi =
+        BigDecimal(tierUsd)
+            .divide(BigDecimal.valueOf(zecUsdPrice), 8, RoundingMode.HALF_UP)
+            .movePointRight(8)
+    if (zatoshi.signum() <= 0 || zatoshi > BigDecimal.valueOf(Zatoshi.MAX_INCLUSIVE)) return null
+    return zatoshi.longValueExact()
 }

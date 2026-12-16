@@ -29,9 +29,13 @@ import kotlin.test.assertTrue
  * ([onChainSendMinimumCost]) where it names a price. The counts and the floor are computed here from the code, so a
  * change of the code's count turns these texts red. Texts only: no test here drives a send.
  *
- * QA2 (W-137, Q2-23 / Q2-29, ZC-1622 / ZC-983): the New Chat cue counts in figures ("2–3 on-chain payments (first
- * message, then handshake)") so it stays short, and a switch in a chat counts "two or three", not "up to three";
+ * QA2 (W-137, Q2-23 / Q2-29, ZC-1622 / ZC-983): the New Chat cue counts in figures so it stays short;
  * NewChatAndModeTextsSayWhatPaysTest pins the full sentences.
+ *
+ * ZC-2730 (2.13.1): since ZC-1274 / ZC-2284 New Chat sends a Tunnel first contact as ONE transaction (message, key
+ * exchange and relay identity together), and falls back to the message then the handshake (two or three) only when no
+ * bundle may be planned or priced: 1–3. A switch in a chat makes no bundle and pays at most our key exchange and our relay
+ * identity (the mode change goes on-chain only once the handshake is finished, when no key exchange is paid): up to two.
  */
 class NewChatTunnelTextsCountEveryOnChainPaymentTest {
     // As getString returns them: "\\n" in the XML is a line break.
@@ -46,13 +50,20 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
     private val handshakeLeast = automaticSetupTransactions(keyExchange, emptyList()) { false }
     private val handshakeMost = automaticSetupTransactions(keyExchange, emptyList())
 
-    /** New Chat in Tunnel: the first message is its own transaction, then the handshake. */
-    private val newChatLeast = 1 + handshakeLeast
+    /** ZC-2730: New Chat in Tunnel: one transaction (ZC-1274), or the classic message then handshake. */
+    private val newChatLeast =
+        co.electriccoin.zcash.ui.screen.chat.viewmodel.ChatViewModel
+            .bundleConfirmation(
+                co.electriccoin.zcash.ui.screen.chat.model.FirstContactBundle.SHAPE_KZ,
+                29_000L,
+                null,
+                3,
+                waits = false,
+            ).onChainMessages
     private val newChatMost = 1 + handshakeMost
 
-    /** A switch to Tunnel in a chat with no finished handshake: the mode change itself, then the handshake. */
-    private val switchLeast = 1 + handshakeLeast
-    private val switchMost = 1 + handshakeMost
+    /** ZC-2730: a switch to Tunnel: our key exchange and our relay identity, never also the mode change. */
+    private val switchMost = handshakeMost
 
     /** The least one on-chain chat transaction costs, as the texts write it ("0.00017"; Spanish with a comma). */
     private val floorEn: String =
@@ -60,7 +71,7 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
     private val floorEs: String = floorEn.replace('.', ',')
 
     private val wordsEn = mapOf(1 to "one", 2 to "two", 3 to "three")
-    private val wordsEs = mapOf(1 to "una", 2 to "dos", 3 to "tres")
+    private val wordsEs = mapOf(1 to "uno", 2 to "dos", 3 to "tres")
 
     private fun wordEn(count: Int): String = assertNotNull(wordsEn[count], "no English word for $count: the code's count changed")
 
@@ -81,14 +92,13 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
         )
 
     @Test
-    fun the_code_counts_two_or_three_transactions_for_a_new_tunnel_chat() {
+    fun the_code_counts_one_to_three_transactions_for_a_new_tunnel_chat() {
         // Control (green before and after): what the texts below are held to.
         assertEquals(1, handshakeLeast, "a key exchange whose relay identity goes over the relays is one transaction")
         assertEquals(2, handshakeMost, "a key exchange whose relay identity goes on-chain is two transactions")
-        assertEquals(2, newChatLeast)
+        assertEquals(1, newChatLeast)
         assertEquals(3, newChatMost)
-        assertEquals(2, switchLeast)
-        assertEquals(3, switchMost)
+        assertEquals(2, switchMost)
         assertEquals("0.00017", floorEn)
     }
 
@@ -121,7 +131,7 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
         // QA2 Q2-23 (W-137): the short cue counts in figures, "2–3", so "Send Message" stays on the screen.
         val count = "$newChatLeast–$newChatMost on-chain payments"
         assertTrue(count in caption, "the caption must say \"$count\": $caption")
-        assertTrue("(first message, then handshake)" in caption, "the caption must name both payments: $caption")
+        assertTrue("(first message and handshake together)" in caption, "the caption must say they go together: $caption")
         assertTrue("at least $floorEn ZEC" in caption, "the caption must name the floor, at least $floorEn ZEC: $caption")
         assertEquals(caption, ConversationMode.TUNNEL.composeBlurb(), "composeBlurb() must stay equal to the resource")
     }
@@ -134,8 +144,8 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
         val count = "$newChatLeast–$newChatMost pagos en la cadena"
         assertTrue(count in caption, "the caption must say «$count»: $caption")
         assertTrue(
-            "(primer mensaje y luego el intercambio de claves)" in caption,
-            "the caption must name both payments: $caption",
+            "(primer mensaje e intercambio de claves juntos)" in caption,
+            "the caption must say they go together: $caption",
         )
         assertTrue("al menos $floorEs ZEC" in caption, "the caption must name the floor, al menos $floorEs ZEC: $caption")
     }
@@ -144,19 +154,20 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
     fun the_open_needs_code_dialog_counts_tunnels_payments() {
         val english = text(en, "new_chat_open_needs_code_body")
         assertFalse("one small on-chain handshake" in english, "the dialog still counts one payment: $english")
-        val countEn = "${wordEn(newChatLeast)} or ${wordEn(newChatMost)} on-chain payments"
+        val countEn = "$newChatLeast–$newChatMost on-chain payments, usually ${wordEn(newChatLeast)}"
         assertTrue(countEn in english, "the dialog must say \"$countEn\": $english")
 
         val spanish = text(es, "new_chat_open_needs_code_body")
         assertFalse("un pequeño intercambio de claves" in spanish, "the dialog still counts one payment: $spanish")
-        val countEs = "${wordEs(newChatLeast)} o ${wordEs(newChatMost)} pagos en la cadena"
+        assertFalse("casi siempre" in spanish, "the dialog overstates usually as casi siempre: $spanish")
+        val countEs = "$newChatLeast–$newChatMost pagos en la cadena, normalmente ${wordEs(newChatLeast)}"
         assertTrue(countEs in spanish, "the dialog must say «$countEs»: $spanish")
     }
 
     @Test
     fun the_chat_side_tunnel_texts_count_the_switchs_payments() {
-        // QA2 Q2-29 (W-137): "two or three", as New Chat counts, and the exact number is shown before paying.
-        val countEn = "${wordEn(switchLeast)} or ${wordEn(switchMost)} on-chain payments, each at least $floorEn ZEC"
+        // QA2 Q2-29 (W-137): the exact number is shown before paying. ZC-2730: up to two.
+        val countEn = "up to ${wordEn(switchMost)} on-chain payments, each at least $floorEn ZEC"
         val intro = MODE_INTRO_TUNNEL_BODY
         assertFalse("one on-chain payment" in intro, "\"Choose how each chat travels\" still counts one payment: $intro")
         assertTrue(countEn in intro, "\"Choose how each chat travels\" must say \"$countEn\": $intro")
@@ -168,7 +179,7 @@ class NewChatTunnelTextsCountEveryOnChainPaymentTest {
         assertEquals(pinned, english, "the note's English resource must stay equal to modeSecurityNoteCopy")
 
         val spanish = text(es, "chat_mode_note_tunnel_body")
-        val countEs = "${wordEs(switchLeast)} o ${wordEs(switchMost)} pagos en la cadena, cada uno de al menos $floorEs ZEC"
+        val countEs = "hasta ${wordEs(switchMost)} pagos en la cadena, cada uno de al menos $floorEs ZEC"
         assertFalse("un pago en la cadena" in spanish, "the note after a switch still counts one payment: $spanish")
         assertTrue(countEs in spanish, "the note after a switch must say «$countEs»: $spanish")
     }

@@ -14,9 +14,24 @@ import org.json.JSONObject
  * - [OK]: a contact on this phone holds the group's creator key;
  * - [UNKNOWN]: the phone cannot match the group's admin to a key, so it accepts none of the admin's changes;
  * - [ORPHANED]: a creator key is stored and no contact holds it any more (KI-25 R14, ZC-572): the admin's key changed
- *   on this phone, and the group asks for the confirmation again.
+ *   on this phone, and the group asks for the confirmation again;
+ * - [UNPROVEN] (ZC-691, KI-408): a creator key is stored and a contact holds it, but the record says nothing about how
+ *   it was proven ([GroupAdminCheck.trustedCreatorKey]): the admin's changes wait, and the group asks.
  */
-enum class AdminKeyState { NOT_APPLICABLE, OK, UNKNOWN, ORPHANED }
+enum class AdminKeyState { NOT_APPLICABLE, OK, UNKNOWN, ORPHANED, UNPROVEN }
+
+/**
+ * ZC-691 (KI-408) — [this] with [key] as its creator key and [source] (`j`, `p` or `c`; null: not proven) as the way
+ * it was proven, stored with the key's hash ([GroupAdminCheck.sourceFor]). The one place a creator key is assigned
+ * outside the record reader, so a key never keeps the source of another.
+ */
+fun GroupInfo.withCreatorKey(
+    key: String?,
+    source: String?,
+): GroupInfo {
+    val stored = key?.takeIf { it.isNotEmpty() }
+    return copy(creatorPublicKey = key, creatorKeySource = stored?.let { k -> source?.let { GroupAdminCheck.sourceFor(it, k) } })
+}
 
 /** ZC-022 (KI-25 R6) — the one line a group chat shows about its admin: the check line, or one of the two catch-up lines. */
 enum class GroupAdminNotice { CHECK_LINE, CATCHUP_KEY, CATCHUP_LIST }
@@ -41,7 +56,19 @@ data class AdminCandidate(
     val keyChangePending: Boolean = false,
     /** The user compared the safety number with this contact ("Mark as verified"). */
     val safetyNumberCompared: Boolean = false,
+    /**
+     * ZC-691 — the chat is at the group's stored admin address and holds the stored key, which is not proven: marking
+     * it as verified settles the group by itself (the sweep), with no Confirm tap.
+     */
+    val settlesByVerify: Boolean = false,
+    /** ZC-691 — the chat's key carries the pre-update mark: the contact's answer to a Shielded probe also settles it. */
+    val preUpdateMark: Boolean = false,
+    /** ZC-691 — the contact's ZChat is known to be older than 2.13, which cannot answer the probe. */
+    val olderThan213: Boolean = false,
 )
+
+/** ZC-691 — the one line a group this phone was removed from shows about a re-invite that waits for its admin's proof. */
+enum class ReinviteWaitLine { WAITS_FOR_VERIFY, NO_ROUTE }
 
 /**
  * ZC-022 (KI-25 R8) — what the confirm dialog shows of the chat a user may confirm as [groupId]'s admin: its [name]
@@ -142,6 +169,79 @@ enum class KeepAs { NOT_KEPT, AS_REFUSED, AS_ACCEPTED }
  * `savedContacts` is the address of every saved contact (the contact book), which the store itself does not hold.
  */
 object GroupAdminCheck {
+    /** ZC-691 — the creator key came from a join on 2.13 through the chat at the admin's address. */
+    const val SOURCE_JOINED = "j"
+
+    /** ZC-691 — the chat at the admin's address was proven (marked as verified, or it answered the probe). */
+    const val SOURCE_PROVEN = "p"
+
+    /** ZC-691 — the user's Confirm tap. */
+    const val SOURCE_CONFIRMED = "c"
+
+    private val SOURCES = setOf(SOURCE_JOINED, SOURCE_PROVEN, SOURCE_CONFIRMED)
+
+    private const val SOURCE_HASH_HEX = 16
+
+    /** ZC-691 — the stored form of [letter] for [key]: `<letter>:<first 16 lowercase hex of SHA-256(UTF-8 of key)>`. */
+    fun sourceFor(
+        letter: String,
+        key: String,
+    ): String {
+        val digest =
+            java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(key.toByteArray(Charsets.UTF_8))
+        return letter + ":" + digest.joinToString("") { "%02x".format(it) }.take(SOURCE_HASH_HEX)
+    }
+
+    /**
+     * ZC-691 (KI-408) — the creator key of [info] that this phone obeys: the stored key, only when the record stores a
+     * trusted letter with that key's hash ([GroupInfo.creatorKeySource]); null otherwise. Reads nothing live.
+     */
+    fun trustedCreatorKey(info: GroupInfo): String? {
+        val key = info.creatorPublicKey?.takeIf { it.isNotEmpty() } ?: return null
+        val source = info.creatorKeySource ?: return null
+        val letter = source.substringBefore(':', "")
+        return key.takeIf { letter in SOURCES && source == sourceFor(letter, key) }
+    }
+
+    /** ZC-691 — [info] stores a creator key and no trusted source for it: its admin is not obeyed until proven. */
+    fun creatorKeyUnproven(info: GroupInfo): Boolean = !info.creatorPublicKey.isNullOrEmpty() && trustedCreatorKey(info) == null
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 writers 2 and 4) — the chat at [info]'s stored creator address (as stored, no alias)
+     * proves its stored key: it is a finished chat, holds exactly that key, has no key change pending and no claim
+     * mark; with [verified], it is also marked as verified and has no pre-update mark (the sweep), without it the
+     * pre-update mark is the one the probe's answer is about to release (the answer). Reads only.
+     */
+    fun chatAtAddressProves(
+        prefs: ZchatPreferences,
+        info: GroupInfo,
+        verified: Boolean,
+    ): Boolean {
+        val address = info.creatorAddress
+        val key = info.creatorPublicKey?.takeIf { it.isNotEmpty() } ?: return false
+        return runCatching {
+            chatFinished(prefs, address) &&
+                prefs.getE2EPeerPublicKey(address) == key &&
+                !keyChangePending(prefs, address) &&
+                prefs.getKeyClaim(address) == null &&
+                (!verified || (prefs.isE2EVerified(address) && prefs.getLegacyKeyMark(address) == null))
+        }.getOrDefault(false)
+    }
+
+    /**
+     * ZC-691 (spec draft 4, 2.2 writer 2, the `j` rule) — [groupId]'s announce state is what a first join on 2.13
+     * leaves: a used invite id and no re-join (2.12.4 kept no used ids; a re-invite raises `selfJoinN`).
+     */
+    fun firstJoinOn213(
+        prefs: ZchatPreferences,
+        groupId: String,
+    ): Boolean {
+        val state = runCatching { prefs.getGroupAnnounceState(groupId) as Any? }.getOrNull() as? AnnounceState ?: return false
+        return state.usedInviteIds.isNotEmpty() && state.selfJoinN == 0L
+    }
+
     /**
      * The one address set every lookup walks: the conversation addresses and the saved contacts, sorted. A store that
      * cannot list its conversations contributes none.
@@ -203,7 +303,8 @@ object GroupAdminCheck {
      * KI-25 R5 — the state of [groupId]'s admin key, from this phone's own data, in this order:
      * 1. no group record, a group that is not active, a group this phone created, or an invite that still waits for
      *    Join: [AdminKeyState.NOT_APPLICABLE];
-     * 2. a creator key is stored and a contact holds it: [AdminKeyState.OK];
+     * 2. a creator key is stored and a contact holds it: [AdminKeyState.OK] with a trusted source
+     *    ([trustedCreatorKey]), [AdminKeyState.UNPROVEN] without one (ZC-691);
      *    (KI-25 R14, ZC-572) a creator key is stored and no contact holds it: [AdminKeyState.ORPHANED];
      * 3. (KI-25 pair 3, D1: withdrawn) a key held at the creator address no longer counts by itself: after the first
      *    start's one look nothing writes a creator key from an address;
@@ -226,7 +327,12 @@ object GroupAdminCheck {
         val stored = info.creatorPublicKey?.takeIf { it.isNotEmpty() }
         return when {
             stored != null ->
-                if (creatorHolder(prefs, savedContacts, info) != null) AdminKeyState.OK else AdminKeyState.ORPHANED
+                when {
+                    creatorHolder(prefs, savedContacts, info) == null -> AdminKeyState.ORPHANED
+                    // ZC-691: a stored key with no trusted source is not obeyed.
+                    trustedCreatorKey(info) == null -> AdminKeyState.UNPROVEN
+                    else -> AdminKeyState.OK
+                }
             plainKeyJoin(prefs, groupId) -> if (openGroupAsks(prefs, info)) AdminKeyState.UNKNOWN else AdminKeyState.NOT_APPLICABLE
             else -> AdminKeyState.UNKNOWN
         }
@@ -323,7 +429,8 @@ object GroupAdminCheck {
         if (!info.creatorPublicKey.isNullOrEmpty()) return info
         if (prefs.isGroupSelfCreated(info.groupId) || prefs.isSelfAddress(info.creatorAddress)) return info
         val key = finishedChatKey(prefs, info.creatorAddress) ?: return info
-        return info.copy(creatorPublicKey = key)
+        // ZC-691: the look names whom to confirm; it proves nothing, so it writes no source.
+        return info.withCreatorKey(key, null)
     }
 
     private fun plainKeyJoin(
@@ -331,8 +438,12 @@ object GroupAdminCheck {
         groupId: String,
     ): Boolean = (runCatching { prefs.getGroupAnnounceState(groupId) as Any? }.getOrNull() as? AnnounceState)?.plainKeyJoin == true
 
-    /** KI-25 R5 — true while the phone cannot match the group's admin to a key: the card shows and a chat can be confirmed. */
-    fun needsConfirmation(state: AdminKeyState): Boolean = state == AdminKeyState.UNKNOWN || state == AdminKeyState.ORPHANED
+    /**
+     * KI-25 R5 — true while the phone cannot match the group's admin to a key: the card shows and a chat can be
+     * confirmed. ZC-691: also while the stored key is not proven ([AdminKeyState.UNPROVEN]).
+     */
+    fun needsConfirmation(state: AdminKeyState): Boolean =
+        state == AdminKeyState.UNKNOWN || state == AdminKeyState.ORPHANED || state == AdminKeyState.UNPROVEN
 
     /** KI-25 R7, R8 — a finished chat with [address]: a contact key, our own key pair, and no chat request waiting for Accept. */
     fun chatFinished(
@@ -448,25 +559,103 @@ object GroupAdminCheck {
         invited?.let { it to AdminCandidateSource.INVITATION }
             ?: addressCandidate(prefs, info)?.let { it to AdminCandidateSource.ADDRESS }
 
-    /** KI-25 R7 — the candidate at [address] with the three facts the card needs, read now. */
+    /**
+     * KI-25 R7 — the candidate at [address] with the facts the card needs, read now. ZC-691: with [info], also whether
+     * marking the chat as verified settles the group by itself and what the probe's answer can do.
+     */
     fun candidate(
         prefs: ZchatPreferences,
         address: String,
         name: String?,
         source: AdminCandidateSource,
-    ): AdminCandidate =
-        AdminCandidate(
+        info: GroupInfo? = null,
+    ): AdminCandidate {
+        val settles =
+            info != null &&
+                address == info.creatorAddress &&
+                creatorKeyUnproven(info) &&
+                runCatching { prefs.getE2EPeerPublicKey(address) }.getOrNull() == info.creatorPublicKey
+        return AdminCandidate(
             address = address,
             name = name,
             source = source,
             chatFinished = chatFinished(prefs, address),
             keyChangePending = keyChangePending(prefs, address),
             safetyNumberCompared = runCatching { prefs.isE2EVerified(address) }.getOrDefault(false),
+            settlesByVerify = settles,
+            // The answer releases only the pre-update mark: while a claim mark stands it cannot prove the chat (GAC:228).
+            preUpdateMark =
+                settles &&
+                    runCatching { prefs.getLegacyKeyMark(address) != null && prefs.getKeyClaim(address) == null }.getOrDefault(false),
+            olderThan213 = settles && runCatching { prefs.getPeerIronwoodCap(address) }.getOrNull()?.capIronwood == false,
         )
+    }
+
+    /** ZC-2300 — the groups whose on-chain re-invite waits for the admin's proof, seen in this process by [prefs]. */
+    private class ChainReinviteWaits(
+        val prefs: ZchatPreferences,
+        val walletGeneration: Long,
+        val groupIds: Set<String>,
+    )
+
+    @Volatile private var chainReinviteWaits: ChainReinviteWaits? = null
+
+    /**
+     * ZC-2300 (spec draft 4, 2.4 and 3) — a re-invite to [groupId] read from the chain waits for its admin's proof. An
+     * on-chain invite is not kept (the next pass reads it again), so this per-process marker, for the store [prefs] and
+     * its current wallet, is what [reinviteWaitLine] reads for it. Nothing is written.
+     */
+    @Synchronized
+    fun markChainReinviteWaits(
+        prefs: ZchatPreferences,
+        groupId: String,
+    ) {
+        val generation = runCatching { prefs.walletScopeGeneration() }.getOrNull() ?: return
+        val now = chainReinviteWaits?.takeIf { it.prefs === prefs && it.walletGeneration == generation }
+        if (now != null && groupId in now.groupIds) return
+        chainReinviteWaits = ChainReinviteWaits(prefs, generation, now?.groupIds.orEmpty() + groupId)
+    }
+
+    private fun chainReinviteWaits(
+        prefs: ZchatPreferences,
+        groupId: String,
+    ): Boolean {
+        val now = chainReinviteWaits ?: return false
+        return now.prefs === prefs &&
+            groupId in now.groupIds &&
+            runCatching { prefs.walletScopeGeneration() }.getOrNull() == now.walletGeneration
+    }
+
+    /**
+     * ZC-691 (spec draft 4, 2.4 and 3) — the line of [groupId], a group this phone is no longer in, while a re-invite
+     * kept from the relays (or, ZC-2300, one read from the chain in this process, [markChainReinviteWaits]) waits for
+     * its admin's proof: [ReinviteWaitLine.WAITS_FOR_VERIFY] when the chat at the stored admin address could prove the
+     * stored key once marked as verified (finished, holds that key, no key change pending), else
+     * [ReinviteWaitLine.NO_ROUTE]. Null for every other group. Reads only.
+     */
+    fun reinviteWaitLine(
+        prefs: ZchatPreferences,
+        groupId: String,
+    ): ReinviteWaitLine? {
+        val info = prefs.getGroupInfo(groupId)?.let { ZMSGGroupProtocol.deserializeGroupInfo(it) } ?: return null
+        if (info.isActive || !creatorKeyUnproven(info)) return null
+        if (prefs.isGroupSelfCreated(groupId) || prefs.isSelfAddress(info.creatorAddress)) return null
+        val state = runCatching { prefs.getGroupAnnounceState(groupId) as Any? }.getOrNull() as? AnnounceState ?: return null
+        if (state.keptAdminChanges.none { it.kind == KeptAdminChange.INVITE } && !chainReinviteWaits(prefs, groupId)) return null
+        val address = info.creatorAddress
+        val route =
+            runCatching {
+                chatFinished(prefs, address) &&
+                    prefs.getE2EPeerPublicKey(address) == info.creatorPublicKey &&
+                    !keyChangePending(prefs, address)
+            }.getOrDefault(false)
+        return if (route) ReinviteWaitLine.WAITS_FOR_VERIFY else ReinviteWaitLine.NO_ROUTE
+    }
 
     /**
      * KI-25 R8 — the seven checks of a confirmation, in order; the first that fails is the refusal, null when all pass:
-     * 1. the group's state is UNKNOWN or ORPHANED (a creator key that a chat still holds is never replaced);
+     * 1. the group's state is UNKNOWN, ORPHANED or UNPROVEN (a proven creator key that a chat still holds is never
+     *    replaced);
      * 2. [candidate] is the address the phone's records give now ([recorded], R7);
      * 3. it is not an own address;
      * 4. the chat is finished ([chatFinished]);

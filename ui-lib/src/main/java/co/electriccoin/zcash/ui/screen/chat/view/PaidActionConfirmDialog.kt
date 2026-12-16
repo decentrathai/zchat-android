@@ -8,6 +8,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -20,6 +25,8 @@ import co.electriccoin.zcash.ui.design.util.rememberDesiredFormatLocale
 import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
 import co.electriccoin.zcash.ui.screen.chat.model.PaidActionConfirmation
 import co.electriccoin.zcash.ui.screen.chat.model.PaidActionCopy
+import co.electriccoin.zcash.ui.screen.chat.viewmodel.ChatViewModel
+import kotlinx.coroutines.delay
 
 /**
  * R2-2 (b) — the question a paid chat or group tap asks before it pays: what it does, how many on-chain
@@ -29,11 +36,21 @@ import co.electriccoin.zcash.ui.screen.chat.model.PaidActionCopy
 @Composable
 fun PaidActionConfirmDialog(
     confirmation: PaidActionConfirmation,
+    // ZC-2614: the id of the question shown; the Pay hold restarts for each id (two questions with equal figures included).
+    questionId: Long,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val locale = rememberDesiredFormatLocale()
+    // ZC-2608 (money-path rule 1): each question that appears keeps its Pay disabled for the guard window, so the second
+    // tap of a double-tap cannot pay a question that opened under the finger. ZC-2614: keyed on the question id, never on
+    // the confirmation value (equal figures compare equal).
+    var payEnabled by remember(questionId) { mutableStateOf(false) }
+    LaunchedEffect(questionId) {
+        delay(ChatViewModel.PAID_QUESTION_REPLACE_GUARD_MS)
+        payEnabled = true
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.paid_action_title)) },
@@ -55,6 +72,12 @@ fun PaidActionConfirmDialog(
                                 PaidActionCopy.zec(confirmation.totalCost, locale),
                                 PaidActionCopy.zec(confirmation.setupLegCost, locale),
                                 PaidActionCopy.zec(confirmation.messageLegCost ?: Zatoshi(0), locale),
+                            )
+                        // ZC-1274: a first contact in one transaction that waits for its funds: the most it may cost.
+                        confirmation.action == PaidAction.FIRST_CONTACT_ONE_TRANSACTION && !confirmation.exact ->
+                            stringResource(
+                                R.string.paid_action_cost_one_transaction_at_most,
+                                PaidActionCopy.zec(confirmation.totalCost, locale),
                             )
                         // SR-A S-A3: an exact price names its parts and says it is exact, never "at least".
                         confirmation.exact && confirmation.onChainMessages == 1 ->
@@ -99,11 +122,13 @@ fun PaidActionConfirmDialog(
         // QA2 Q2-44: the money button is a filled button that names the quote's total in the words of the line above:
         // exact for an exact quote, "at most" for a whole chat's legs, "at least" for a floor.
         confirmButton = {
-            Button(onClick = onConfirm) {
+            Button(onClick = onConfirm, enabled = payEnabled) {
                 val total = PaidActionCopy.zec(confirmation.totalCost, locale)
                 Text(
                     when {
                         confirmation.setupLegCost != null -> stringResource(R.string.paid_action_confirm_at_most, total)
+                        confirmation.action == PaidAction.FIRST_CONTACT_ONE_TRANSACTION && !confirmation.exact ->
+                            stringResource(R.string.paid_action_confirm_at_most, total)
                         confirmation.exact -> stringResource(R.string.paid_action_confirm_exact, total)
                         else -> stringResource(R.string.paid_action_confirm, total)
                     },

@@ -375,7 +375,9 @@ class RemovedMemberIsToldTest {
                         creatorPublicKey = adminPub,
                     ),
                 )
-            infos[GROUP] = if (removed) removedMark(infoJson) else infoJson
+            // ZC-691: K holds the admin's key from their key exchange at the admin's address: a 2.13 join, source `j`.
+            val trusted = TrustedAdminSource.trustedRecord(infoJson, TrustedAdminSource.JOINED)
+            infos[GROUP] = if (removed) removedMark(trusted) else trusted
             rosters[GROUP] =
                 ZMSGGroupProtocol.serializeGroupMembers(
                     listOf(

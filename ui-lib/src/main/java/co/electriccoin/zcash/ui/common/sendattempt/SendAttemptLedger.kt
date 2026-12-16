@@ -239,6 +239,119 @@ interface SendAttemptLedger {
 
     /** Writes [entry] as it is (the group side's write-ahead record). True when it reached the store. */
     fun writeAhead(entry: SendAttemptEntry): Boolean
+
+    // ZC-1274 (SPEC draft 3.2, 2.5-2.6): a first contact in one transaction carries our KEX and, for a KZ bundle, our
+    // ZBOOT under one txid. Its entries (reason [BundleAttemptPayload.REASON]) live and die as a set: each method below
+    // writes both keys in ONE store commit, or neither. A K bundle passes no ZBOOT key (the single-key forms).
+
+    /**
+     * Begins the KZ set LIVE at [startedAt] in one commit. [seen] null: neither key may hold an entry. [seen] set (a
+     * Retry over the settled set): each key holds nothing or its NOT_SENT entry of marker [seen], and both are replaced
+     * by the fresh LIVE entries. The claims are fresh attempts (their ids commit adds to the LIVE entry). Throws
+     * [LedgerAccountUnverifiedException], [LedgerWriteFailedException] or [AttemptAliveException].
+     */
+    @Suppress("LongParameterList")
+    fun beginPair(
+        kex: SendAttemptTag,
+        zboot: SendAttemptTag,
+        startedAt: Long,
+        attemptHeight: Long?,
+        processId: String,
+        accountHash: String?,
+        seen: Long?,
+    ): List<SendAttemptClaim>
+
+    /**
+     * The single-key form of [beginPair] (a K bundle): [tag] begun LIVE at [startedAt], over its NOT_SENT entry of
+     * marker [seen] when set; [alsoDelete] (the KZ set's ZBOOT key, when a Retry re-planned it to K) is removed in the
+     * same commit when it holds nothing or its NOT_SENT entry of marker [seen].
+     */
+    @Suppress("LongParameterList")
+    fun begin(
+        tag: SendAttemptTag,
+        startedAt: Long,
+        attemptHeight: Long?,
+        processId: String,
+        accountHash: String?,
+        seen: Long?,
+        alsoDelete: String?,
+    ): SendAttemptClaim
+
+    /** The ids commit of the set, before the first submit: both LIVE entries get [txIds] in one commit. */
+    fun recordStoredPair(
+        kex: SendAttemptClaim,
+        zboot: SendAttemptClaim?,
+        txIds: List<String>,
+        expiries: Map<String, Long>,
+    )
+
+    /** Deletes the set when every entry of it is LIVE at [startedAt] with no ids (nothing was handed off). */
+    fun discardPair(
+        kexKey: String,
+        zbootKey: String?,
+        startedAt: Long,
+    ): Boolean
+
+    /** Writes `settled` on every NOT_SENT entry of the set at [startedAt] in one commit. True when all of it is settled. */
+    fun markSettledPair(
+        kexKey: String,
+        zbootKey: String?,
+        startedAt: Long,
+    ): Boolean
+
+    /** Deletes every entry of the set (whatever its marker when [startedAt] is null). True when none of it is left. */
+    fun deletePair(
+        kexKey: String,
+        zbootKey: String?,
+        startedAt: Long?,
+    ): Boolean
+
+    /** Writes `deliveredByRelay` on the BUNDLE entry of [key] (the set's ZBOOT). True when the flag is on disk. */
+    fun markDeliveredByRelay(key: String): Boolean
+}
+
+/**
+ * ZC-1274 — the payload of a BUNDLE entry: the row it belongs to, the stamp time of its paid records, its shape ("K" or
+ * "KZ") and two flags. A flag that is absent reads false; an unreadable payload reads null (a doubt).
+ */
+data class BundleAttemptPayload(
+    val rowId: String,
+    val stampedAt: Long,
+    val shape: String,
+    val settled: Boolean = false,
+    val deliveredByRelay: Boolean = false,
+) {
+    fun encode(): String =
+        org.json
+            .JSONObject()
+            .put("rowId", rowId)
+            .put("stampedAt", stampedAt)
+            .put("shape", shape)
+            .put("settled", settled)
+            .put("deliveredByRelay", deliveredByRelay)
+            .toString()
+
+    companion object {
+        /** The ledger reason of every entry of a bundle. */
+        const val REASON = "BUNDLE"
+
+        fun decode(payload: String?): BundleAttemptPayload? =
+            payload?.let {
+                runCatching {
+                    val json = org.json.JSONObject(it)
+                    BundleAttemptPayload(
+                        rowId = json.getString("rowId"),
+                        stampedAt = json.getLong("stampedAt"),
+                        shape = json.getString("shape"),
+                        settled = json.optBoolean("settled", false),
+                        deliveredByRelay = json.optBoolean("deliveredByRelay", false),
+                    )
+                }.getOrNull()
+            }
+
+        /** The payload of [entry] when it is a bundle's, else null. */
+        fun of(entry: SendAttemptEntry): BundleAttemptPayload? = if (entry.reason == REASON) decode(entry.payload) else null
+    }
 }
 
 /**
@@ -261,6 +374,20 @@ abstract class StoredSendAttemptLedger : SendAttemptLedger {
         key: String,
         entry: SendAttemptEntry?,
     ): Boolean
+
+    /**
+     * ZC-1274: writes every entry of [entries] (null removes the key) in ONE commit of the store, or none of them. A store
+     * that cannot do that overrides this; the default is for a store of one key per commit and is never used by a set.
+     */
+    protected open fun storeAll(entries: Map<String, SendAttemptEntry?>): Boolean = entries.all { (key, entry) -> store(key, entry) }
+
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    private fun saveAll(entries: Map<String, SendAttemptEntry?>): Boolean =
+        try {
+            storeAll(entries)
+        } catch (e: Exception) {
+            false
+        }
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private fun save(
@@ -423,6 +550,151 @@ abstract class StoredSendAttemptLedger : SendAttemptLedger {
         }
 
     override fun writeAhead(entry: SendAttemptEntry): Boolean = lock.withLock { save(entry.key, entry) }
+
+    /** ZC-1274: a key a bundle begins over holds nothing ([seen] null), or its NOT_SENT entry of marker [seen]. */
+    private fun mayBeginOver(
+        existing: SendAttemptEntry?,
+        seen: Long?,
+    ): Boolean =
+        existing == null ||
+            (seen != null && existing.state == SendAttemptState.NOT_SENT && existing.startedAtMillis == seen)
+
+    private fun freshEntry(
+        tag: SendAttemptTag,
+        startedAt: Long,
+        attemptHeight: Long?,
+        processId: String,
+        accountHash: String,
+    ) = SendAttemptEntry(
+        kind = tag.kind,
+        subject = tag.subject,
+        identity = tag.identity,
+        startedAtMillis = startedAt,
+        attemptHeight = attemptHeight,
+        processId = processId,
+        accountHash = accountHash,
+        payload = tag.payload,
+        reason = tag.reason,
+    )
+
+    override fun beginPair(
+        kex: SendAttemptTag,
+        zboot: SendAttemptTag,
+        startedAt: Long,
+        attemptHeight: Long?,
+        processId: String,
+        accountHash: String?,
+        seen: Long?,
+    ): List<SendAttemptClaim> =
+        lock.withLock {
+            if (accountHash == null) throw LedgerAccountUnverifiedException()
+            for (tag in listOf(kex, zboot)) {
+                if (!mayBeginOver(loadForWrite(tag.key), seen)) throw AttemptAliveException()
+            }
+            val written =
+                mapOf(
+                    kex.key to freshEntry(kex, startedAt, attemptHeight, processId, accountHash),
+                    zboot.key to freshEntry(zboot, startedAt, attemptHeight, processId, accountHash),
+                )
+            if (!saveAll(written)) throw LedgerWriteFailedException()
+            listOf(kex, zboot).map { tag ->
+                running[tag.key] = (running[tag.key] ?: 0) + 1
+                SendAttemptClaim(tag, startedAt, null, attemptHeight, processId, accountHash)
+            }
+        }
+
+    override fun begin(
+        tag: SendAttemptTag,
+        startedAt: Long,
+        attemptHeight: Long?,
+        processId: String,
+        accountHash: String?,
+        seen: Long?,
+        alsoDelete: String?,
+    ): SendAttemptClaim =
+        lock.withLock {
+            if (accountHash == null) throw LedgerAccountUnverifiedException()
+            if (!mayBeginOver(loadForWrite(tag.key), seen)) throw AttemptAliveException()
+            val written = LinkedHashMap<String, SendAttemptEntry?>()
+            written[tag.key] = freshEntry(tag, startedAt, attemptHeight, processId, accountHash)
+            if (alsoDelete != null && alsoDelete != tag.key) {
+                val other = loadForWrite(alsoDelete)
+                if (other != null) {
+                    if (!mayBeginOver(other, seen)) throw AttemptAliveException()
+                    written[alsoDelete] = null
+                }
+            }
+            if (!saveAll(written)) throw LedgerWriteFailedException()
+            running[tag.key] = (running[tag.key] ?: 0) + 1
+            SendAttemptClaim(tag, startedAt, null, attemptHeight, processId, accountHash)
+        }
+
+    override fun recordStoredPair(
+        kex: SendAttemptClaim,
+        zboot: SendAttemptClaim?,
+        txIds: List<String>,
+        expiries: Map<String, Long>,
+    ) {
+        lock.withLock {
+            val written = LinkedHashMap<String, SendAttemptEntry?>()
+            for (claim in listOfNotNull(kex, zboot)) {
+                written[claim.key] =
+                    SendAttemptLedgerRules.afterIdsCommit(loadForWrite(claim.key), claim, txIds, expiries)
+                        ?: throw LedgerWriteFailedException("send-attempt ledger: an entry of this set is gone")
+            }
+            if (!saveAll(written)) throw LedgerWriteFailedException()
+        }
+    }
+
+    override fun discardPair(
+        kexKey: String,
+        zbootKey: String?,
+        startedAt: Long,
+    ): Boolean =
+        lock.withLock {
+            val keys = listOfNotNull(kexKey, zbootKey)
+            val present = keys.mapNotNull { key -> runCatching { load(key) }.getOrElse { return@withLock false }?.let { key to it } }
+            if (present.isEmpty()) return@withLock false
+            if (present.any { (_, entry) -> !SendAttemptLedgerRules.mayDiscard(entry, startedAt) }) return@withLock false
+            saveAll(present.associate { (key, _) -> key to null })
+        }
+
+    override fun markSettledPair(
+        kexKey: String,
+        zbootKey: String?,
+        startedAt: Long,
+    ): Boolean =
+        lock.withLock {
+            val written = LinkedHashMap<String, SendAttemptEntry?>()
+            for (key in listOfNotNull(kexKey, zbootKey)) {
+                val entry = runCatching { load(key) }.getOrElse { return@withLock false } ?: continue
+                if (entry.state != SendAttemptState.NOT_SENT || entry.startedAtMillis != startedAt) return@withLock false
+                val payload = BundleAttemptPayload.of(entry) ?: return@withLock false
+                if (!payload.settled) written[key] = entry.copy(payload = payload.copy(settled = true).encode())
+            }
+            written.isEmpty() || saveAll(written)
+        }
+
+    override fun deletePair(
+        kexKey: String,
+        zbootKey: String?,
+        startedAt: Long?,
+    ): Boolean =
+        lock.withLock {
+            val doomed = LinkedHashMap<String, SendAttemptEntry?>()
+            for (key in listOfNotNull(kexKey, zbootKey)) {
+                val entry = runCatching { load(key) }.getOrElse { return@withLock false } ?: continue
+                if (startedAt == null || entry.startedAtMillis == startedAt) doomed[key] = null
+            }
+            doomed.isEmpty() || saveAll(doomed)
+        }
+
+    override fun markDeliveredByRelay(key: String): Boolean =
+        lock.withLock {
+            val entry = runCatching { load(key) }.getOrNull() ?: return@withLock false
+            val payload = BundleAttemptPayload.of(entry) ?: return@withLock false
+            payload.deliveredByRelay || save(key, entry.copy(payload = payload.copy(deliveredByRelay = true).encode()))
+        }
 }
 
 /** The ledger in memory: the tests' twin of the stored one, with the same rules. */
@@ -439,6 +711,13 @@ class InMemorySendAttemptLedger : StoredSendAttemptLedger() {
     ): Boolean {
         synchronized(entries) {
             if (entry == null) entries.remove(key) else entries[key] = entry
+        }
+        return true
+    }
+
+    override fun storeAll(entries: Map<String, SendAttemptEntry?>): Boolean {
+        synchronized(this.entries) {
+            entries.forEach { (key, entry) -> if (entry == null) this.entries.remove(key) else this.entries[key] = entry }
         }
         return true
     }

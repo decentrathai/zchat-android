@@ -120,6 +120,13 @@ private fun Content(
             subtitle = stringResource(R.string.wallet_backup_item_subtitle_4)
         )
         Spacer(20.dp)
+        // ZC-2558: AI chats and pictures are not part of the backup.
+        Text(
+            text = stringResource(R.string.wallet_backup_ai_not_restored),
+            color = ZashiColors.Text.textTertiary,
+            style = ZashiTypography.textXs
+        )
+        Spacer(20.dp)
         Spacer(1f)
         Row {
             Spacer(20.dp)

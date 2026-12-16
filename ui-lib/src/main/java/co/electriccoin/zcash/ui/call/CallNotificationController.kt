@@ -190,6 +190,15 @@ class CallNotificationController(private val context: Context) {
         val hangUp = receiverPendingIntent(CallActionReceiver.ACTION_HANG_UP, REQ_HANG_UP, callId)
         val callScreen = activityPendingIntent()
         val text = context.getString(if (connected) R.string.call_in_call else R.string.call_connecting, callerDisplay)
+        // ZC-2028: a private card shows on a secure lock screen as its public version, or as a stub without actions
+        // when there is none. The public version keeps the Hang up and hides the contact's name behind the app's.
+        val anonymousCaller =
+            Person
+                .Builder()
+                .setName(context.getString(R.string.app_name))
+                .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher_round))
+                .setImportant(true)
+                .build()
         val notification =
             NotificationCompat
                 .Builder(context, ONGOING_CHANNEL_ID)
@@ -203,7 +212,18 @@ class CallNotificationController(private val context: Context) {
                 .setContentIntent(callScreen)
                 .setFullScreenIntent(callScreen, false)
                 .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller, hangUp))
-                .build()
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat
+                        .Builder(context, ONGOING_CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.sym_call_outgoing)
+                        .setCategory(NotificationCompat.CATEGORY_CALL)
+                        .setOngoing(true)
+                        .setSilent(true)
+                        .setContentIntent(callScreen)
+                        .setStyle(NotificationCompat.CallStyle.forOngoingCall(anonymousCaller, hangUp))
+                        .build(),
+                ).build()
         post(ONGOING_NOTIFICATION_ID, notification)
     }
 

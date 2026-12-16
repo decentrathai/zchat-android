@@ -147,7 +147,7 @@ class GroupControlAuthorizationTest {
 
         val prefs = AuthzPrefs(
             peerKeys = mapOf(Y to admin.publicKey), // stored under Y only — no key under X
-            groupInfo = groupInfoJson(creator = X, creatorPub = admin.publicKey), // captured at JOIN
+            groupInfo = confirmedRecord(creator = X, creatorPub = admin.publicKey), // captured at JOIN, then confirmed (ZC-691)
         )
 
         // MUTATION that reddens this (and HEAD already reds it): authorize via the sole
@@ -172,7 +172,7 @@ class GroupControlAuthorizationTest {
 
         val prefs = AuthzPrefs(
             peerKeys = mapOf(Z to z.publicKey),
-            groupInfo = groupInfoJson(creator = X, creatorPub = adminPub),
+            groupInfo = confirmedRecord(creator = X, creatorPub = adminPub), // a trusted key (ZC-691): the key-identity gate refuses
         )
 
         assertFalse(
@@ -324,4 +324,14 @@ class GroupControlAuthorizationTest {
             ZMSGGroupProtocol.serializeGroupInfo(legacyInfo!!).contains("creator_pub"),
         )
     }
+
+    /**
+     * ZC-691 (spec draft 4): [groupInfoJson] of a group whose creator key the user confirmed (captured at JOIN through
+     * the drifted rep, the #197 fallback, which asks), so the record carries its source `c` ([TrustedAdminSource]).
+     * Kept at the end of the class so no line above moves against `tools/ktlint-baseline.xml`.
+     */
+    private fun confirmedRecord(
+        creator: String,
+        creatorPub: String,
+    ): String = TrustedAdminSource.trustedRecord(groupInfoJson(creator, creatorPub), TrustedAdminSource.CONFIRMED)
 }

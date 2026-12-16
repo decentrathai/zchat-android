@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="swap_info_message">Haz swap de %1$s con cualquier token compatible con NEAR.\n\nSi haces swap HACIA %2$s, enviarás fondos desde una wallet de terceros y deberás proporcionar una dirección donde se pueda reembolsar el cambio.\n\nSi haces swap DESDE %3$s, debes proporcionar una dirección válida para el activo al que haces swap.</string>
+    <string name="swap_info_message">Haz swap de %1$s con cualquier token compatible con NEAR.\n\nSi haces swap HACIA %2$s, enviarás fondos desde una billetera de terceros y deberás proporcionar una dirección donde se pueda reembolsar el cambio.\n\nSi haces swap DESDE %3$s, debes proporcionar una dirección válida para el activo al que haces swap.\n\nLas cotizaciones, los depósitos y las consultas de estado pasan por el servidor de ZChat, que los envía a NEAR Intents sin tu dirección IP y no guarda ningún registro de ellos. NEAR Intents ve cada swap: los activos, los montos y las direcciones.</string>
     <string name="swap_info_title">Swap con</string>
     <string name="swap_select_token">Seleccionar token</string>
     <string name="swap_select_chain">Seleccionar red</string>
@@ -80,4 +80,9 @@
     <string name="swap_change_mode_content_description">Cambiar el sentido del intercambio</string>
     <string name="swap_slippage_content_description">Deslizamiento</string>
     <string name="swap_amount_currency_toggle_content_description">Cambiar la moneda del monto</string>
+    <!-- ZC-2120 (W-174): borrador (W-171.3). Solo identifica al proveedor; NEAR Intents y 1Click sin traducir. -->
+    <string name="swap_provider_note">Intercambios mediante NEAR Intents (API 1Click)</string>
+    <string name="swap_provider_logo_cd">Logotipo de NEAR Intents</string>
+    <!-- ZC-2282 (W-206): borrador (W-171.3). Neutral: sin afirmaciones legales, sin culpas, sin nombrar empresas. -->
+    <string name="swap_unavailable_region">Los intercambios no están disponibles en esta versión de ZChat.</string>
 </resources>

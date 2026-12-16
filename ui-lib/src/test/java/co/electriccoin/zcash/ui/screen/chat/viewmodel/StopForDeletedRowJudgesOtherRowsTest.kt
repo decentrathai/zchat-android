@@ -201,7 +201,8 @@ class StopForDeletedRowJudgesOtherRowsTest {
                         true
                     }
                     "hideMessage" ->
-                        if (arg(0) == OTHER_ID) Unit else base.hideMessage(arg(0) as String)
+                        // ZC-2150: the lost hide of OTHER_ID reports itself not saved.
+                        if (arg(0) == OTHER_ID) false else base.hideMessage(arg(0) as String)
                     "getPendingMessages" -> pendingMessages()
                     "toString" -> "StopStore"
                     "hashCode" -> System.identityHashCode(p)

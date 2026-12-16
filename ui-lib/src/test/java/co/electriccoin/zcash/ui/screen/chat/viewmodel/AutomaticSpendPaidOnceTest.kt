@@ -3,6 +3,7 @@ package co.electriccoin.zcash.ui.screen.chat.viewmodel
 import cash.z.ecc.android.sdk.model.TransactionId
 import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.screen.chat.model.ConversationMode
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
 import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitIdle
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitTrue
@@ -452,7 +453,18 @@ class AutomaticSpendPaidOnceTest {
 
             vm.reSendOurIdentity(peer)
             awaitIdle(vm)
-            assertEquals("fixture sanity: the first tap pays one KEX", 1, seam.broadcasts.size)
+            // ZC-2878 (owner W-262): the tap's own KEX is asked with its price first, even under the standing consent.
+            assertEquals("the first tap paid a KEX before its priced question", 0, seam.broadcasts.size)
+            val question = HandshakeHarness.sendMessageState(vm) as? SendMessageState.NeedsPaidActionConfirmation
+            assertEquals(
+                "the first tap opened no key-exchange price question (state ${HandshakeHarness.sendMessageState(vm)})",
+                PaidAction.KEY_EXCHANGE_ON_TAP,
+                question?.confirmation?.action,
+            )
+            assertEquals("the question quotes one on-chain message", 1, question!!.confirmation.onChainMessages)
+            vm.confirmPaidAction()
+            awaitIdle(vm)
+            assertEquals("fixture sanity: the first tap, answered Pay, pays one KEX", 1, seam.broadcasts.size)
 
             vm.reSendOurIdentity(peer)
             awaitIdle(vm)
@@ -481,12 +493,27 @@ class AutomaticSpendPaidOnceTest {
 
             vm.reSendOurIdentity(peer)
             awaitIdle(vm)
-            assertEquals("fixture sanity: the first tap pays one ZBOOT", 1, seam.broadcasts.size)
+            // ZC-2873 (owner W-262): the tap's on-chain ZBOOT is asked with its price first, even under the standing consent.
+            assertEquals("the first tap paid a ZBOOT before its priced question", 0, seam.broadcasts.size)
+            val question = HandshakeHarness.sendMessageState(vm) as? SendMessageState.NeedsPaidActionConfirmation
+            assertEquals(
+                "the first tap opened no priced question (state ${HandshakeHarness.sendMessageState(vm)})",
+                PaidAction.RELAY_IDENTITY_RESEND,
+                question?.confirmation?.action,
+            )
+            assertEquals("the question quotes one on-chain message", 1, question!!.confirmation.onChainMessages)
+            vm.confirmPaidAction()
+            awaitIdle(vm)
+            assertEquals("fixture sanity: the first tap, answered Pay, pays one ZBOOT", 1, seam.broadcasts.size)
 
             vm.reSendOurIdentity(peer)
             awaitIdle(vm)
 
             assertEquals("the second tap paid another ZBOOT for the same identity", 1, seam.broadcasts.size)
+            assertFalse(
+                "the second tap asked to pay the same identity again (state ${HandshakeHarness.sendMessageState(vm)})",
+                HandshakeHarness.sendMessageState(vm) is SendMessageState.NeedsPaidActionConfirmation,
+            )
         }
 
     /** Control: once the stated cooldown has passed, Reconnect may pay for the setup again. */
@@ -502,6 +529,17 @@ class AutomaticSpendPaidOnceTest {
             val vm = vmFor(prefs, seam)
 
             vm.reSendOurIdentity(peer)
+            awaitIdle(vm)
+            // ZC-2878 (owner W-262): the tap's own KEX is asked with its price first, even under the standing consent.
+            assertEquals("the tap after the cooldown paid a KEX before its priced question", 0, seam.broadcasts.size)
+            val question = HandshakeHarness.sendMessageState(vm) as? SendMessageState.NeedsPaidActionConfirmation
+            assertEquals(
+                "the tap after the cooldown opened no key-exchange price question (state ${HandshakeHarness.sendMessageState(vm)})",
+                PaidAction.KEY_EXCHANGE_ON_TAP,
+                question?.confirmation?.action,
+            )
+            assertEquals("the question quotes one on-chain message", 1, question!!.confirmation.onChainMessages)
+            vm.confirmPaidAction()
             awaitIdle(vm)
 
             assertEquals(1, seam.broadcasts.size)

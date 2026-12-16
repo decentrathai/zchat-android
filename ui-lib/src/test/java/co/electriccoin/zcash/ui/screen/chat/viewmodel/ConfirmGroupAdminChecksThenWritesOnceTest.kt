@@ -136,7 +136,8 @@ class ConfirmGroupAdminChecksThenWritesOnceTest {
             assertEquals("the durable write carried more than the group's record", setOf(GID), p.durableWrites.single().keys)
             assertEquals(
                 "the record written is not the stored record with the confirmed key and nothing else changed",
-                recordBefore.copy(creatorPublicKey = key),
+                // ZC-691: the confirmed key is written with its source `c` (spec draft 4 section 2.2 writer 5).
+                recordBefore.copy(creatorPublicKey = key, creatorKeySource = "c:${Src.hash16(key)}"),
                 ZMSGGroupProtocol.deserializeGroupInfo(p.durableWrites.single().getValue(GID)),
             )
             assertEquals("the group's creator key is not the confirmed chat's key", key, p.base.info(GID).creatorPublicKey)

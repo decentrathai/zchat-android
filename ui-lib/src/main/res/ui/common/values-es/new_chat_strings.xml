@@ -35,11 +35,11 @@
     <string name="new_chat_mode_needs_code">Necesita código</string>
     <string name="new_chat_mode_tag_vault">En la cadena</string>
     <string name="new_chat_mode_tag_open">Gratis / Nostr</string>
-    <string name="new_chat_mode_tag_tunnel">2–3 pagos, luego gratis</string>
+    <string name="new_chat_mode_tag_tunnel">1–3 pagos, luego gratis</string>
     <string name="new_chat_mode_blurb_open">Gratis desde el primer mensaje: mensaje directo con cifrado de extremo a extremo, enviado por los relays de Nostr; los textos y las llamadas no cuestan ZEC. El destinatario acepta tu solicitud una vez.</string>
-    <string name="new_chat_mode_blurb_tunnel">2–3 pagos en la cadena (primer mensaje y luego el intercambio de claves), cada uno de al menos 0,00017 ZEC. Después, mensajes y llamadas gratis por los relays de Nostr.</string>
+    <string name="new_chat_mode_blurb_tunnel">1–3 pagos en la cadena, normalmente uno (primer mensaje e intercambio de claves juntos), cada uno de al menos 0,00017 ZEC. Después, mensajes y llamadas gratis por los relays de Nostr.</string>
     <string name="new_chat_open_needs_code_title">Open necesita el código de tu contacto</string>
-    <string name="new_chat_open_needs_code_body">Open envía mensajes gratis desde el primero (los textos y las llamadas no cuestan ZEC), pero va por los relays de Nostr, así que necesita la clave de mensajería de tu contacto. Esa clave va dentro de su código de contacto ZCHAT (el QR o el enlace zchat: de su pantalla Recibir).\n\nEscanea su QR o pega su código abajo. ¿Solo tienes su dirección de Zcash? Usa Tunnel: dos o tres pagos en la cadena (tu primer mensaje y luego el intercambio de claves) y luego gratis.</string>
+    <string name="new_chat_open_needs_code_body">Open envía mensajes gratis desde el primero (los textos y las llamadas no cuestan ZEC), pero va por los relays de Nostr, así que necesita la clave de mensajería de tu contacto. Esa clave va dentro de su código de contacto ZCHAT (el QR o el enlace zchat: de su pantalla Recibir).\n\nEscanea su QR o pega su código abajo. ¿Solo tienes su dirección de Zcash? Usa Tunnel: 1–3 pagos en la cadena, normalmente uno (tu primer mensaje y el intercambio de claves juntos), y luego gratis.</string>
     <string name="new_chat_scan_code">Escanear código</string>
     <string name="new_chat_paste_code">Pegar código</string>
     <string name="new_chat_open_warning_title">Modo Open: gratis por relays públicos</string>

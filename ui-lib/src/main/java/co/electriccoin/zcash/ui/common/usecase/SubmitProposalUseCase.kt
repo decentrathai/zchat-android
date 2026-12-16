@@ -3,9 +3,11 @@ package co.electriccoin.zcash.ui.common.usecase
 import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.R
 import co.electriccoin.zcash.ui.common.datasource.AccountDataSource
+import co.electriccoin.zcash.ui.common.datasource.SendTransactionProposal
 import co.electriccoin.zcash.ui.common.datasource.SwapTransactionProposal
 import co.electriccoin.zcash.ui.common.datasource.TransactionProposal
 import co.electriccoin.zcash.ui.common.model.KeystoneAccount
+import co.electriccoin.zcash.ui.common.model.SubmitResult
 import co.electriccoin.zcash.ui.common.model.SwapStatus
 import co.electriccoin.zcash.ui.common.model.ZashiAccount
 import co.electriccoin.zcash.ui.common.repository.BiometricRepository
@@ -17,6 +19,8 @@ import co.electriccoin.zcash.ui.common.repository.MetadataRepository
 import co.electriccoin.zcash.ui.common.repository.SwapRepository
 import co.electriccoin.zcash.ui.common.repository.ZashiProposalRepository
 import co.electriccoin.zcash.ui.design.util.stringRes
+import co.electriccoin.zcash.ui.screen.ai.AiPreferences
+import co.electriccoin.zcash.ui.screen.ai.AiTopupSendRecord
 import co.electriccoin.zcash.ui.screen.signkeystonetransaction.SignKeystoneTransactionArgs
 import co.electriccoin.zcash.ui.screen.transactionprogress.TransactionProgressArgs
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +51,12 @@ class SubmitProposalUseCase(
     // screen (see [invoke]), so a concurrent creation can no longer swap WHICH proposal settles —
     // this latch still guards against the same proposal settling TWICE.
     private val inFlight = AtomicBoolean(false)
+
+    /**
+     * ZC-2355: the AI store, where an accepted AI top-up send is written down for Top-up history (set by Koin; null in
+     * tests that build this use case by hand, and then nothing is recorded).
+     */
+    var aiPreferences: AiPreferences? = null
 
     /**
      * Submit the given [proposal] and navigate to the Transaction Progress screen, or navigate to
@@ -146,9 +156,27 @@ class SubmitProposalUseCase(
                 if (proposal is SwapTransactionProposal) {
                     processSwapTransaction(proposal, result)
                 }
+                if (proposal is SendTransactionProposal) recordAiTopup(proposal, result)
             } catch (_: Exception) {
                 // do nothing
             }
+        }
+    }
+
+    /** ZC-2355: an AI top-up the network accepted shows at once in Top-up history; a store that fails changes no send. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun recordAiTopup(
+        proposal: SendTransactionProposal,
+        result: SubmitResult,
+    ) {
+        val store = aiPreferences ?: return
+        val amount = proposal.amount.value
+        val txId = AiTopupSendRecord.txIdToRecord(proposal.memo.value, amount, result) ?: return
+        try {
+            store.recordPendingTopup(txId, amount, System.currentTimeMillis())
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            // The row is only a display aid; the server's credited row still shows the top-up.
         }
     }
 }

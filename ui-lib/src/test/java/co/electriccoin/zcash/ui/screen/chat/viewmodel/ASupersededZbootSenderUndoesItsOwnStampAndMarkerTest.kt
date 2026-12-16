@@ -6,6 +6,7 @@ import co.electriccoin.zcash.ui.screen.chat.crypto.SeedDerivedE2EKeyProvider
 import co.electriccoin.zcash.ui.screen.chat.model.AutomaticSetupKind
 import co.electriccoin.zcash.ui.screen.chat.model.ConversationMode
 import co.electriccoin.zcash.ui.screen.chat.model.HandshakePaidRecord
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
 import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitIdle
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitTrue
@@ -149,7 +150,19 @@ class ASupersededZbootSenderUndoesItsOwnStampAndMarkerTest {
             val vm = chat.viewModel()
             val current = ZbootSetup.currentIdentity(vm)
 
-            chat.owed.tick(vm)
+            // ZC-2856/ZC-2860 (Fable decision (c)): the old sender is the user's Call tap (a forced ZBOOT, its own flow),
+            // as no automatic sender pays an unquoted ZBOOT on-chain in a Tunnel holding the contact's relay key, pinned or
+            // not; the reconnect's allowance is first set by its confirmed question below.
+            // ZC-2873 (owner W-262): that Call tap's on-chain ZBOOT is asked with its price first, even under the standing
+            // consent; the user answers Pay, and only then does the old sender start.
+            vm.ensureNostrBootstrapSent(PEER, force = true)
+            awaitIdle(vm)
+            assertEquals("the Call tap built a ZBOOT before its priced question", 0, chat.seam.zbootProposals.get())
+            val asked = HandshakeHarness.sendMessageState(vm)
+            val question = (asked as? SendMessageState.NeedsPaidActionConfirmation)?.confirmation
+            assertEquals("the Call tap opened no priced question (state $asked)", PaidAction.RELAY_IDENTITY_RESEND, question?.action)
+            assertEquals("the Call tap's question quotes one on-chain message", 1, question!!.onChainMessages)
+            vm.confirmPaidAction()
             awaitTrue { chat.owed.heights.isWaiting() }
             assertEquals("fixture sanity: the old sender's ZBOOT found the funds still confirming", 1, chat.seam.zbootProposals.get())
             assertEquals(

@@ -21,7 +21,6 @@ import co.electriccoin.zcash.ui.design.animation.ScreenAnimation.exitTransition
 import co.electriccoin.zcash.ui.design.animation.ScreenAnimation.popEnterTransition
 import co.electriccoin.zcash.ui.design.animation.ScreenAnimation.popExitTransition
 import co.electriccoin.zcash.ui.design.util.LocalNavController
-import co.electriccoin.zcash.ui.screen.flexa.FlexaViewModel
 import co.electriccoin.zcash.ui.screen.walletstartup.StartupStorageCheck
 import co.electriccoin.zcash.ui.screen.walletstartup.WalletStartupFailedArgs
 import co.electriccoin.zcash.ui.screen.walletstartup.startupFailureCause
@@ -38,7 +37,6 @@ fun RootNavGraph(
     storageCheckViewModel: StorageCheckViewModel = koinViewModel(),
 ) {
     val keyboardManager = LocalKeyboardManager.current
-    val flexaViewModel = koinViewModel<FlexaViewModel>()
     val navigationRouter = koinInject<NavigationRouter>()
     val sheetStateManager = LocalSheetStateManager.current
     val applicationStateProvider = koinInject<ApplicationStateProvider>()
@@ -50,7 +48,6 @@ fun RootNavGraph(
         remember(
             activity,
             navController,
-            flexaViewModel,
             keyboardManager,
             sheetStateManager,
             applicationStateProvider
@@ -58,7 +55,6 @@ fun RootNavGraph(
             NavigatorImpl(
                 activity = activity,
                 navController = navController,
-                flexaViewModel = flexaViewModel,
                 keyboardManager = keyboardManager,
                 sheetStateManager = sheetStateManager,
                 applicationStateProvider = applicationStateProvider

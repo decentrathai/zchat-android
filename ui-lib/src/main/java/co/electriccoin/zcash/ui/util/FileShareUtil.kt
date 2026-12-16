@@ -1,11 +1,14 @@
 package co.electriccoin.zcash.ui.util
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.core.content.FileProvider
 import cash.z.ecc.android.sdk.model.ZcashNetwork
 import co.electriccoin.zcash.ui.common.model.DistributionDimension
 import co.electriccoin.zcash.ui.common.model.VersionInfo
+import co.electriccoin.zcash.ui.screen.chat.model.ZchatShareExclusions
 import java.io.File
 
 object FileShareUtil {
@@ -16,7 +19,8 @@ object FileShareUtil {
     const val ZASHI_INTERNAL_DATA_MIME_TYPE = "application/octet-stream" // NON-NLS
     const val ZASHI_QR_CODE_MIME_TYPE = "image/png" // NON-NLS
 
-    const val ZASHI_INTERNAL_DATA_AUTHORITY = "xyz.zsend.zchat.provider" // NON-NLS
+    // ZC-2203: the mainnet store release is the Google Play build, io.zchat (W-186)
+    const val ZASHI_INTERNAL_DATA_AUTHORITY = "io.zchat.provider" // NON-NLS
     const val ZASHI_INTERNAL_DATA_AUTHORITY_DEBUG = "xyz.zsend.zchat.debug.provider" // NON-NLS
 
     const val ZASHI_INTERNAL_DATA_FOSS_AUTHORITY = "xyz.zsend.zchat.foss.provider" // NON-NLS
@@ -93,10 +97,27 @@ object FileShareUtil {
                         SHARE_CONTENT_PERMISSION_FLAGS or
                             SHARE_OUTSIDE_THE_APP_FLAGS
                     )
+                    // ZC-2799: ZChat refuses its own files, so the chooser never offers ZChat (any build) as a target.
+                    val excluded = ZchatShareExclusions.excluded(context.packageName, shareTargets(context, dataIntent))
+                    putExtra(
+                        Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        excluded.map { (pkg, cls) -> ComponentName(pkg, cls) }.toTypedArray()
+                    )
                 }
 
         return shareDataIntent
     }
+
+    /** The (package, class) pairs that resolve [send]; ZchatShareExclusions picks ZChat's own among them. */
+    private fun shareTargets(
+        context: Context,
+        send: Intent,
+    ): List<Pair<String, String>> =
+        runCatching {
+            context.packageManager
+                .queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
+                .mapNotNull { info -> info.activityInfo?.let { it.packageName to it.name } }
+        }.getOrDefault(emptyList())
 
     private fun getAuthorityByVersionInfo(versionInfo: VersionInfo) =
         if (versionInfo.network == ZcashNetwork.Testnet) {

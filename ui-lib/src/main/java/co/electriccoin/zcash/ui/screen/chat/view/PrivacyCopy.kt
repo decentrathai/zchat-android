@@ -59,14 +59,13 @@ internal const val ROTATION_CONFIRM_BODY =
         "reach them. The new key activates immediately for both sending and receiving.\n\n" +
         "Rotation hasn't been tested with contacts on older ZChat versions. If a contact hasn't updated, wait."
 
-/** Body of the onboarding "What is ZEC?" dialog. */
-internal const val WHAT_IS_ZEC_BODY =
-    "ZEC is the currency of the Zcash blockchain — the technology that powers ZCHAT.\n\n" +
-        "You can chat for FREE through Nostr relays, which can't read your messages — no ZEC required. " +
-        "ZEC is only needed for Shielded messages, which travel inside Zcash transactions (the most " +
-        "private mode) and cost at least 0.00017 ZEC each.\n\n" +
-        "To add ZEC, a friend can send you some, or you can buy a small amount on a crypto " +
-        "exchange or swap in-app."
+/**
+ * Body of the onboarding "What is ZEC?" dialog. ZC-2334 (W-206): where Swap is not available (the Google Play build)
+ * the text names no in-app swap; the texts are resources, in every shipped language.
+ */
+@StringRes
+internal fun whatIsZecBodyRes(isSwapAvailable: Boolean): Int =
+    if (isSwapAvailable) R.string.onboarding_what_is_zec_body else R.string.onboarding_what_is_zec_body_no_swap
 
 /**
  * (title, description) rows of More → What ZCHAT Protects.
@@ -136,6 +135,9 @@ internal const val WHAT_ZCHAT_PROTECTS_LIMITATIONS =
         "- Tor Protection (Advanced settings) covers sending transactions and fetching transaction data through the " +
         "wallet's server, photo and file transfers, swaps and exchange rates; relays, calls, the AI tab and the " +
         "update check don't use Tor.\n" +
+        "- Swaps: quotes, deposits and status checks go through ZChat's server, which passes them to NEAR Intents " +
+        "without your IP address and keeps no record of them; the token list comes straight from NEAR Intents. " +
+        "NEAR Intents sees each swap (assets, amounts and addresses).\n" +
         "- Keys stored in encrypted prefs, not hardware-backed Keystore\n" +
         "- Multi-device with same seed will desync ratchet counters\n" +
         "- No forward secrecy: session keys re-derive from stored root, so device-state compromise can expose past messages"

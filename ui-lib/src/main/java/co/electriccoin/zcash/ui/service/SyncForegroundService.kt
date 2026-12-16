@@ -217,7 +217,8 @@ class SyncForegroundService : Service() {
     @Volatile private var isForeground = false
     // Last notification content, so a call-driven foreground-type change can re-promote the same
     // notification without losing the sync status display.
-    private var lastNotifText: String = "Syncing…"
+    // ZC-2042: null until the first card; the text comes from resources (R.string.sync_notification_syncing).
+    private var lastNotifText: String? = null
     private var lastNotifProgress: Int = 0
     private var lastNotifSynced: Boolean = false
     private var callForegroundActive = false
@@ -233,11 +234,10 @@ class SyncForegroundService : Service() {
         private const val CALL_SIGNAL_TTL_SEC = 600L
         private const val SYNC_CHANNEL_ID_V1 = "sync_channel"
         private const val SYNC_CHANNEL_ID = "sync_channel_v2"
-        private const val SYNC_CHANNEL_NAME = "Wallet Sync"
         private const val CHAT_CHANNEL_ID_V1 = "chat_messages_channel"
         private const val CHAT_CHANNEL_ID_V2 = "chat_messages_v2"
         private const val CHAT_CHANNEL_ID = "chat_messages_v3"
-        private const val CHAT_CHANNEL_NAME = "ZCHAT Messages"
+
         private const val CHAT_FALLBACK_TEXT = CHAT_ALERT_FALLBACK_TEXT
         private const val NOTIFICATION_GROUP_KEY = "zchat_messages"
         private const val MAX_TRACKED_RECEIVE_TX_IDS = 5_000
@@ -308,7 +308,7 @@ class SyncForegroundService : Service() {
         when (intent?.action) {
             ACTION_START, null -> {
                 // null action handles START_STICKY restart after process death
-                if (promoteToForeground("Starting sync…", 0)) {
+                if (promoteToForeground(getString(R.string.sync_notification_starting), 0)) {
                     startSyncMonitoring()
                 } else {
                     // startForeground was refused (Android 14 DATA_SYNC FGS quota exhausted /
@@ -378,10 +378,10 @@ class SyncForegroundService : Service() {
 
             val syncChannel = NotificationChannel(
                 SYNC_CHANNEL_ID,
-                SYNC_CHANNEL_NAME,
+                getString(R.string.sync_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows wallet sync progress"
+                description = getString(R.string.sync_channel_description)
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
@@ -393,10 +393,10 @@ class SyncForegroundService : Service() {
 
             val chatChannel = NotificationChannel(
                 CHAT_CHANNEL_ID,
-                CHAT_CHANNEL_NAME,
+                getString(R.string.chat_channel_name),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts for new incoming chat messages"
+                description = getString(R.string.chat_channel_description)
                 setSound(
                     Uri.parse("android.resource://${packageName}/${R.raw.zchat_message}"),
                     audioAttrs
@@ -430,7 +430,7 @@ class SyncForegroundService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, SYNC_CHANNEL_ID)
-            .setContentTitle("ZCHAT Wallet")
+            .setContentTitle(getString(R.string.sync_notification_title))
             .setContentText(text)
             // Samsung One UI hides setContentText in the collapsed row but always shows
             // setSubText next to the timestamp — guarantees the status is visible even
@@ -441,7 +441,7 @@ class SyncForegroundService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.sync_notification_stop), stopIntent)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET) // Hide from lock screen
 
         // Only render a progress bar while we're actively syncing — once SYNCED we omit
@@ -532,7 +532,11 @@ class SyncForegroundService : Service() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                createNotification(lastNotifText, lastNotifProgress, lastNotifSynced),
+                createNotification(
+                    lastNotifText ?: getString(R.string.sync_notification_syncing),
+                    lastNotifProgress,
+                    lastNotifSynced,
+                ),
                 type,
             )
             isForeground = true
@@ -583,11 +587,12 @@ class SyncForegroundService : Service() {
                     }.collect { (status, progress) ->
                         val progressPercent = (progress.decimal * 100).toInt()
                         val statusText = when (status) {
-                            Synchronizer.Status.STOPPED -> "Stopped"
-                            Synchronizer.Status.DISCONNECTED -> "Disconnected — reconnecting…"
-                            Synchronizer.Status.INITIALIZING -> "Initializing…"
-                            Synchronizer.Status.SYNCING -> "Syncing wallet… $progressPercent%"
-                            Synchronizer.Status.SYNCED -> "Wallet synced ✓"
+                            Synchronizer.Status.STOPPED -> getString(R.string.sync_notification_stopped)
+                            Synchronizer.Status.DISCONNECTED -> getString(R.string.sync_notification_disconnected)
+                            Synchronizer.Status.INITIALIZING -> getString(R.string.sync_notification_initializing)
+                            Synchronizer.Status.SYNCING ->
+                                getString(R.string.sync_notification_syncing_progress, progressPercent)
+                            Synchronizer.Status.SYNCED -> getString(R.string.sync_notification_synced)
                         }
                         val synced = status == Synchronizer.Status.SYNCED
 
@@ -612,7 +617,7 @@ class SyncForegroundService : Service() {
                                 // seconds, which would stop our NOSTR inbox subscription.
                                 if (hasAnyNostrConversation()) {
                                     Log.d(TAG, "Tunnel/Open conversations active — keeping foreground notification alive for NOSTR reception.")
-                                    updateNotification("Listening for NOSTR messages…", 0, synced = true)
+                                    updateNotification(getString(R.string.sync_notification_listening), 0, synced = true)
                                 } else {
                                     demoteFromForeground()
                                 }
@@ -1236,8 +1241,8 @@ class SyncForegroundService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(
                 NotificationCompat.Builder(this, CHAT_CHANNEL_ID)
-                    .setContentTitle("ZCHAT")
-                    .setContentText("New message")
+                    .setContentTitle(getString(R.string.chat_notification_title))
+                    .setContentText(getString(R.string.chat_notification_public_message))
                     .setSmallIcon(R.drawable.ic_zec_round_stroke)
                     .build()
             )
@@ -1275,8 +1280,8 @@ class SyncForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val summaryNotification = NotificationCompat.Builder(this, CHAT_CHANNEL_ID)
-            .setContentTitle("ZCHAT")
-            .setContentText("New messages")
+            .setContentTitle(getString(R.string.chat_notification_title))
+            .setContentText(getString(R.string.chat_notification_summary))
             .setSmallIcon(R.drawable.ic_zec_round_stroke)
             .setGroup(NOTIFICATION_GROUP_KEY)
             .setGroupSummary(true)
@@ -1284,7 +1289,7 @@ class SyncForegroundService : Service() {
             .setContentIntent(summaryIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setStyle(NotificationCompat.InboxStyle()
-                .setSummaryText("New messages"))
+                .setSummaryText(inboxSummary()))
             .build()
         notificationManager.notify(SUMMARY_NOTIFICATION_ID, summaryNotification)
     }
@@ -1354,8 +1359,8 @@ class SyncForegroundService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPublicVersion(
                 NotificationCompat.Builder(this, CHAT_CHANNEL_ID)
-                    .setContentTitle("ZCHAT")
-                    .setContentText("New activity")
+                    .setContentTitle(getString(R.string.chat_notification_title))
+                    .setContentText(getString(R.string.chat_notification_public_activity))
                     .setSmallIcon(R.drawable.ic_zec_round_stroke)
                     .build()
             )
@@ -1527,3 +1532,6 @@ private class RelaySincePrefs(
 
     override fun scope(): Long = prefs().walletScopeGeneration()
 }
+
+/** ZC-2094: the summary line of the grouped chat notifications, in the phone's language. */
+private fun Context.inboxSummary(): String = getString(R.string.chat_notification_summary)

@@ -318,6 +318,13 @@ internal class HandshakePrefs(
     /** R2-2 (a): first-contact KEX keys waiting for the user's Accept, per peer. */
     val awaitingAccept = ConcurrentHashMap<String, String>()
 
+    /**
+     * ZC-2895 ([test-change-ok: the fix reads the stored slot at settle]): the ZC-1346 Accept slot (the ZBOOT held beside
+     * [awaitingAccept]), per peer; empty unless a test fills it (holdAcceptWaitingBoot stays unexpected here). Read as the
+     * real store reads it: nothing while no hold stands; a hold of another key drops it.
+     */
+    val acceptWaitingBoots = ConcurrentHashMap<String, String>()
+
     init {
         if (!firstContact) {
             ourKeyStore[peer] = ourKeys.publicKey to ourKeys.privateKey
@@ -398,8 +405,11 @@ internal class HandshakePrefs(
                 }
                 "isSelfAddress" -> arg(0) in selfAddresses
                 "getInboundKexAwaitingAccept" -> awaitingAccept[arg(0) as String]
+                "getAcceptWaitingBoot" -> if (awaitingAccept[arg(0) as String] == null) null else acceptWaitingBoots[arg(0) as String]
                 "setInboundKexAwaitingAccept" -> {
                     val value = arg(1) as String?
+                    // ZC-2895: as ZchatPreferencesImpl, a hold of another key (or none) drops the Accept slot.
+                    if (value != awaitingAccept[arg(0) as String]) acceptWaitingBoots.remove(arg(0) as String)
                     if (value == null) awaitingAccept.remove(arg(0) as String) else awaitingAccept[arg(0) as String] = value
                     // GPT-6 F3: the hold reports whether it was saved; this map always saves it.
                     true
@@ -499,6 +509,8 @@ internal class HandshakePrefs(
                 // ZC-1842: as the real store answers it, from the keys this store holds (our private key, the contact's key).
                 "isE2EKeyExchangeComplete" -> ourKeyStore[arg(0) as String]?.second != null && e2ePeerKey[arg(0) as String] != null
                 "hasProcessedKexTx" -> arg(0) in processedKexTx
+                // ZC-2930: no stored contact KEXACK, so every existing case stays an owed answer.
+                "getE2EKexAckTxId" -> null
                 "markKexTxProcessed" -> {
                     processedKexTx.add(arg(0) as String)
                     null

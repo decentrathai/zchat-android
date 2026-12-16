@@ -28,7 +28,7 @@
     <!-- %1$s is the mode name: Shielded, Tunnel or Open. -->
     <string name="chat_menu_conversation_mode">Conversation mode: %1$s</string>
     <string name="chat_menu_reconnect_title">Reconnect (re-send my key)</string>
-    <string name="chat_menu_reconnect_subtitle">Free if the relays can reach your contact. Otherwise an on-chain handshake transaction of at least 0.00017 ZEC. If you have allowed handshake transactions, it is paid without another question; otherwise nothing is paid until you agree. Your contact may need to update ZChat.</string>
+    <string name="chat_menu_reconnect_subtitle">Free if the relays can reach your contact. Otherwise an on-chain handshake transaction of at least 0.00017 ZEC: ZChat shows you the price and asks first, even if you have allowed handshake transactions. Nothing is paid until you agree. Your contact may need to update ZChat.</string>
     <!-- %1$s is the timer (chat_ttl_*) or chat_menu_disappearing_off. -->
     <string name="chat_menu_disappearing">Disappearing messages: %1$s</string>
     <string name="chat_menu_disappearing_off">Off</string>
@@ -76,7 +76,7 @@
     <string name="chat_mode_picker_apply">Apply</string>
     <string name="chat_mode_picker_cancel">Cancel</string>
     <string name="chat_mode_picker_desc_vault">Every message on-chain, at least 0.00017 ZEC each. The most private mode.</string>
-    <string name="chat_mode_picker_desc_tunnel">2–3 on-chain payments, then free messages + voice through Nostr relays.</string>
+    <string name="chat_mode_picker_desc_tunnel">Up to 2 on-chain payments, then free messages + voice through Nostr relays.</string>
     <string name="chat_mode_picker_desc_open">Free through Nostr relays from message #1 — texts and calls cost no ZEC. Needs the contact\'s chat key.</string>
     <string name="chat_mode_picker_open_needs_key">Needs your contact\'s chat key first: scan or paste their ZCHAT contact code, or switch to Tunnel to exchange it (costs ZEC; a contact on an older ZChat can\'t finish it until they update). Then Open becomes available.</string>
 

@@ -1,6 +1,7 @@
 package co.electriccoin.zcash.ui.screen.chat.model
 
 import cash.z.ecc.android.sdk.model.Zatoshi
+import co.electriccoin.zcash.ui.common.model.PROPOSAL_POOL_IRONWOOD
 import co.electriccoin.zcash.ui.common.model.PlanProbe
 import co.electriccoin.zcash.ui.common.model.ProposalInputOutpoint
 
@@ -51,6 +52,9 @@ object FirstMessagePlanFunding {
      * an input without txid or output index (it may be the same note as any other). Accepted false refusals: another
      * disjoint selection may exist, or the change plus another small note might pay the message; nothing is paid on a
      * refusal and adding ZEC always clears it.
+     *
+     * ZC-2793: a leg counts only when [paidFromIronwoodAlone] (the send door spends Ironwood only; SDK 3.0.0 funds a
+     * request Ironwood cannot pay from Orchard or Sapling, and that leg's change is not Ironwood).
      */
     fun decide(
         kex: PlanProbe,
@@ -58,6 +62,7 @@ object FirstMessagePlanFunding {
         messageAlone: Zatoshi,
     ): FirstMessagePlan {
         if (kex !is PlanProbe.Built || message !is PlanProbe.Built) return FirstMessagePlan.NotFundable
+        if (!paidFromIronwoodAlone(kex) || !paidFromIronwoodAlone(message)) return FirstMessagePlan.NotFundable
         val kexInputs = kex.inputs
         val messageInputs = message.inputs
         if (kexInputs.isNullOrEmpty() || messageInputs.isNullOrEmpty()) return FirstMessagePlan.NotFundable
@@ -67,6 +72,96 @@ object FirstMessagePlanFunding {
         // 17,001..21,999 change for a 17,000 message leaves the message a change the SDK refuses, so the KEX would be paid
         // for a message that cannot follow.
         return if (change.any { spendableCovers(it, messageAlone.value) }) FirstMessagePlan.Fundable else FirstMessagePlan.NotFundable
+    }
+
+    /**
+     * ZC-2782 — [decide], then our relay identity (ZBOOT) after both: one memo at the default amount, the same request as
+     * the KEX, so [kex] is its probe and [relayAlone] its minimum. Fundable only when the wallet still pays it once the
+     * KEX and the message are paid: from the change of either leg when they spend different notes, or from what the KEX
+     * change keeps after the message (by [spendableCovers]) when the message follows from it. Everything else is
+     * NotFundable (fail closed). ZC-2787: a NotFundable here with [decide] Fundable is not yet a refusal; the notes
+     * neither leg spends may still pay the relay leg ([notesSpentByBoth], probed by the caller).
+     */
+    fun decideWithRelayIdentity(
+        kex: PlanProbe,
+        message: PlanProbe,
+        messageAlone: Zatoshi,
+        relayAlone: Zatoshi,
+    ): FirstMessagePlan {
+        val twoLegs = decide(kex = kex, message = message, messageAlone = messageAlone)
+        if (twoLegs != FirstMessagePlan.Fundable) return twoLegs
+        // decide() returned Fundable: both legs are Built with readable inputs.
+        val kexBuilt = kex as? PlanProbe.Built ?: return FirstMessagePlan.NotFundable
+        val messageBuilt = message as? PlanProbe.Built ?: return FirstMessagePlan.NotFundable
+        val relay = relayAlone.value
+        val fundable =
+            if (disjoint(kexBuilt.inputs.orEmpty(), messageBuilt.inputs.orEmpty())) {
+                (kexBuilt.change.orEmpty() + messageBuilt.change.orEmpty()).any { spendableCovers(it, relay) }
+            } else {
+                kexBuilt.change.orEmpty().any { it >= messageAlone.value && spendableCovers(it - messageAlone.value, relay) }
+            }
+        return if (fundable) FirstMessagePlan.Fundable else FirstMessagePlan.NotFundable
+    }
+
+    /**
+     * ZC-2787 — the value of the notes the [kex] and [message] probes spend, each note counted once (a note both spend
+     * is one note). Null when an input has no txid or output index, so it could be any other note (fail closed).
+     */
+    fun notesSpentByBoth(
+        kex: PlanProbe.Built,
+        message: PlanProbe.Built,
+    ): Long? {
+        val inputs = kex.inputs.orEmpty() + message.inputs.orEmpty()
+        if (inputs.isEmpty() || inputs.any { it.txIdHex == null || it.index == null }) return null
+        return inputs.distinctBy { Triple(it.txIdHex, it.index, it.pool) }.sumOf { it.value }
+    }
+
+    /**
+     * ZC-2789 — whether the ZC-2787 [relay] probe (the relay request plus the value of [notesSpentByBoth] on its peer
+     * output) proves that Ironwood notes neither [kex] nor [message] spends pay the relay leg. Fundable only when the
+     * probe is one transaction with no Orchard input, every input names its txid and index, it spends every note of the
+     * two legs, and every other note it spends is Ironwood (the relay identity is Ironwood-only; SDK 3.0.0 funds a request
+     * the Ironwood notes cannot pay from another pool). Fable P2-2: those other notes are at most
+     * [MAX_RELAY_EXTRA_NOTES] and together cover [relayAlone] by [spendableCovers], so the leg is priced at its minimum.
+     * Everything else is NotFundable (fail closed).
+     */
+    fun relayLegFromUntouchedNotes(
+        kex: PlanProbe.Built,
+        message: PlanProbe.Built,
+        relay: PlanProbe,
+        relayAlone: Zatoshi,
+    ): FirstMessagePlan {
+        if (relay !is PlanProbe.Built || !paidFromIronwoodAlone(relay)) return FirstMessagePlan.NotFundable
+        val relayInputs = relay.inputs
+        val legInputs = kex.inputs.orEmpty() + message.inputs.orEmpty()
+        if (relayInputs.isNullOrEmpty() || legInputs.isEmpty()) return FirstMessagePlan.NotFundable
+        if ((relayInputs + legInputs).any { it.txIdHex == null || it.index == null }) return FirstMessagePlan.NotFundable
+        val spent = legInputs.mapTo(HashSet()) { Triple(it.txIdHex, it.index, it.pool) }
+        val relayNotes = relayInputs.map { Triple(it.txIdHex, it.index, it.pool) }
+        if (relayNotes.size != relayNotes.toSet().size || !relayNotes.containsAll(spent)) return FirstMessagePlan.NotFundable
+        val others = relayInputs.filter { Triple(it.txIdHex, it.index, it.pool) !in spent }
+        if (others.isEmpty() || others.size > MAX_RELAY_EXTRA_NOTES) return FirstMessagePlan.NotFundable
+        if (others.any { it.pool != PROPOSAL_POOL_IRONWOOD }) return FirstMessagePlan.NotFundable
+        return if (spendableCovers(others.sumOf { it.value }, relayAlone.value)) {
+            FirstMessagePlan.Fundable
+        } else {
+            FirstMessagePlan.NotFundable
+        }
+    }
+
+    /** ZC-2789 (Fable P2-2): the most notes beyond the two legs' that the relay leg may spend and still cost its minimum. */
+    const val MAX_RELAY_EXTRA_NOTES = 3
+
+    /**
+     * ZC-2789, ZC-2793 — the shape every leg probe must have to count: one transaction, no Orchard input, and every input
+     * an Ironwood note with its txid and output index. Anything else is a leg the Ironwood-only send door cannot pay.
+     */
+    fun paidFromIronwoodAlone(probe: PlanProbe.Built): Boolean {
+        val inputs = probe.inputs
+        return probe.transactionCount == 1 &&
+            !probe.usesOrchardInputs &&
+            !inputs.isNullOrEmpty() &&
+            inputs.all { it.txIdHex != null && it.index != null && it.pool == PROPOSAL_POOL_IRONWOOD }
     }
 
     private fun disjoint(

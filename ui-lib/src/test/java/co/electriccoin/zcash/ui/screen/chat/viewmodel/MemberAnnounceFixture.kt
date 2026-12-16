@@ -343,6 +343,8 @@ internal object AnnounceDriver {
             epoch,
             newGroupKey(),
         )
+        // ZC-691: a key captured at a 2.13 join through the chat at the admin's address carries its source `j`.
+        if (withCreatorKey) phone.infos[GID] = TrustedAdminSource.trustedRecord(phone.infos.getValue(GID), TrustedAdminSource.JOINED)
         return admin
     }
 

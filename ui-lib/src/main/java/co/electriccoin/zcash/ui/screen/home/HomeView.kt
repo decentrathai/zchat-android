@@ -180,20 +180,24 @@ private fun NavButtons(
                     .testTag(HomeTags.SEND),
             state = state.secondButton,
         )
-        ZashiBigIconButton(
-            modifier =
-                Modifier
-                    .minHeight106Percent()
-                    .weight(1f),
-            state = state.thirdButton,
-        )
-        ZashiBigIconButton(
-            modifier =
-                Modifier
-                    .minHeight106Percent()
-                    .weight(1f),
-            state = state.fourthButton,
-        )
+        state.thirdButton?.let {
+            ZashiBigIconButton(
+                modifier =
+                    Modifier
+                        .minHeight106Percent()
+                        .weight(1f),
+                state = it,
+            )
+        }
+        state.fourthButton?.let {
+            ZashiBigIconButton(
+                modifier =
+                    Modifier
+                        .minHeight106Percent()
+                        .weight(1f),
+                state = it,
+            )
+        }
     }
 }
 

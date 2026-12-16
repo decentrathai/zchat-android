@@ -78,6 +78,7 @@ import co.electriccoin.zcash.ui.screen.chat.model.Contact
 import co.electriccoin.zcash.ui.screen.chat.model.InviteStatus
 import co.electriccoin.zcash.ui.screen.chat.model.MemberStatus
 import co.electriccoin.zcash.ui.screen.chat.model.PeerName
+import co.electriccoin.zcash.ui.screen.chat.model.ReinviteWaitLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,6 +122,9 @@ fun GroupSettingsView(
     adminKeyChanged: Boolean = false,
     // KI-25 R17 (ZC-598, ZC-729): an Open group whose admin's chat is not at its stored admin address: the card's last line.
     adminOpenElsewhere: Boolean = false,
+    // ZC-691: a group this phone was removed from whose re-invite waits for its admin's proof: the line, and the name of
+    // the chat at the admin's address.
+    reinviteWait: Pair<ReinviteWaitLine, String>? = null,
 ) {
     val colors = chatColors()
 
@@ -187,6 +191,7 @@ fun GroupSettingsView(
                 onConfirmAdmin = onConfirmAdmin,
                 adminKeyChanged = adminKeyChanged,
                 adminOpenElsewhere = adminOpenElsewhere,
+                reinviteWait = reinviteWait,
             )
         }
     }
@@ -235,6 +240,9 @@ private fun GroupSettingsContent(
     adminKeyChanged: Boolean = false,
     // KI-25 R17 (ZC-598, ZC-729): an Open group whose admin's chat is not at its stored admin address: the card's last line.
     adminOpenElsewhere: Boolean = false,
+    // ZC-691: a group this phone was removed from whose re-invite waits for its admin's proof: the line, and the name of
+    // the chat at the admin's address.
+    reinviteWait: Pair<ReinviteWaitLine, String>? = null,
 ) {
     var showLeaveConfirmDialog by remember { mutableStateOf(false) }
     var showRotateConfirmDialog by remember { mutableStateOf(false) }
@@ -312,6 +320,17 @@ private fun GroupSettingsContent(
                         color = colors.textSecondary,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+            // ZC-691 (spec draft 4, 2.4 and 3): a removed group whose re-invite waits for its admin's proof: one line.
+            reinviteWait?.let { (line, name) ->
+                item {
+                    val text =
+                        when (line) {
+                            ReinviteWaitLine.WAITS_FOR_VERIFY -> stringResource(R.string.group_admin_reinvite_waits, name)
+                            ReinviteWaitLine.NO_ROUTE -> stringResource(R.string.group_admin_reinvite_no_route)
+                        }
+                    Text(text = text, fontSize = 13.sp, color = colors.textPrimary, modifier = Modifier.fillMaxWidth())
                 }
             }
             // ZC-022 (KI-25 R6, section 3.3): this phone cannot confirm the group's admin. The card cannot be hidden.
@@ -1048,6 +1067,10 @@ private fun GroupAdminCheckCard(
                     else -> R.string.group_admin_check_body
                 }
             Text(text = stringResource(body), fontSize = 13.sp, color = colors.textPrimary)
+            // ZC-691: while the admin is not confirmed, a key change of the admin is refused, so new messages can't be read.
+            if (candidate != null) {
+                Text(text = stringResource(R.string.group_admin_waiting_key), fontSize = 13.sp, color = colors.textPrimary)
+            }
             if (candidate == null) {
                 if (candidateChecked) {
                     // KI-25 R17 (ZC-729): a new Open group would land in the same state, so no new-group advice there.
@@ -1076,6 +1099,17 @@ private fun GroupAdminCheckCard(
                     }
                 if (firstStep != null) {
                     Text(text = stringResource(firstStep, name), fontSize = 13.sp, color = colors.textPrimary)
+                }
+                // ZC-691 (spec draft 4, section 3): the chat at the admin's address that holds the stored key settles the
+                // group once marked as verified (or, while its pre-update mark stands, by its Shielded answer); a chat
+                // whose proof cannot settle the group by itself gets no such sentence and keeps the Confirm route.
+                if (firstStep == R.string.group_admin_candidate_verify && candidate.settlesByVerify) {
+                    Text(text = stringResource(R.string.group_admin_settles_after_verify), fontSize = 13.sp, color = colors.textPrimary)
+                    if (candidate.preUpdateMark) {
+                        val answer =
+                            if (candidate.olderThan213) R.string.group_admin_old_version else R.string.group_admin_settles_by_answer
+                        Text(text = stringResource(answer, name), fontSize = 13.sp, color = colors.textPrimary)
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { if (firstStep != null) onOpenChat(candidate.address) else onConfirm() }) {

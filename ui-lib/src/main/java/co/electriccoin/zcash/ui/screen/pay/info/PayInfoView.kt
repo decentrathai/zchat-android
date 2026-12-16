@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -25,6 +27,7 @@ import co.electriccoin.zcash.ui.design.theme.ZcashTheme
 import co.electriccoin.zcash.ui.design.theme.colors.ZashiColors
 import co.electriccoin.zcash.ui.design.theme.typography.ZashiTypography
 import co.electriccoin.zcash.ui.design.util.stringRes
+import co.electriccoin.zcash.ui.screen.swap.NearIntentsMark
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,8 +49,12 @@ fun PayInfoView(state: PayInfoState) {
                 )
                 Spacer(10.dp)
                 Image(
-                    painter = painterResource(R.drawable.ic_near_logo),
-                    contentDescription = null
+                    painter =
+                        painterResource(
+                            NearIntentsMark.logoForBackgroundLuminance(ZashiColors.Surfaces.bgPrimary.luminance())
+                        ),
+                    contentDescription = stringResource(R.string.swap_provider_logo_cd),
+                    modifier = Modifier.height(20.dp)
                 )
             }
             Spacer(12.dp)

@@ -11,7 +11,6 @@ import co.electriccoin.zcash.preference.PreferenceHolder
 import co.electriccoin.zcash.preference.StandardPreferenceProvider
 import co.electriccoin.zcash.preference.api.PreferenceProvider
 import co.electriccoin.zcash.ui.common.provider.SynchronizerProvider
-import co.electriccoin.zcash.ui.common.repository.FlexaRepository
 import co.electriccoin.zcash.ui.screen.chat.datasource.ZchatPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -85,6 +84,13 @@ internal class FakePhone(
 
     /** ZC-692-S: the phone dies right at this stand-in (a kill of the process), as [killAt] does for the file layer. */
     val dieAt: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Like [dieAt], for a stand-in reached more than once: the phone dies at the stand-in for which this answers true
+     * (asked after the call is in [events]), e.g. the final pass's `proc.list` once `clearAll` is logged.
+     */
+    @Volatile
+    var dieWhen: ((String) -> Boolean)? = null
 
     /** File layer: (operation, file) -> the phone dies right before it. Operations: write, rename, delete, sync. */
     @Volatile
@@ -204,7 +210,7 @@ internal class FakePhone(
     ) {
         if (dead) throw PhoneError("dead at $base")
         log += Event(base + detail, Thread.currentThread())
-        if (base in dieAt) {
+        if (base in dieAt || dieWhen?.invoke(base) == true) {
             dead = true
             throw PhoneError("killed at $base")
         }
@@ -649,7 +655,7 @@ internal class FakePhone(
     /**
      * A [DestroyManager] built without its constructor, as `DestroyLeavesNoStoreBehindTest` builds its own: every
      * field is null or false. `context` and `zchatPreferences` are always set; with [wired] also the two settings
-     * providers, the synchronizer provider and Flexa. The wallet coordinator stays null (an SDK class that cannot be
+     * providers and the synchronizer provider. The wallet coordinator stays null (an SDK class that cannot be
      * stood in for): any call to it throws.
      */
     fun manager(wired: Boolean = true): DestroyManager {
@@ -680,16 +686,6 @@ internal class FakePhone(
                 holder(StandardPreferenceProvider::class.java, "standard.clear")
             )
             setField(manager, owner, "synchronizerProvider", synchronizerProvider())
-            setField(
-                manager,
-                owner,
-                "flexaRepository",
-                proxy(FlexaRepository::class.java) { call ->
-                    if (call != "disconnect/1") throw UnsupportedOperationException("unexpected Flexa call: $call")
-                    enter("flexa.disconnect")
-                    Unit
-                }
-            )
         }
         return manager
     }

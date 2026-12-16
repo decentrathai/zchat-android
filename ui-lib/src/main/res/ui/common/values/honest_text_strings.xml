@@ -18,6 +18,8 @@
     <string name="chat_pending_onchain_slow">Still sending after %1$d min. Your ZEC may still be confirming. Keep ZChat open; if it can\'t go out, you\'ll see Retry.</string>
     <!-- %1$d = confirmations so far, %2$d = confirmations needed, %3$d = minutes left -->
     <string name="chat_pending_funds_confirming">Waiting for your ZEC to confirm: %1$d of %2$d, about %3$d min. It sends by itself while ZChat is open. If ZChat closes, it continues when you reopen it within an hour.</string>
+    <!-- ZC-2959: a first message waiting to be sent while no confirmation count can be shown (the wallet is still reading its own history, or the ZEC that pays it is not ready yet). No placeholders. -->
+    <string name="chat_pending_waits_to_send">Waiting to send. Nothing has been paid yet. It goes out by itself while ZChat is open, once your wallet has finished reading its history and your ZEC can pay it. If ZChat closes, it continues when you reopen it within an hour.</string>
     <string name="chat_pending_tunnel">Waiting for a secure connection. It completes when your contact opens ZChat.</string>
     <string name="chat_pending_tunnel_stalled">Not connected after %1$d min. Ask your contact to open ZChat 2.13 or newer. Your message is kept and goes out when they connect.</string>
     <string name="chat_pending_upload">Uploading the attachment…</string>

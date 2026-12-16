@@ -795,9 +795,9 @@ private fun ComposeReadyView(state: ZchatComposeState.Ready) {
  * One-line plain-language description per transport mode (compose / New-Chat context).
  *
  * With only a bare Zcash address the FIRST message costs ZEC: Shielded is on-chain per message, and
- * Tunnel pays the first message as its own transaction and then the handshake as one or two more (our key exchange;
- * our relay identity on-chain when it cannot go over the relays), each at least 0.00017 ZEC; messages are free only
- * after the handshake (ZC-632). The Tunnel text must stay equal to the English of new_chat_mode_blurb_tunnel. Open is
+ * Tunnel usually pays the first message and the handshake as one transaction (ZC-1274, ZC-2730), else the message and
+ * then the handshake as one or two more (our key exchange; our relay identity on-chain when it cannot use the relays),
+ * each at least 0.00017 ZEC, free after it (ZC-632); the text equals the English of new_chat_mode_blurb_tunnel. Open is
  * selectable ONLY once the peer's ZCHAT contact code was scanned/pasted (it carries their NOSTR key) — then, and only then,
  * the copy may claim "free from message #1". A keyless OPEN send does not exist (#224 no-spend gate).
  */
@@ -816,8 +816,8 @@ internal fun ConversationMode.composeBlurb(): String = when (this) {
             "accepts your request once."
     // QA2 Q2-23 (ZC-1622): one short sentence, so "Send Message" stays on the screen; the count is the code's.
     ConversationMode.TUNNEL ->
-        "2–3 on-chain payments (first message, then handshake), each at least 0.00017 ZEC. Then messages and calls " +
-            "are free over Nostr relays."
+        "1–3 on-chain payments, usually one (first message and handshake together), each at least 0.00017 ZEC. " +
+            "Then messages and calls are free over Nostr relays."
 }
 
 /**

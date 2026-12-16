@@ -39,6 +39,15 @@ class PrefsSendAttemptLedger(
         return editor.commit()
     }
 
+    /** ZC-1274: a bundle's set in ONE checked commit of the store: both keys, or neither. */
+    override fun storeAll(entries: Map<String, SendAttemptEntry?>): Boolean {
+        val editor = prefs().edit()
+        for ((key, entry) in entries) {
+            if (entry == null) editor.remove(PREFIX + key) else editor.putString(PREFIX + key, encode(entry))
+        }
+        return editor.commit()
+    }
+
     companion object {
         const val PREFIX = "sendattempt:"
 

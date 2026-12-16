@@ -41,7 +41,7 @@ class SpanishLeftoversAndPlaceholdersTest {
                     "Cada mensaje va en la cadena y cuesta al menos 0,00017 ZEC. El modo más privado.",
                 // QA2 W-137: Q2-29 (ZC-983) the code's count, Q2-51 (ZC-1593) what costs no ZEC. Agent drafts.
                 "chat_mode_picker_desc_tunnel" to
-                    "2–3 pagos en la cadena y luego mensajes y voz gratis por los relays de Nostr.",
+                    "Hasta 2 pagos en la cadena y luego mensajes y voz gratis por los relays de Nostr.",
                 "chat_mode_picker_desc_open" to
                     "Gratis por los relays de Nostr desde el mensaje n.º 1: los textos y las llamadas no cuestan ZEC. " +
                     "Necesita la clave de chat del contacto.",

@@ -11,9 +11,6 @@ import co.electriccoin.zcash.ui.design.SheetStateManager
 import co.electriccoin.zcash.ui.screen.ExternalUrl
 import co.electriccoin.zcash.ui.screen.about.util.WebBrowserUtil
 import co.electriccoin.zcash.ui.screen.chat.ChatDetail
-import co.electriccoin.zcash.ui.screen.flexa.FlexaViewModel
-import com.flexa.core.Flexa
-import com.flexa.spend.buildSpend
 import kotlinx.serialization.InternalSerializationApi
 import kotlinx.serialization.serializer
 
@@ -24,7 +21,6 @@ interface Navigator {
 class NavigatorImpl(
     private val activity: Activity,
     private val navController: NavHostController,
-    private val flexaViewModel: FlexaViewModel,
     private val keyboardManager: KeyboardManager,
     private val sheetStateManager: SheetStateManager,
     private val applicationStateProvider: ApplicationStateProvider,
@@ -104,23 +100,6 @@ class NavigatorImpl(
     private fun replaceAll(command: NavigationCommand.ReplaceAll) {
         command.routes.forEachIndexed { index, route ->
             when (route) {
-                co.electriccoin.zcash.ui.screen.flexa.Flexa -> {
-                    if (index == 0) {
-                        navController.currentDestination?.parent?.startDestinationId?.let {
-                            navController.popBackStack(
-                                route = it,
-                                inclusive = false
-                            )
-                        }
-                    }
-
-                    if (index != command.routes.lastIndex) {
-                        throw UnsupportedOperationException("Flexa can be opened as last screen only")
-                    }
-
-                    createFlexaFlow(flexaViewModel)
-                }
-
                 is ExternalUrl -> {
                     if (index == 0) {
                         navController.currentDestination?.parent?.startDestinationId?.let {
@@ -157,18 +136,6 @@ class NavigatorImpl(
     private fun replace(command: NavigationCommand.Replace) {
         command.routes.forEachIndexed { index, route ->
             when (route) {
-                co.electriccoin.zcash.ui.screen.flexa.Flexa -> {
-                    if (index == 0) {
-                        navController.popBackStack()
-                    }
-
-                    if (index != command.routes.lastIndex) {
-                        throw UnsupportedOperationException("Flexa can be opened as last screen only")
-                    }
-
-                    createFlexaFlow(flexaViewModel)
-                }
-
                 is ExternalUrl -> {
                     if (index == 0) {
                         navController.popBackStack()
@@ -198,10 +165,9 @@ class NavigatorImpl(
     private fun forward(command: NavigationCommand.Forward) {
         command.routes.forEach { route ->
             when (route) {
-                co.electriccoin.zcash.ui.screen.flexa.Flexa -> createFlexaFlow(flexaViewModel)
                 is ExternalUrl -> {
                     // Mark third-party UI shown here, mirroring replace()/replaceAll(). The old
-                    // trailing `lastOrNull() in listOf(ExternalUrl, Flexa)` check compared an
+                    // trailing `lastOrNull() in listOf(ExternalUrl, ...)` check compared an
                     // ExternalUrl *instance* against the class's synthetic @Serializable companion
                     // object and so never matched, leaving the app treated as backgrounded during the
                     // known external redirect (About → Privacy Policy / Terms of Use).
@@ -220,8 +186,8 @@ class NavigatorImpl(
                     }
             }
         }
-        // Flexa is marked inside createFlexaFlow() and ExternalUrl inside its branch above, so no
-        // separate trailing pass is needed (the previous one never matched ExternalUrl anyway).
+        // ExternalUrl is marked inside its branch above, so no separate trailing pass is needed
+        // (the previous one never matched ExternalUrl anyway).
     }
 
     private fun NavHostController.executeNavigation(
@@ -241,14 +207,5 @@ class NavigatorImpl(
                 navigate(route, builder)
             }
         }
-    }
-
-    private fun createFlexaFlow(flexaViewModel: FlexaViewModel) {
-        applicationStateProvider.onThirdPartyUiShown()
-        Flexa
-            .buildSpend()
-            .onTransactionRequest { result -> flexaViewModel.createTransaction(result) }
-            .build()
-            .open(activity)
     }
 }

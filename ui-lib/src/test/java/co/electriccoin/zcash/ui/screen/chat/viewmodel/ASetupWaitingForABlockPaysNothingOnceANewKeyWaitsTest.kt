@@ -79,6 +79,9 @@ class ASetupWaitingForABlockPaysNothingOnceANewKeyWaitsTest {
                     exchangeComplete = true,
                 )
             chat.owed.store.setSentNostrBootPubkey(PEER_ZBOOT, null)
+            // ZC-2856/ZC-2860: a confirmed question quoted our ZBOOT (its allowance stands, as a pin no longer prices it):
+            // the set-up this test holds while the contact's new key waits.
+            chat.owed.zbootQuoted[PEER_ZBOOT] = true
             chat.owed.tunnelPeers += PEER_ZBOOT
             chat.keyChanged = false
             val vm = chat.viewModel()

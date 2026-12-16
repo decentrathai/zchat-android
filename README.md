@@ -52,7 +52,7 @@ ZChat uses the ZMSG Protocol for encoding messages in Zcash transaction memos. S
 |-----------|-----------|
 | Language | Kotlin 2.3.10 |
 | UI | Jetpack Compose + Material3 |
-| Wallet SDK | Zcash Android SDK 3.0.0-nu7-zchat.3 |
+| Wallet SDK | Zcash Android SDK 3.0.0-nu7-zchat.30 |
 | Encryption | Google Tink + custom ECDH/AES-256-GCM |
 | DI | Koin 4.0.2 |
 | Background sync | WorkManager + ForegroundService |

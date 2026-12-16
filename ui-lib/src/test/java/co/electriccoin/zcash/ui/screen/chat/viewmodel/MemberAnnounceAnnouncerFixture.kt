@@ -327,6 +327,8 @@ internal object MA3 {
             epoch,
             groupKey,
         )
+        // ZC-691: the creator's key captured at a 2.13 join through the chat at C carries its source `j`.
+        phone.base.infos[GID] = TrustedAdminSource.trustedRecord(phone.base.infos.getValue(GID), TrustedAdminSource.JOINED)
         phone.base.nostrKeys[C] = NPUB.getValue(C)
         return phone
     }

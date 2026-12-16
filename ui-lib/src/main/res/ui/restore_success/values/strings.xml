@@ -9,4 +9,6 @@
     <string name="restore_success_button">Got it!</string>
     <string name="restore_success_bullet_1">Keep the ZCHAT app open on an active phone screen.</string>
     <string name="restore_success_bullet_2">To prevent your phone screen from going dark, turn off power-saving mode and keep your phone plugged in.</string>
+    <!-- ZC-2557: what restoring does to the AI balance and the old phone. -->
+    <string name="restore_success_ai_note">If your AI account is linked to your recovery phrase, your AI balance comes back here, and any other phone with this account is signed out when this phone signs in to AI. Until then, the other phone can still use the credit.</string>
 </resources>

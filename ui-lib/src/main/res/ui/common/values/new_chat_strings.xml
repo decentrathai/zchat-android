@@ -36,13 +36,13 @@
     <string name="new_chat_mode_needs_code">Needs code</string>
     <string name="new_chat_mode_tag_vault">On-chain</string>
     <string name="new_chat_mode_tag_open">Free / Nostr</string>
-    <!-- ZC-632: the count is the code's: the first message, then the handshake as one or two more (automaticSetupTransactions). At most 29 characters, or the chip cuts it. -->
-    <string name="new_chat_mode_tag_tunnel">2–3 payments, then free</string>
+    <!-- ZC-632, ZC-2730: the count is the code's: usually one transaction (message and handshake together, ChatViewModel.bundleConfirmation), up to three when New Chat falls back to the message, then the handshake as one or two more (automaticSetupTransactions). At most 29 characters, or the chip cuts it. -->
+    <string name="new_chat_mode_tag_tunnel">1–3 payments, then free</string>
     <string name="new_chat_mode_blurb_open">Free from message #1 — end-to-end encrypted DM over Nostr relays; texts and calls cost no ZEC. Recipient accepts your request once.</string>
     <!-- ZC-632: equal to ConversationMode.composeBlurb(); 0.00017 ZEC is the least one transaction costs (onChainSendMinimumCost). -->
-    <string name="new_chat_mode_blurb_tunnel">2–3 on-chain payments (first message, then handshake), each at least 0.00017 ZEC. Then messages and calls are free over Nostr relays.</string>
+    <string name="new_chat_mode_blurb_tunnel">1–3 on-chain payments, usually one (first message and handshake together), each at least 0.00017 ZEC. Then messages and calls are free over Nostr relays.</string>
     <string name="new_chat_open_needs_code_title">Open needs your contact\'s code</string>
-    <string name="new_chat_open_needs_code_body">Open messages free from message #1 — texts and calls cost no ZEC — but it routes over Nostr relays, so it needs your contact\'s messaging key. That key travels inside their ZCHAT contact code (the QR / zchat: link on their Receive screen).\n\nScan their QR or paste their code below. Only have their bare Zcash address? Use Tunnel: two or three on-chain payments (your first message, then the handshake), then free.</string>
+    <string name="new_chat_open_needs_code_body">Open messages free from message #1 — texts and calls cost no ZEC — but it routes over Nostr relays, so it needs your contact\'s messaging key. That key travels inside their ZCHAT contact code (the QR / zchat: link on their Receive screen).\n\nScan their QR or paste their code below. Only have their bare Zcash address? Use Tunnel: 1–3 on-chain payments, usually one (your first message and the handshake together), then free.</string>
     <string name="new_chat_scan_code">Scan code</string>
     <string name="new_chat_paste_code">Paste code</string>
     <string name="new_chat_open_warning_title">Open mode: free over public relays</string>

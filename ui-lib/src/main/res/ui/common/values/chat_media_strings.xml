@@ -35,6 +35,10 @@
     <string name="chat_file_saved_to">Saved to %1$s/%2$s</string>
     <string name="chat_file_save_failed">Couldn’t save the file. Please try again.</string>
     <string name="chat_file_send_failed">Couldn’t send the file. Please try again.</string>
+    <!-- ZC-2658: a JPEG, PNG or WebP picked with File whose hidden data (Exif GPS, camera, XMP) could not be removed; nothing was sent -->
+    <string name="chat_file_picture_not_cleaned">Not sent: hidden data like location couldn\'t be removed. Use Send Image.</string>
+    <!-- ZC-2658 r3: a file picked with File whose bytes are not the type it declares (a ZIP, PDF, GIF or M4A that is not one, binary labelled text) and no picture; nothing was sent -->
+    <string name="chat_file_not_its_type">Not sent: this file isn\'t the type it says it is.</string>
 
     <!-- R9-4: the text of an attachment bubble whose upload or send failed (Retry sends it again) -->
     <string name="chat_photo_failed_label">📷 Photo (failed)</string>
@@ -52,4 +56,6 @@
     <string name="chat_image_preview_view_once">View-once: they see it once, then it\'s gone</string>
     <string name="chat_image_preview_send">Send</string>
     <string name="chat_image_preview_cancel">Cancel</string>
+    <!-- ZC-2799: a picture shared from ZChat into ZChat itself is refused (its own private file); nothing was revoked. -->
+    <string name="chat_share_refused_own_app">ZChat can\'t share its own pictures back into itself. Save the picture first, or send it from a chat.</string>
 </resources>

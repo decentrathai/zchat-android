@@ -43,4 +43,14 @@
     <string name="group_admin_saved_key_changed">ZChat saved the key you compared, but this person’s key changed while it was being saved, and ZChat couldn’t undo that. Check this group’s admin again.</string>
     <string name="group_admin_catchup_list">The admin’s member list has not reached this phone yet. Someone the admin removed earlier may still read what you write here. Ask the admin to open this group in ZChat 2.13 or newer.</string>
     <string name="group_admin_catchup_key">This phone can’t read the newest messages here, and the admin’s ZChat is older than 2.13, so it can’t send the key again on request. Ask the admin to update ZChat or to change the group key again.</string>
+    <!-- ZC-691 (KI-408, spec draft 4 section 3): the card's steps while the stored admin key is not proven -->
+    <string name="group_admin_settles_after_verify">When you mark it as verified, this group settles by itself: ZChat applies the admin’s waiting changes as far as this phone has them, and asks the admin for the member list with one free relay query. This pays nothing.</string>
+    <!-- %1$s = contact name -->
+    <string name="group_admin_settles_by_answer">It also settles when %1$s, on ZChat 2.13 or newer, answers a short Shielded message from you with a Shielded message. A reply over the relays does not count. A quoted reply does not count either. Each of you pays what a Shielded message costs; ZChat shows your price first.</string>
+    <!-- %1$s = contact name -->
+    <string name="group_admin_old_version">%1$s’s ZChat is older than 2.13 and cannot answer that way. Ask them to update to 2.13 or newer, or compare the safety number outside this chat.</string>
+    <string name="group_admin_waiting_key">If the admin changes the group key meanwhile, this phone can’t read new messages here until the admin is confirmed.</string>
+    <!-- ZC-691: a group this phone was removed from, whose re-invite waits for the admin's proof. %1$s = contact name -->
+    <string name="group_admin_reinvite_waits">An invitation back to this group is waiting, but this phone can’t confirm it is from the group’s admin. Compare your safety number with %1$s outside this chat and mark it as verified; Join is then offered.</string>
+    <string name="group_admin_reinvite_no_route">An invitation back to this group is waiting, but this phone can’t confirm this group’s admin. Ask the admin to create a new group.</string>
 </resources>

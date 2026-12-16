@@ -189,6 +189,7 @@ import co.electriccoin.zcash.ui.screen.chat.util.capDraft
 import co.electriccoin.zcash.ui.screen.chat.util.draftNeedsSaving
 import co.electriccoin.zcash.ui.screen.chat.util.draftWasCut
 import co.electriccoin.zcash.ui.screen.chat.util.toZchatUserMessage
+import co.electriccoin.zcash.ui.screen.chat.viewmodel.RowIds
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.mergedHandOffDraft
 import co.electriccoin.zcash.ui.screen.onboarding.ZchatTeamConstants
 import kotlinx.coroutines.launch
@@ -237,8 +238,18 @@ fun ChatDetailView(
     // Round 10b R10B-1 (F-R9C-5): what Accept can pay, counted as the Allow question counts it (ChatViewModel.chatRequestAcceptTransactions).
     chatRequestTransactions: Int = 1,
     onAcceptChatRequest: () -> Unit = {},
+    // ZC-2803: that Accept's answer is being sent (ChatViewModel.acceptsInFlight): the button is disabled.
+    acceptInFlight: Boolean = false,
+    // ZC-2823: the request banner's Accept line, localized (ChatViewModel.acceptNotices): why the last Accept sent nothing, or
+    // that its answer is being sent; null: none.
+    acceptNotice: String? = null,
+    // ZC-2832: the request banner's tap on that line acknowledges it (ChatViewModel.acknowledgeAcceptNotice); pays nothing.
+    onAcknowledgeAcceptNotice: () -> Unit = {},
     // ZC-1363: that Accept was tapped and waits for the funds (ChatViewModel.acceptWaitingForFunds).
     acceptWaitsForFunds: Boolean = false,
+    // ZC-2836: that Accept's answer may have been sent, or could not be finished (ChatViewModel.acceptAnswerMayHaveGone): the
+    // banner never says "Nothing has been paid" then.
+    acceptAnswerMayHaveGone: Boolean = false,
     // ZC-1017: a paid key exchange held in this Open chat, offered as a Tunnel chat (Accept and pay / Keep Open).
     openChatTunnelOffer: co.electriccoin.zcash.ui.screen.chat.model.OpenChatTunnelOffer.Stage =
         co.electriccoin.zcash.ui.screen.chat.model.OpenChatTunnelOffer.Stage.NONE,
@@ -294,6 +305,8 @@ fun ChatDetailView(
     // Per-chat conversation mode (Vault / Tunnel / Open)
     conversationMode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode =
         co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT,
+    // ZC-2805: the display-only Tunnel-pending label (TunnelPendingAccept); never a mode value.
+    tunnelPendingAccept: Boolean = false,
     onPickConversationMode: () -> Unit = {},
     onPlaceCall: () -> Unit = {},
     onPlaceVideoCall: () -> Unit = {},
@@ -379,7 +392,11 @@ fun ChatDetailView(
                 chatRequestFromSavedContact = chatRequestFromSavedContact,
                 chatRequestTransactions = chatRequestTransactions,
                 onAcceptChatRequest = onAcceptChatRequest,
+                acceptInFlight = acceptInFlight,
+                acceptNotice = acceptNotice,
+                onAcknowledgeAcceptNotice = onAcknowledgeAcceptNotice,
                 acceptWaitsForFunds = acceptWaitsForFunds,
+                acceptAnswerMayHaveGone = acceptAnswerMayHaveGone,
                 openChatTunnelOffer = openChatTunnelOffer,
                 onAcceptTunnelOffer = onAcceptTunnelOffer,
                 onKeepChatOpen = onKeepChatOpen,
@@ -420,6 +437,7 @@ fun ChatDetailView(
                 onSendRecording = onSendRecording,
                 onCancelRecording = onCancelRecording,
                 conversationMode = conversationMode,
+                tunnelPendingAccept = tunnelPendingAccept,
                 onPickConversationMode = onPickConversationMode,
                 onPlaceCall = onPlaceCall,
                 onPlaceVideoCall = onPlaceVideoCall,
@@ -499,8 +517,18 @@ private fun ChatDetailContent(
     // Round 10b R10B-1 (F-R9C-5): what Accept can pay, counted as the Allow question counts it (ChatViewModel.chatRequestAcceptTransactions).
     chatRequestTransactions: Int = 1,
     onAcceptChatRequest: () -> Unit = {},
+    // ZC-2803: that Accept's answer is being sent (ChatViewModel.acceptsInFlight): the button is disabled.
+    acceptInFlight: Boolean = false,
+    // ZC-2823: the request banner's Accept line, localized (ChatViewModel.acceptNotices): why the last Accept sent nothing, or
+    // that its answer is being sent; null: none.
+    acceptNotice: String? = null,
+    // ZC-2832: the request banner's tap on that line acknowledges it (ChatViewModel.acknowledgeAcceptNotice); pays nothing.
+    onAcknowledgeAcceptNotice: () -> Unit = {},
     // ZC-1363: that Accept was tapped and waits for the funds (ChatViewModel.acceptWaitingForFunds).
     acceptWaitsForFunds: Boolean = false,
+    // ZC-2836: that Accept's answer may have been sent, or could not be finished (ChatViewModel.acceptAnswerMayHaveGone): the
+    // banner never says "Nothing has been paid" then.
+    acceptAnswerMayHaveGone: Boolean = false,
     // ZC-1017: a paid key exchange held in this Open chat, offered as a Tunnel chat (Accept and pay / Keep Open).
     openChatTunnelOffer: co.electriccoin.zcash.ui.screen.chat.model.OpenChatTunnelOffer.Stage =
         co.electriccoin.zcash.ui.screen.chat.model.OpenChatTunnelOffer.Stage.NONE,
@@ -553,6 +581,8 @@ private fun ChatDetailContent(
     onCancelRecording: () -> Unit = {},
     conversationMode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode =
         co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT,
+    // ZC-2805: the display-only Tunnel-pending label (TunnelPendingAccept); never a mode value.
+    tunnelPendingAccept: Boolean = false,
     onPickConversationMode: () -> Unit = {},
     onPlaceCall: () -> Unit = {},
     onPlaceVideoCall: () -> Unit = {},
@@ -601,6 +631,13 @@ private fun ChatDetailContent(
 ) {
     // Theme-aware colors
     val colors = chatColors()
+
+    // ZC-1885 (owner W-146): the ZChat Team or old Team chat shows no Call buttons and no "calls locked" banner. The view
+    // model sets isTeamChat with the receive gate's alias-aware rule; the plain address match (one SHA-256, remembered)
+    // covers a conversation that has not been through the view model yet.
+    val isTeamChat =
+        conversation.isTeamChat ||
+            remember(conversation.peerAddress) { ZchatTeamConstants.isTeamAddress(conversation.peerAddress) }
 
     // Live NOSTR outbound readiness. A TUNNEL send only goes free over NOSTR when the publisher is
     // registered (isOutboundReady); during the cold-launch window the peer pubkey may already be known
@@ -778,6 +815,7 @@ private fun ChatDetailContent(
         }
     }
     val displayMessages = remember(filteredMessages) { filteredMessages.asReversed() }
+    val displayKeys = remember(displayMessages) { RowIds.lazyKeys(displayMessages, setOf("empty_state", "welcome_zec")) }
     // Pre-compute message lookup map for O(1) reply-to resolution instead of O(n) linear search
     val messageById = remember(normalizedMessages) { normalizedMessages.associateBy { it.id } }
 
@@ -923,21 +961,16 @@ private fun ChatDetailContent(
                                     // "encrypted"). The old static "shielded" confused users — now it reflects
                                     // how THIS chat is actually delivered: shielded = on-chain, tunnel/open = NOSTR.
                                     // ES-A (W-11): a resource; Spanish names the mode as the mode picker does.
-                                    val modeLabel = when (conversationMode) {
-                                        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT ->
-                                            stringResource(R.string.chat_header_mode_shielded)
-                                        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL ->
-                                            stringResource(R.string.chat_header_mode_tunnel)
-                                        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN ->
-                                            stringResource(R.string.chat_header_mode_open)
-                                    }
+                                    // ZC-2805: a held Tunnel first contact reads "Tunnel…" (display only, modeChipLabelRes).
+                                    val modeLabel = stringResource(modeChipLabelRes(conversationMode, tunnelPendingAccept))
                                     // ZC-1479 (owner, W-122 answer 3): the mode chip, an icon per mode and the Extra
                                     // Security badge (violet on, amber setting up); a tap explains the mode. REVISION 3
                                     // (ZC-1486): one readable label, "Mode: Open|Tunnel|Shielded".
                                     val chipExtraSecurity =
                                         runCatching { QuantumShieldStatus.valueOf(quantumShieldStatus) }
                                             .getOrDefault(QuantumShieldStatus.NONE)
-                                    val modeChipDescription = stringResource(modeChipContentDescription(conversationMode))
+                                    val modeChipDescription =
+                                        stringResource(modeChipContentDescription(conversationMode, tunnelPendingAccept))
                                     Row(
                                         modifier =
                                             Modifier
@@ -950,7 +983,7 @@ private fun ChatDetailContent(
                                         // QA2 Q2-28: the chip takes the lock's colour, so a pending lock never sits beside a green chip.
                                         val chipTint = if (lockState == E2ELockState.PENDING) colors.warning else colors.success
                                         Icon(
-                                            imageVector = modeChipIcon(conversationMode),
+                                            imageVector = modeChipIcon(conversationMode, tunnelPendingAccept),
                                             contentDescription = null,
                                             tint = chipTint,
                                             modifier = Modifier.size(12.dp),
@@ -1066,7 +1099,7 @@ private fun ChatDetailContent(
                         if (ChatCallAffordance.buttonsShown(
                                 mode = conversationMode,
                                 hasNostrCallChannel = conversation.hasNostrCallChannel,
-                                isTeamChat = ZchatTeamConstants.isTeamAddress(conversation.peerAddress),
+                                isTeamChat = isTeamChat,
                             )
                         ) {
                             val callsReady = conversation.hasNostrCallChannel
@@ -1423,7 +1456,7 @@ private fun ChatDetailContent(
                         callsSupported =
                             ChatCallAffordance.bannerCallsSupported(
                                 mode = conversationMode,
-                                isTeamChat = ZchatTeamConstants.isTeamAddress(conversation.peerAddress),
+                                isTeamChat = isTeamChat,
                             ),
                         hasNostrCallChannel = conversation.hasNostrCallChannel,
                         contactAnswered = conversation.isE2EReady,
@@ -1529,13 +1562,33 @@ private fun ChatDetailContent(
                         stringResource(
                             if (knownChat) R.string.chat_request_banner_short_known else R.string.chat_request_banner_short
                         ),
+                    // ZC-2836: while the Accept's answer may have been sent (or could not be finished) it never says
+                    // "Nothing has been paid"; only a settle ends that line. ZC-2849: Accept stays enabled then, so the
+                    // count and price of what it sends stay on screen (quote first), as a sentence of their own.
                     fullText =
-                        pluralStringResource(
-                            if (knownChat) R.plurals.chat_request_banner_count_known else R.plurals.chat_request_banner_count,
-                            chatRequestTransactions,
-                            chatRequestTransactions,
-                            PaidActionCopy.zec(handshakeSpendQuote(chatRequestTransactions), rememberDesiredFormatLocale()),
-                        ),
+                        if (acceptAnswerMayHaveGone) {
+                            val price = PaidActionCopy.zec(handshakeSpendQuote(chatRequestTransactions), rememberDesiredFormatLocale())
+                            stringResource(
+                                if (knownChat) {
+                                    R.string.chat_request_banner_answer_may_have_gone_known
+                                } else {
+                                    R.string.chat_request_banner_answer_may_have_gone
+                                }
+                            ) + " " +
+                                pluralStringResource(
+                                    R.plurals.chat_request_banner_accept_again_price,
+                                    chatRequestTransactions,
+                                    chatRequestTransactions,
+                                    price,
+                                )
+                        } else {
+                            pluralStringResource(
+                                if (knownChat) R.plurals.chat_request_banner_count_known else R.plurals.chat_request_banner_count,
+                                chatRequestTransactions,
+                                chatRequestTransactions,
+                                PaidActionCopy.zec(handshakeSpendQuote(chatRequestTransactions), rememberDesiredFormatLocale()),
+                            )
+                        },
                     // ZC-1363: an Accept waiting for its funds stays as a line here, with the progress the funds-wait row shows.
                     notice =
                         privacyStatus.pendingFundsProgress?.takeIf { acceptWaitsForFunds }?.let { funds ->
@@ -1545,12 +1598,14 @@ private fun ChatDetailContent(
                                 funds.required,
                                 funds.etaMinutes,
                             )
-                        },
+                        } ?: acceptNotice, // ZC-2823: else the Accept line (any length; a toast is cut at two lines).
+                    // ZC-2832: collapsing the held-open line acknowledges it; a standing funds wait keeps its line.
+                    onNoticeAcknowledged = onAcknowledgeAcceptNotice,
                     actions = {
-                        TextButton(onClick = onAcceptChatRequest) {
+                        TextButton(onClick = onAcceptChatRequest, enabled = !acceptInFlight) {
                             Text(
                                 stringResource(R.string.chat_request_accept),
-                                color = chatColors().warning,
+                                color = if (acceptInFlight) chatColors().textSecondary else chatColors().warning,
                                 fontSize = 13.sp,
                             )
                         }
@@ -1909,7 +1964,8 @@ private fun ChatDetailContent(
                         }
                     }
                 }
-                items(displayMessages.size, key = { displayMessages[it].id }) { index ->
+                // ZC-2798: the last guard, one key per row (a repeated id never throws, no row is dropped).
+                items(displayMessages.size, key = { displayKeys[it] }) { index ->
                     val message = displayMessages[index]
                     // QA2 Q2-22: one Column fixes the order, so the day chip sits above its first message (a reverseLayout
                     // list stacks an item's separate children bottom-up, which drew the chip under the bubble).
@@ -1982,8 +2038,12 @@ private fun ChatDetailContent(
                             bubbleProgress = if (isOutgoingInFlight) uploadProgress else fileProgress,
                             // D9: gates the "unverified" chip on non-authenticated incoming bubbles.
                             isE2EReady = conversation.isE2EReady,
+                            // ZC-2805: the sender chip waits for a session that could have signed (our answer settled).
+                            senderSessionExists = conversation.senderChipSessionExists,
                             // Round 8 P3: a payment request offers Pay only when this chat has a real address to pay.
                             canPay = isValidAddress,
+                            // ZC-2824: a stopped row's reason line follows the chat's mode as it changes.
+                            conversationMode = conversationMode,
                         )
                     }
                 }
@@ -2544,10 +2604,19 @@ private fun ChatDetailContent(
         val dialogClaimAlert = runCatching { QsAlert.valueOf(quantumShieldAlert) }.getOrDefault(QsAlert.NONE)
         AlertDialog(
             onDismissRequest = { showModeDialog = false },
-            title = { Text(conversationMode.label(), color = chatColors().textPrimary) },
+            title = {
+                Text(
+                    if (tunnelPendingAccept) stringResource(R.string.chat_header_mode_tunnel_pending) else conversationMode.label(),
+                    color = chatColors().textPrimary,
+                )
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(stringResource(modeBlurbRes(conversationMode)), color = chatColors().textSecondary, fontSize = 13.sp)
+                    Text(
+                        stringResource(modeChipDialogTextRes(conversationMode, tunnelPendingAccept)),
+                        color = chatColors().textSecondary,
+                        fontSize = 13.sp,
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         stringResource(R.string.chat_extra_security_banner, stringResource(dialogExtraSecurity.labelRes())),
@@ -2949,8 +3018,14 @@ private fun MessageBubble(
     // D9 "mark, don't reroute": true once this conversation's E2E session is established. Gates the
     // "unverified" chip — in a not-yet-established chat plaintext is expected, so no marker there.
     isE2EReady: Boolean = false,
+    // ZC-2805: true once a session exists that could have signed (Conversation.senderChipSessionExists); the sender chip
+    // waits for it, the payment-request chip does not.
+    senderSessionExists: Boolean = false,
     // Round 8 P3 (PHONE_TRIAGE F1): the chat's key is a real address; false hides a payment request's Pay button.
     canPay: Boolean,
+    // ZC-2824: the chat's mode now; a stopped row's reason follows it (ChatSendCopy.failureReasonFor).
+    conversationMode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode =
+        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT,
     modifier: Modifier = Modifier
 ) {
     // Theme-aware colors
@@ -3063,6 +3138,7 @@ private fun MessageBubble(
                                 isE2EReady = isE2EReady,
                                 preSession = message.preSession,
                                 isPaymentRequest = message.paymentRequest != null,
+                                senderSessionExists = senderSessionExists,
                             )
                         if (unverifiedChip != null) {
                             Row(
@@ -3722,6 +3798,10 @@ private fun MessageBubble(
                     text =
                         if (funds != null) {
                             stringResource(R.string.chat_pending_funds_confirming, funds.confirmations, funds.required, funds.etaMinutes)
+                        } else if (message.waitsForFunds) {
+                            // ZC-2959: nothing of it was sent or paid yet (its key may wait for the wallet's history):
+                            // never "Sending on the Zcash network".
+                            stringResource(R.string.chat_pending_waits_to_send)
                         } else {
                             stringResource(estimate.rowLabelRes(message.id, message.txId?.toString(), elapsedSeconds), minutes)
                         },
@@ -3766,7 +3846,7 @@ private fun MessageBubble(
 
         // R2-7 (c): say why the send failed, above Retry (the reason the user was shown when it failed).
         co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
-            .failureReasonFor(message)
+            .failureReasonFor(message, conversationMode)
             ?.let { reason ->
                 Text(
                     text = localizedSendNotice(reason),
@@ -5660,22 +5740,65 @@ private fun UnknownSenderBanner(
 private val EXTRA_SECURITY_ON_COLOR = Color(0xFF7C4DFF)
 private val EXTRA_SECURITY_PENDING_COLOR = Color(0xFFFFB800)
 
-/** ZC-1479: the header mode chip's icon. Never an open lock: every mode is encrypted (ZC-1471). */
-private fun modeChipIcon(mode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode): ImageVector =
-    when (mode) {
-        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT -> Icons.Default.Shield
-        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL -> Icons.Default.SyncAlt
-        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN -> Icons.Default.Public
+/**
+ * ZC-1479: the header mode chip's icon. Never an open lock: every mode is encrypted (ZC-1471). ZC-2805: Tunnel's icon for a
+ * held Tunnel first contact (display only).
+ */
+private fun modeChipIcon(
+    mode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode,
+    tunnelPendingAccept: Boolean,
+): ImageVector =
+    if (tunnelPendingAccept) {
+        Icons.Default.SyncAlt
+    } else {
+        when (mode) {
+            co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT -> Icons.Default.Shield
+            co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL -> Icons.Default.SyncAlt
+            co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN -> Icons.Default.Public
+        }
     }
 
-/** ZC-1479, REVISION 3 (ZC-1486): the chip's readable label, "Mode: Shielded", "Mode: Tunnel" or "Mode: Open". */
+/** ZC-1486, ZC-2805: the chip's word (one line, 11 sp): the stored mode's, or "Tunnel…" while Accept leads to Tunnel. */
 @androidx.annotation.StringRes
-internal fun modeChipContentDescription(mode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode): Int =
-    when (mode) {
-        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT -> R.string.chat_a11y_mode_shielded
-        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL -> R.string.chat_a11y_mode_tunnel
-        co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN -> R.string.chat_a11y_mode_open
+internal fun modeChipLabelRes(
+    mode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode,
+    tunnelPendingAccept: Boolean,
+): Int =
+    when {
+        tunnelPendingAccept -> R.string.chat_header_mode_tunnel_pending
+        else ->
+            when (mode) {
+                co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT -> R.string.chat_header_mode_shielded
+                co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL -> R.string.chat_header_mode_tunnel
+                co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN -> R.string.chat_header_mode_open
+            }
     }
+
+/**
+ * ZC-1479, REVISION 3 (ZC-1486): the chip's readable label, "Mode: Shielded", "Mode: Tunnel" or "Mode: Open". ZC-2805: the
+ * Tunnel-pending sentence for a held Tunnel first contact.
+ */
+@androidx.annotation.StringRes
+internal fun modeChipContentDescription(
+    mode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode,
+    tunnelPendingAccept: Boolean,
+): Int =
+    if (tunnelPendingAccept) {
+        R.string.chat_a11y_mode_tunnel_pending
+    } else {
+        when (mode) {
+            co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.VAULT -> R.string.chat_a11y_mode_shielded
+            co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.TUNNEL -> R.string.chat_a11y_mode_tunnel
+            co.electriccoin.zcash.ui.screen.chat.model.ConversationMode.OPEN -> R.string.chat_a11y_mode_open
+        }
+    }
+
+/** ZC-1479, ZC-2805: the chip dialog's text: the mode's own line, or the Tunnel-pending sentence. */
+@androidx.annotation.StringRes
+internal fun modeChipDialogTextRes(
+    mode: co.electriccoin.zcash.ui.screen.chat.model.ConversationMode,
+    tunnelPendingAccept: Boolean,
+): Int = if (tunnelPendingAccept) R.string.chat_mode_dialog_tunnel_pending else modeBlurbRes(mode)
 
 /**
  * Privacy Status Bar — slim inline indicator for shielded status.
@@ -5985,7 +6108,7 @@ private fun decodeSampledBitmap(path: String, reqPx: Int): android.graphics.Bitm
         .BitmapSampling.calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqPx)
         ?: return null
     val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-    return android.graphics.BitmapFactory.decodeFile(path, decodeOpts)
+    return decodeFileUpright(path, decodeOpts) // ZC-2729: applies the Exif Orientation
 }
 
 /** R10A-2 (F-R9P-4): the line over a file's transfer bar, in the phone's language. */
@@ -6088,6 +6211,20 @@ private fun localizedSendNotice(notice: String): String {
                 R.string.chat_send_insufficient_balance_have_need,
                 zecDisplay(have, locale),
                 zecDisplay(need, locale),
+            )
+        }
+    // ZC-4069 (GPT r2 item 3): a refused chat-setup step, naming the contact.
+    co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
+        .saplingStepRefusedParts(notice)
+        ?.let { (name, change, group) ->
+            return androidx.compose.ui.res.stringResource(
+                when {
+                    group && change -> R.string.chat_send_sapling_group_step_refused_change
+                    group -> R.string.chat_send_sapling_group_step_refused
+                    change -> R.string.chat_send_sapling_step_refused_change
+                    else -> R.string.chat_send_sapling_step_refused
+                },
+                name,
             )
         }
     val res =

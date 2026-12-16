@@ -3,6 +3,7 @@ package co.electriccoin.zcash.ui.screen.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.electriccoin.zcash.ui.NavigationRouter
 import co.electriccoin.zcash.ui.R
+import co.electriccoin.zcash.ui.call.TeamCallBlock
 import co.electriccoin.zcash.ui.common.model.ChatSweepPrompt
 import co.electriccoin.zcash.ui.common.model.NetworkUpgradeGuard
 import co.electriccoin.zcash.ui.common.model.ShortfallReason
@@ -58,9 +62,11 @@ import co.electriccoin.zcash.ui.screen.chat.model.ChatDetailState
 import co.electriccoin.zcash.ui.screen.chat.model.ChatFreeInstead
 import co.electriccoin.zcash.ui.screen.chat.model.Contact
 import co.electriccoin.zcash.ui.screen.chat.model.ContactBook
+import co.electriccoin.zcash.ui.screen.chat.model.PaidActionCopy
 import co.electriccoin.zcash.ui.screen.chat.model.PendingImageSend
 import co.electriccoin.zcash.ui.screen.chat.model.UpgradeReminders
 import co.electriccoin.zcash.ui.screen.chat.model.WelcomeZec
+import co.electriccoin.zcash.ui.screen.chat.model.handshakeSpendQuote
 import co.electriccoin.zcash.ui.screen.chat.model.zecDisplay
 import co.electriccoin.zcash.ui.screen.chat.util.DestroyManager
 import co.electriccoin.zcash.ui.screen.chat.util.DestroyRecordSeal
@@ -140,11 +146,16 @@ fun AndroidChatList() {
     // R2-2 (b): a paid tap on this screen (status broadcast, leaving a group) asks first.
     val listSendState by viewModel.sendMessageState.collectAsStateWithLifecycle()
     (listSendState as? co.electriccoin.zcash.ui.screen.chat.model.SendMessageState.NeedsPaidActionConfirmation)?.let { ask ->
-        co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
-            confirmation = ask.confirmation,
-            onConfirm = { viewModel.confirmPaidAction() },
-            onDismiss = { viewModel.dismissPaidAction() },
-        )
+        // ZC-2579 round 2: a question that replaced another is a new dialog (no button or pressed state carried over).
+        key(ask.questionId) {
+            co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
+                confirmation = ask.confirmation,
+                questionId = ask.questionId,
+                // ZC-2579: the Pay names the question this dialog shows; a question that replaced it is not paid.
+                onConfirm = { viewModel.confirmPaidAction(ask.questionId) },
+                onDismiss = { viewModel.dismissPaidAction() },
+            )
+        }
     }
     // R6-4: this screen's ChatViewModel reads the history, so it is the one that joins a group from an invite
     // and holds the paid "I joined" reply until the user agrees to pay for automatic transactions. The question
@@ -154,7 +165,7 @@ fun AndroidChatList() {
         ?.let { ask ->
             HandshakeSpendConsentDialog(
                 ask = ask,
-                onAllow = { viewModel.grantHandshakeSpendConsent() },
+                onAllow = { viewModel.grantHandshakeSpendConsent(ask.questionId) },
                 onNotNow = { viewModel.dismissOrchardShieldingWarning() },
             )
         }
@@ -742,18 +753,22 @@ fun AndroidZchatCompose() {
     val viewModel = koinViewModel<ZchatComposeVM>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val showCostDisclaimer by viewModel.showCostDisclaimer.collectAsStateWithLifecycle()
-    val priceQuestion by viewModel.paidActionConfirmation.collectAsStateWithLifecycle()
+    val priceQuestion by viewModel.priceQuestion.collectAsStateWithLifecycle()
 
     ZchatComposeView(state = state)
 
     // ZC-601: the exact price of the first message, asked before anything is built, stored or paid. Cancel, Back and a
     // tap outside all dismiss it and leave the form as it was.
-    priceQuestion?.let {
-        co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
-            confirmation = it,
-            onConfirm = { viewModel.confirmPaidAction() },
-            onDismiss = { viewModel.dismissPaidAction() },
-        )
+    // ZC-2611: the Pay names the question this dialog shows; a question its re-ask replaced is not paid.
+    priceQuestion?.let { question ->
+        key(question.questionId) {
+            co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
+                confirmation = question.confirmation,
+                questionId = question.questionId,
+                onConfirm = { viewModel.confirmPaidAction(question.questionId) },
+                onDismiss = { viewModel.dismissPaidAction() },
+            )
+        }
     }
 
     // Message Cost Disclaimer Dialog (one-time)
@@ -807,8 +822,15 @@ private suspend fun startCall(
     prefs: ZchatPreferences,
     peerAddress: String,
     mode: co.electriccoin.zcash.ui.call.CallMode,
-    onNeedKeyExchange: () -> Unit,
+    // ZC-2350: false when the tap asked the key exchange's price instead (nothing is being exchanged now).
+    onNeedKeyExchange: () -> Boolean,
 ) {
+    // ZC-1885 (owner W-146): calls with the ZChat Team are off. The chat shows no Call buttons; a tap that still reaches
+    // here (an older screen state) places nothing and kicks no key exchange. Same rule as the receive gate.
+    if (TeamCallBlock.isTeamPeer(peerAddress, prefs)) {
+        Log.w("ZCHAT_CALL", "startCall refused: calls with the ZChat Team are off")
+        return
+    }
     val peerPub = prefs.getPeerNostrPubkey(peerAddress)
     // The foreground service registers the VoiceCallManager asynchronously (startNostrInbox), so the
     // call button can be tapped during the transient window before it's ready. Wait briefly for
@@ -825,13 +847,14 @@ private suspend fun startCall(
         peerPub == null -> {
             // Don't dead-end the user. Publish our NOSTR key (shielded ZBOOT) so the peer learns
             // it; once they're also on Tunnel/Open, calls connect with no manual npub paste.
-            onNeedKeyExchange()
-            Toast
-                .makeText(
-                    context,
-                    "Exchanging secure call keys with your peer. Once they open this chat in Tunnel/Open mode, calls will connect — try again shortly.",
-                    Toast.LENGTH_LONG,
-                ).show()
+            if (onNeedKeyExchange()) {
+                Toast
+                    .makeText(
+                        context,
+                        "Exchanging secure call keys with your peer. Once they open this chat in Tunnel/Open mode, calls will connect — try again shortly.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+            }
         }
         else -> mgr.placeCall(peerPub, mode)
     }
@@ -848,6 +871,10 @@ fun AndroidChatDetail(peerAddress: String) {
         .collectAsStateWithLifecycle(initialValue = viewModel.chatListState.value)
     val currentUserAddress by viewModel.currentUserAddress.collectAsStateWithLifecycle()
     val sendMessageState by viewModel.sendMessageState.collectAsStateWithLifecycle()
+    // ZC-2803: the contacts whose Accept answer is being sent (process-wide claim); Accept is disabled for them.
+    val acceptsInFlight by viewModel.acceptsInFlight.collectAsStateWithLifecycle()
+    // ZC-2823: the request banner's Accept line per contact (why the last Accept sent nothing, or "being sent").
+    val acceptNotices by viewModel.acceptNotices.collectAsStateWithLifecycle()
     // R3-2 (2): the typed text of a first message whose cost prompt was cancelled, handed back to the input.
     val restoredTypedText by viewModel.restoredTypedText.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
@@ -891,6 +918,13 @@ fun AndroidChatDetail(peerAddress: String) {
     var currentMode by remember(peerAddress) {
         mutableStateOf(zchatPreferences.getConversationMode(peerAddress))
     }
+    // ZC-2805: the display-only Tunnel-pending label, its own Boolean; every mode reader keeps the stored mode above.
+    var tunnelPendingAccept by remember(peerAddress) {
+        mutableStateOf(
+            co.electriccoin.zcash.ui.screen.chat.model.TunnelPendingAccept
+                .showsTunnelPendingAccept(zchatPreferences, peerAddress),
+        )
+    }
     var showModePicker by remember { mutableStateOf(false) }
     // Bridge 3: Hide on the Shielded-chat reminder is kept per chat (the chip then shows); "Chat free instead"
     // shows the no-key text when no chat key is stored for this contact.
@@ -904,6 +938,9 @@ fun AndroidChatDetail(peerAddress: String) {
     val handshakeTick by zchatPreferences.e2eHandshakeTicks.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(peerAddress, handshakeTick) {
         currentMode = zchatPreferences.getConversationMode(peerAddress)
+        tunnelPendingAccept =
+            co.electriccoin.zcash.ui.screen.chat.model.TunnelPendingAccept
+                .showsTunnelPendingAccept(zchatPreferences, peerAddress)
     }
 
     // Tunnel/Open bootstrap on chat-open. A conversation STARTED fresh in Tunnel/Open mode via New
@@ -1019,6 +1056,8 @@ fun AndroidChatDetail(peerAddress: String) {
     // Camera capture URI is generated in the onTakePhoto handler below, but the result
     // callback needs it. Hoist into a remembered holder so result + launch see the same URI.
     val pendingCameraUri = remember { mutableStateOf<android.net.Uri?>(null) }
+    // ZC-2801: the capture file behind that URI; a cancelled capture deletes it, a taken photo carries it to the preview.
+    val pendingCameraFile = remember { mutableStateOf<java.io.File?>(null) }
     val cameraLauncher =
         androidx.activity.compose.rememberLauncherForActivityResult(
             contract =
@@ -1026,11 +1065,14 @@ fun AndroidChatDetail(peerAddress: String) {
                     .TakePicture()
         ) { success: Boolean ->
             val uri = pendingCameraUri.value
+            val captureFile = pendingCameraFile.value
             pendingCameraUri.value = null
+            pendingCameraFile.value = null
+            val kept = captureFile?.let { CameraCaptureFiles.afterCapture(success && uri != null, it) }
             if (success && uri != null) {
-                // B-5: the photo waits for the preview's Send.
+                // B-5: the photo waits for the preview's Send; its Send, Cancel or leaving the chat delete the file.
                 pendingImageSends =
-                    pendingImageSends + PendingImageSend(uri, viewOnce = false)
+                    pendingImageSends + PendingImageSend(uri, viewOnce = false, shareInboxFile = kept)
             }
         }
 
@@ -1224,6 +1266,13 @@ fun AndroidChatDetail(peerAddress: String) {
             }
         }
 
+    // ZC-2642, ZC-2650 round 2: a one-shot storage notice raised while another send is Sending (its state stays).
+    androidx.compose.runtime.LaunchedEffect(viewModel) {
+        viewModel.storageNotices.collect { notice ->
+            Toast.makeText(context, localizedSendNotice(context, notice), Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Handle send message state changes
     androidx.compose.runtime.LaunchedEffect(sendMessageState) {
         when (sendMessageState) {
@@ -1376,8 +1425,16 @@ fun AndroidChatDetail(peerAddress: String) {
         chatRequestFromSavedContact = viewModel.isSavedContact(peerAddress),
         chatRequestTransactions = viewModel.chatRequestAcceptTransactions(peerAddress),
         onAcceptChatRequest = { viewModel.acceptInboundKexRequest(peerAddress) },
+        // ZC-2803: disabled while this contact's answer is in flight; enabled again by any release of the claim.
+        acceptInFlight = peerAddress in acceptsInFlight,
+        // ZC-2823: localized as every send notice (English on no phone).
+        acceptNotice = acceptNotices[peerAddress]?.let { localizedSendNotice(context, it) },
+        // ZC-2832: the banner's tap on that line clears the kept reason; it pays and arms nothing.
+        onAcknowledgeAcceptNotice = { viewModel.acknowledgeAcceptNotice(peerAddress) },
         // ZC-1363: the Accept waits for the funds; read at each composition, as the toast that said so is gone at once.
         acceptWaitsForFunds = viewModel.acceptWaitingForFunds(peerAddress) != null,
+        // ZC-2836: the answer may have been sent or could not be finished: the banner never says "Nothing has been paid".
+        acceptAnswerMayHaveGone = viewModel.acceptAnswerMayHaveGone(peerAddress),
         // ZC-1017: the Tunnel offer of a paid key exchange held in an Open chat.
         openChatTunnelOffer = viewModel.openChatTunnelOffer(peerAddress),
         onAcceptTunnelOffer = { viewModel.acceptOpenChatTunnelOffer(peerAddress) },
@@ -1448,11 +1505,7 @@ fun AndroidChatDetail(peerAddress: String) {
         },
         onTakePhoto = {
             if (viewModel.refuseAttachmentIfBlocked(peerAddress)) return@ChatDetailView
-            val captureFile =
-                java.io.File(
-                    context.cacheDir,
-                    "camera_${System.currentTimeMillis()}.jpg"
-                )
+            val captureFile = CameraCaptureFiles.newCaptureFile(context.cacheDir, System.currentTimeMillis())
             val uri =
                 androidx.core.content.FileProvider.getUriForFile(
                     context,
@@ -1460,10 +1513,13 @@ fun AndroidChatDetail(peerAddress: String) {
                     captureFile
                 )
             pendingCameraUri.value = uri
+            pendingCameraFile.value = captureFile
             try {
                 cameraLauncher.launch(uri)
             } catch (e: Exception) {
                 pendingCameraUri.value = null
+                pendingCameraFile.value = null
+                CameraCaptureFiles.afterCapture(false, captureFile)
                 Toast.makeText(context, e.toZchatUserMessage(context.getString(R.string.chat_camera_unavailable)), Toast.LENGTH_LONG).show()
             }
         },
@@ -1486,6 +1542,7 @@ fun AndroidChatDetail(peerAddress: String) {
         },
         onMarkFileViewed = { fileHash -> viewModel.markFileViewed(fileHash, context) },
         conversationMode = currentMode,
+        tunnelPendingAccept = tunnelPendingAccept,
         onPickConversationMode = { showModePicker = true },
         onPlaceCall = { initiateCall(false) },
         onPlaceVideoCall = { initiateCall(true) },
@@ -1997,18 +2054,23 @@ fun AndroidChatDetail(peerAddress: String) {
         ?.let { ask ->
             HandshakeSpendConsentDialog(
                 ask = ask,
-                onAllow = { viewModel.grantHandshakeSpendConsent() },
+                onAllow = { viewModel.grantHandshakeSpendConsent(ask.questionId) },
                 onNotNow = { viewModel.dismissOrchardShieldingWarning() },
             )
         }
 
     // R2-2 (b): a paid tap (Shielded timer / mode / reaction, re-KEX, first message) asks first.
     (sendMessageState as? co.electriccoin.zcash.ui.screen.chat.model.SendMessageState.NeedsPaidActionConfirmation)?.let { ask ->
-        co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
-            confirmation = ask.confirmation,
-            onConfirm = { viewModel.confirmPaidAction() },
-            onDismiss = { viewModel.dismissPaidAction() },
-        )
+        // ZC-2579 round 2: a question that replaced another is a new dialog (no button or pressed state carried over).
+        key(ask.questionId) {
+            co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
+                confirmation = ask.confirmation,
+                questionId = ask.questionId,
+                // ZC-2579: the Pay names the question this dialog shows; a question that replaced it is not paid.
+                onConfirm = { viewModel.confirmPaidAction(ask.questionId) },
+                onDismiss = { viewModel.dismissPaidAction() },
+            )
+        }
     }
 
     // SR-C2: a photo, file or voice note was refused before anything was prepared, uploaded or paid: this chat has no
@@ -2233,11 +2295,33 @@ fun AndroidChatDetail(peerAddress: String) {
                     )
                 }
             },
+            // ZC-2984 (W-276): transparent funds get a Shield action. It opens the Spendable sheet, which shows the fee and
+            // what reaches the shielded balance; the shield itself happens only when the user taps Shield there.
             confirmButton = {
-                TextButton(
-                    onClick = { viewModel.dismissOrchardShieldingWarning() }
-                ) {
-                    Text(stringResource(co.electriccoin.zcash.ui.design.R.string.general_ok))
+                if (shieldingState.transparentBalance.value > 0) {
+                    TextButton(
+                        onClick = {
+                            viewModel.dismissOrchardShieldingWarning()
+                            navigationRouter.forward(co.electriccoin.zcash.ui.screen.balances.spendable.SpendableBalanceArgs)
+                        }
+                    ) {
+                        Text(stringResource(R.string.balance_action_shield))
+                    }
+                } else {
+                    TextButton(
+                        onClick = { viewModel.dismissOrchardShieldingWarning() }
+                    ) {
+                        Text(stringResource(co.electriccoin.zcash.ui.design.R.string.general_ok))
+                    }
+                }
+            },
+            dismissButton = {
+                if (shieldingState.transparentBalance.value > 0) {
+                    TextButton(
+                        onClick = { viewModel.dismissOrchardShieldingWarning() }
+                    ) {
+                        Text(stringResource(co.electriccoin.zcash.ui.design.R.string.general_dismiss))
+                    }
                 }
             }
         )
@@ -2319,19 +2403,37 @@ fun AndroidChatDetail(peerAddress: String) {
     // exchange is charged; this is consistent with Tunnel/Open billing. (#188: the inbox now hot-swaps,
     // so no restart is required afterward.)
     if (showRotationConfirm) {
+        // ZC-2861 (owner W-261.3): the count of on-chain re-syncs this rotation may pay and their least price, read once
+        // when the confirmation opens; the confirm passes exactly that quote on.
+        val rotationQuote = remember { viewModel.rotationConfirmTransactions() }
+        val rotationLocale = rememberDesiredFormatLocale()
         AlertDialog(
             onDismissRequest = { showRotationConfirm = false },
             confirmButton = {
                 TextButton(onClick = {
                     showRotationConfirm = false
-                    viewModel.rotateNostrIdentity()
+                    viewModel.rotateNostrIdentity(rotationQuote)
                     showRotationRestartNote = true
                 }) { Text("Rotate key") }
             },
             dismissButton = { TextButton(onClick = { showRotationConfirm = false }) { Text("Cancel") } },
             title = { Text("Rotate your NOSTR key?") },
             text = {
-                Text(co.electriccoin.zcash.ui.screen.chat.view.ROTATION_CONFIRM_BODY)
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(co.electriccoin.zcash.ui.screen.chat.view.ROTATION_CONFIRM_BODY)
+                    if (rotationQuote > 0) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            pluralStringResource(
+                                R.plurals.chat_rotation_confirm_cost,
+                                rotationQuote,
+                                rotationQuote,
+                                PaidActionCopy.zec(handshakeSpendQuote(rotationQuote), rotationLocale),
+                            ),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             },
         )
     }
@@ -2555,7 +2657,7 @@ private fun GroupInviteJoinQuestions(chatViewModel: ChatViewModel) {
         ?.let { ask ->
             HandshakeSpendConsentDialog(
                 ask = ask,
-                onAllow = { chatViewModel.grantHandshakeSpendConsent() },
+                onAllow = { chatViewModel.grantHandshakeSpendConsent(ask.questionId) },
                 onNotNow = { chatViewModel.dismissOrchardShieldingWarning() },
             )
         }
@@ -2597,7 +2699,12 @@ private fun KeystoneAutomaticSetupNotice(
                 co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy.STORAGE_PAUSED_PAID_STEP,
             ) + extraNotices
         val message = (state as? co.electriccoin.zcash.ui.screen.chat.model.SendMessageState.Error)?.message
-        if (message != null && message in notices) {
+        // ZC-4069 (Fable F2): and a Sapling-deposit refusal of an automatic step, naming its contact.
+        val listNotice =
+            message != null &&
+                co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
+                    .isListScreenNotice(message)
+        if (message != null && (message in notices || listNotice)) {
             Toast.makeText(context, localizedSendNotice(context, message), Toast.LENGTH_LONG).show()
             viewModel.resetSendState()
         }
@@ -2761,6 +2868,8 @@ fun AndroidGroupSettings(groupId: String) {
         adminCandidateChecked = adminCandidateChecked == groupId,
         adminKeyChanged = adminKeyState == co.electriccoin.zcash.ui.screen.chat.model.AdminKeyState.ORPHANED,
         adminOpenElsewhere = remember(groupId, adminKeyState) { viewModel.groupAdminOpenElsewhere(groupId) },
+        // ZC-691: a removed group whose re-invite waits for its admin's proof; read again with every reload.
+        reinviteWait = remember(groupId, groupSettingsState, adminTick) { viewModel.groupReinviteWait(groupId) },
         onOpenAdminChat = { address -> navigationRouter.forward(ChatDetail(address)) },
         onConfirmAdmin = {
             adminChatViewModel?.let {
@@ -2902,6 +3011,13 @@ private fun HandshakeSpendConsentDialog(
     onAllow: () -> Unit,
     onNotNow: () -> Unit,
 ) {
+    // ZC-2617 (money-path rule 2): each consent question that appears keeps Allow disabled for the guard window, so the
+    // second tap of a double-tap cannot grant automatic spends the user never read. Keyed on the question id.
+    var allowEnabled by remember(ask.questionId) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(ask.questionId) {
+        kotlinx.coroutines.delay(ChatViewModel.PAID_QUESTION_REPLACE_GUARD_MS)
+        allowEnabled = true
+    }
     AlertDialog(
         onDismissRequest = onNotNow,
         title = {
@@ -2958,7 +3074,7 @@ private fun HandshakeSpendConsentDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onAllow) {
+            TextButton(onClick = onAllow, enabled = allowEnabled) {
                 Text(stringResource(R.string.handshake_consent_allow), color = chatColors().primary)
             }
         },
@@ -2973,13 +3089,17 @@ private fun HandshakeSpendConsentDialog(
 /** R2-2 (b) — a paid group control (create, add, re-invite, remove, rotate, key sync, leave) asks first. */
 @Composable
 private fun GroupPaidActionDialog(viewModel: GroupViewModel) {
-    val ask by viewModel.paidActionConfirmation.collectAsStateWithLifecycle()
-    ask?.let {
-        co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
-            confirmation = it,
-            onConfirm = { viewModel.confirmPaidAction() },
-            onDismiss = { viewModel.dismissPaidAction() },
-        )
+    val ask by viewModel.paidQuestion.collectAsStateWithLifecycle()
+    ask?.let { question ->
+        // ZC-2600: the Pay names the question this dialog shows; a replaced question's dialog is a new composition.
+        key(question.questionId) {
+            co.electriccoin.zcash.ui.screen.chat.view.PaidActionConfirmDialog(
+                confirmation = question.confirmation,
+                questionId = question.questionId,
+                onConfirm = { viewModel.confirmPaidAction(question.questionId) },
+                onDismiss = { viewModel.dismissPaidAction() },
+            )
+        }
     }
 }
 
@@ -3016,6 +3136,31 @@ private fun localizedSendNotice(
                 // ZC-1417: what can be spent and what the message needs, in the phone's language and number format.
                 val locale = context.resources.configuration.locales[0]
                 context.getString(R.string.chat_send_insufficient_balance_have_need, zecDisplay(have, locale), zecDisplay(need, locale))
+            }
+        ?: co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
+            .acceptFundsGateFigures(text)
+            ?.let { (price, spendable, confirming) ->
+                // ZC-2802: Accept stopped at the funds gate: its price, what can be spent, confirming or add ZEC.
+                val locale = context.resources.configuration.locales[0]
+                context.getString(
+                    if (confirming) R.string.chat_send_accept_funds_confirming else R.string.chat_send_accept_funds_add,
+                    zecDisplay(price, locale),
+                    zecDisplay(spendable, locale),
+                )
+            }
+        ?: co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
+            .saplingStepRefusedParts(text)
+            ?.let { (name, change, group) ->
+                // ZC-4069 (GPT r2 item 3): a refused chat-setup step, naming the contact.
+                context.getString(
+                    when {
+                        group && change -> R.string.chat_send_sapling_group_step_refused_change
+                        group -> R.string.chat_send_sapling_group_step_refused
+                        change -> R.string.chat_send_sapling_step_refused_change
+                        else -> R.string.chat_send_sapling_step_refused
+                    },
+                    name,
+                )
             }
         ?: co.electriccoin.zcash.ui.screen.chat.model.ChatSendCopy
             .localizedResource(text)

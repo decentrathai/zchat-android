@@ -13,8 +13,9 @@ import kotlin.test.assertTrue
  *
  * - call_remote_camera_off: CallOverlay shows it when the call is connected and no remote video frame has arrived,
  *   which is also true before the first frame; it must not name a cause ("camera is off").
- * - chat_menu_reconnect_subtitle: Reconnect pays the owed handshake at once only under the standing consent
- *   (ZC-1729); otherwise it asks. "as you allowed" / "como autorizaste" promised a permission that may not exist.
+ * - chat_menu_reconnect_subtitle: "as you allowed" / "como autorizaste" promised a permission that may not exist.
+ *   ZC-2933 (W-262): a tap that would pay on-chain always asks with the price first, even under the standing consent,
+ *   so the line says ZChat shows the price and asks first, and never "paid without another question".
  * - send_confirmation_success_subtitle_transparent: shown at the broadcast (SubmitResult.Success), before any
  *   confirmation; it must say so, like send_confirmation_success_subtitle does. The "Sent!" title and the
  *   "on its way" sending line stay (ZC-1734, Q2-10).
@@ -50,18 +51,21 @@ class Qa2T1TextsSayWhatTheyMeanTest {
     }
 
     @Test
-    fun `Reconnect says a paid handshake goes without a question only after the standing permission`() {
+    fun `Reconnect says ZChat shows the price and asks first, even under the standing permission`() {
         both(
             "chat_menu_reconnect_subtitle",
             "Free if the relays can reach your contact. Otherwise an on-chain handshake transaction of at least " +
-                "0.00017 ZEC. If you have allowed handshake transactions, it is paid without another question; " +
-                "otherwise nothing is paid until you agree. Your contact may need to update ZChat.",
+                "0.00017 ZEC: ZChat shows you the price and asks first, even if you have allowed handshake " +
+                "transactions. Nothing is paid until you agree. Your contact may need to update ZChat.",
             "Gratis si los relays llegan a tu contacto. Si no, se envía una transacción de enlace en la cadena " +
-                "que cuesta al menos 0,00017 ZEC. Si ya permitiste las transacciones de enlace, se paga sin otra " +
-                "pregunta; si no, no se paga nada hasta que aceptes. Puede que tu contacto tenga que actualizar ZChat.",
+                "que cuesta al menos 0,00017 ZEC: ZChat te muestra el precio y te pregunta antes, aunque hayas " +
+                "permitido las transacciones de enlace. No se paga nada hasta que aceptes. Puede que tu contacto " +
+                "tenga que actualizar ZChat.",
         )
         assertFalse("as you allowed" in en.getValue("chat_menu_reconnect_subtitle"))
         assertFalse("como autorizaste" in es.getValue("chat_menu_reconnect_subtitle"))
+        assertFalse("without another question" in en.getValue("chat_menu_reconnect_subtitle"))
+        assertFalse("sin otra pregunta" in es.getValue("chat_menu_reconnect_subtitle"))
     }
 
     @Test

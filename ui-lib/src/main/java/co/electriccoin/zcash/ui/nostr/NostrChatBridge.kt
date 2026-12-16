@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Plumbing between [NostrInboxManager] and the chat layer. The foreground service is
@@ -124,6 +125,7 @@ object NostrChatBridge {
         if (dropped.isNotEmpty()) {
             // Not marked seen, so a relay replay can still bring them; the watchdog forces one once a reader is alive.
             pendingRedelivery.set(true)
+            relayCopiesDropped.incrementAndGet()
             Log.w(TAG, "held list full — dropped the ${dropped.size} oldest held message(s), left for relay redelivery")
         }
         heldVersion.value += 1
@@ -171,18 +173,102 @@ object NostrChatBridge {
      * Watchdog hook (called from NostrInboxManager's periodic liveness timer). Returns true — and atomically
      * clears the flag — iff a DM/reaction was missed for lack of a live collector AND a ChatViewModel collector
      * is alive NOW ([_inbound.subscriptionCount] > 0, the same liveness signal [dispatch] uses to decide
-     * mark-seen). The caller then forces a dedup-clearing backlog replay ([NostrRelayPool.redeliverBacklog]) so
-     * the missed event finally reaches the live collector. Returns false WITHOUT clearing while no collector is
-     * alive, so the (costly) dedup clear is deferred until it can actually deliver rather than churning a full
-     * backlog re-decrypt into a screen with nothing to receive it.
+     * mark-seen), or (ZC-2735) a relay key was newly bound since the last tick, with or without a collector. The
+     * caller then forces a dedup-clearing backlog replay ([NostrRelayPool.redeliverBacklog]) so the missed event
+     * finally reaches the live collector (or, for a bound key, the notifier and the held list). Otherwise it returns
+     * false WITHOUT clearing while no collector is alive, so the (costly) dedup clear is deferred until it can
+     * actually deliver rather than churning a full backlog re-decrypt into a screen with nothing to receive it.
      */
     fun consumePendingRedelivery(): Boolean {
         // Gate first (see shouldConsumeRedelivery): while no collector is alive, defer WITHOUT clearing so
         // the miss survives to a later tick. getAndSet(false) then consumes-once. The watchdog is the only
         // caller (single-threaded loop) and dispatch only ever SETS the flag, so no concurrent clear races.
         noteEndedHeldConnections()
+        // ZC-2735: a relay key newly bound to a contact gets its one redelivery with or without a chat screen: the early
+        // reply's copy then reaches the notifier and is held for the next screen. A live reader is served by it too.
+        if (boundKeyRedelivery.getAndSet(false)) {
+            if (_inbound.subscriptionCount.value > 0) pendingRedelivery.set(false)
+            return true
+        }
         if (!shouldConsumeRedelivery(pendingRedelivery.get(), _inbound.subscriptionCount.value)) return false
         return pendingRedelivery.getAndSet(false)
+    }
+
+    // ZC-2734, ZC-2735: set when a relay key was newly bound to a contact ([noteRelayKeyBound], or a remembered early key
+    // found bound); the next watchdog tick asks one redelivery, whether or not a chat screen reads.
+    private val boundKeyRedelivery = AtomicBoolean(false)
+
+    // ZC-2739: counts the bindings that asked a relay re-fetch; RelaySinceLine lowers one REQ per relay per new count.
+    private val boundKeyGeneration = AtomicLong(0)
+
+    // ZC-2739: counts relay copies dropped before they reached a chat screen or the held list (a full held list, a full
+    // inbox buffer); RelaySinceLine ends a lowered re-fetch only if none was dropped while it ran.
+    private val relayCopiesDropped = AtomicLong(0)
+
+    /** ZC-2739: how many bindings have asked a relay re-fetch below the `since` line (RelaySinceLine). */
+    fun boundKeyGeneration(): Long = boundKeyGeneration.get()
+
+    /** ZC-2739: how many relay copies were dropped before a chat screen or the held list took them. */
+    fun droppedRelayCopies(): Long = relayCopiesDropped.get()
+
+    /**
+     * ZC-2734: a bind site wrote [pubkeyHex] as a contact's relay key for the first time. A reply from that key that came
+     * before the binding was not shown, and the early-DM memory below may have forgotten it (its time or key count), so
+     * one redelivery is asked regardless; the seen list keeps every message to one delivery. ZC-2739: that reply's wrap
+     * may lie below the relay `since` line (back-dated up to 48 h, the binding hours later), so the binding also asks
+     * one REQ per relay from below the line (RelaySinceLine). Only counters and a flag, in memory.
+     */
+    fun noteRelayKeyBound(
+        pubkeyHex: String,
+        prefs: ZchatPreferences? = null,
+    ) {
+        noteBoundFloor(pubkeyHex, prefs ?: unhandledPrefs)
+        boundKeyGeneration.incrementAndGet()
+        boundKeyRedelivery.set(true)
+        Log.d(TAG, "ZC-2734: relay key ${pubkeyHex.take(8)}… newly bound — asking one redelivery")
+    }
+
+    // ZC-2746 (Fable F1): relay key -> the seen list's floor when the key was bound, and when. Until the floor rises past
+    // that value, no wrap from this key can have left the list after being handled (every handled wrap from it was marked
+    // after the binding, and its eviction would raise the floor), so for its wraps at or below that floor the list alone
+    // decides: a never-handled early reply the binding's re-fetch brings back is not taken for seen. In memory only, at
+    // most [EARLY_CAP] keys, each for the re-fetch window (RelaySinceLine.BOUND_KEY_REFETCH_SEC).
+    private class BoundFloor(
+        val floorSec: Long,
+        val boundAtSec: Long,
+    )
+
+    private val boundFloors = LinkedHashMap<String, BoundFloor>() // guarded by itself
+
+    private fun noteBoundFloor(
+        pubkeyHex: String,
+        prefs: ZchatPreferences?,
+    ) {
+        val floor = prefs?.let { runCatching { it.nostrSeenFloorSec() }.getOrNull() } ?: return
+        val nowSec = System.currentTimeMillis() / 1000
+        synchronized(boundFloors) {
+            // The first binding counts: a later note of the same key never widens what the list alone decides.
+            if (boundFloors[pubkeyHex]?.let { nowSec - it.boundAtSec <= RelaySinceLine.BOUND_KEY_REFETCH_SEC } == true) return
+            boundFloors.remove(pubkeyHex)
+            boundFloors[pubkeyHex] = BoundFloor(floor, nowSec)
+            while (boundFloors.size > EARLY_CAP) boundFloors.remove(boundFloors.keys.iterator().next())
+        }
+    }
+
+    /** ZC-2746: [ZchatPreferences.hasSeenNostrEvent] with the wrap time, but by the list alone for a key bound as above. */
+    private fun alreadyHandled(
+        dm: NostrInboxManager.InboundDm,
+        prefs: ZchatPreferences,
+    ): Boolean {
+        if (!prefs.hasSeenNostrEvent(dm.eventId, dm.wrapCreatedAtSec)) return false
+        val bound = synchronized(boundFloors) { boundFloors[dm.senderPubkeyHex] } ?: return true
+        val floor = runCatching { prefs.nostrSeenFloorSec() }.getOrNull() ?: return true
+        val nowSec = System.currentTimeMillis() / 1000
+        if (floor > bound.floorSec || nowSec - bound.boundAtSec > RelaySinceLine.BOUND_KEY_REFETCH_SEC) {
+            synchronized(boundFloors) { boundFloors.remove(dm.senderPubkeyHex, bound) }
+            return true
+        }
+        return prefs.hasSeenNostrEvent(dm.eventId)
     }
 
     /**
@@ -305,18 +391,20 @@ object NostrChatBridge {
             }
         // Read the seen list outside this lock (the store takes its own).
         val handled = finished.filter { id -> prefs != null && runCatching { prefs.hasSeenNostrEvent(id) }.getOrDefault(false) }
+        val early = lowestEarlyWrapSec(nowSec)
         return synchronized(unhandled) {
             handled.forEach { id -> if (unhandled[id]?.readerFinished == true) unhandled.remove(id) }
             unhandled.entries.removeAll { it.value.wrapCreatedAtSec < tooOld }
             droppedUnhandled.entries.removeAll { it.value < tooOld }
             val lowest = unhandled.values.minOfOrNull { it.wrapCreatedAtSec }
-            listOfNotNull(lowest, droppedUnhandled.keys.firstOrNull()).minOrNull()
+            listOfNotNull(lowest, droppedUnhandled.keys.firstOrNull(), early).minOrNull()
         }
     }
 
     /** KI-24: a relay message was lost before it reached [dispatch] (NostrInboxManager's buffer was full). */
     fun flagRedelivery() {
         pendingRedelivery.set(true)
+        relayCopiesDropped.incrementAndGet()
     }
 
     // #251 — sentinel [InboundChat.peerAddress] for a ZBOOT that arrived from a NOSTR pubkey we do NOT
@@ -591,6 +679,18 @@ object NostrChatBridge {
         slot: String,
         recipientPubkeyHex: String,
         rebuild: suspend () -> String?,
+    ): RelayRepair = repairRelayCopyAfter(slot, recipientPubkeyHex, beforeMarkChanges = { true }, rebuild = rebuild)
+
+    /**
+     * ZC-1274 (ZC-2289) — [repairRelayCopy] with [beforeMarkChanges], run once a relay took the copy, before the mark is
+     * removed (CONFIRMED) or replaced (RESENT_UNCONFIRMED); false keeps the mark as it was (KEPT_UNCONFIRMED), so nothing
+     * the caller must write first is ever missing while the mark is gone.
+     */
+    suspend fun repairRelayCopyAfter(
+        slot: String,
+        recipientPubkeyHex: String,
+        beforeMarkChanges: () -> Boolean,
+        rebuild: suspend () -> String?,
     ): RelayRepair {
         val marks = relayCopyMarks ?: return RelayRepair.NOT_MARKED
         val read = runCatching { marks.get(slot) }.getOrNull() ?: return RelayRepair.NOT_MARKED
@@ -606,6 +706,7 @@ object NostrChatBridge {
             val kept = if (mark.rumorId.isEmpty() || late) null else resendKept(mark.rumorId, recipientPubkeyHex)
             if (kept != null) {
                 if (kept.acks == 0) return RelayRepair.KEPT_UNCONFIRMED
+                if (!beforeMarkChanges()) return RelayRepair.KEPT_UNCONFIRMED
                 val removed = replaceRelayCopyIfUnchanged(marks, slot, read, null)
                 if (removed) Log.i(RELAY_COPY_TAG, "$kind copy ${mark.rumorId.take(8)} confirmed from its kept wrap")
                 return if (removed) RelayRepair.CONFIRMED else RelayRepair.KEPT_UNCONFIRMED
@@ -614,6 +715,8 @@ object NostrChatBridge {
             val sent = publish(memo, recipientPubkeyHex)
             val rumorId = sent.messageId
             return when {
+                (sent.acks > 0 || (sent.readableAcks > 0 && !rumorId.isNullOrEmpty())) && !beforeMarkChanges() ->
+                    RelayRepair.KEPT_UNCONFIRMED
                 sent.acks > 0 ->
                     if (replaceRelayCopyIfUnchanged(marks, slot, read, null)) {
                         Log.i(RELAY_COPY_TAG, "$kind copy re-sent as ${rumorId.orEmpty().take(8)} (${sent.acks} shared)")
@@ -771,6 +874,16 @@ object NostrChatBridge {
         chatNotifier = null
     }
 
+    // ZC-2755: the event ids dispatch is handing to [chatNotifier] right now, after [alreadyHandled] judged them never
+    // handled. The notifier asks [isDispatchedAsUnhandled] instead of repeating the floor check, which the ZC-2746
+    // exemption overrides for a key bound since the floor last rose. In memory, only for the length of the call.
+    private val notifyingUnhandled: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet()
+
+    /** ZC-2755: true while dispatch hands [eventId] to the chat notifier as a wrap it judged never handled. */
+    internal fun isDispatchedAsUnhandled(eventId: String): Boolean = eventId in notifyingUnhandled
+
     // B8 — armed one-shot "open the Requests sheet" signal (survives cold-start nav); the chat-list screen
     // consumes it once its request list has seeded. Set by a notification/in-app-banner tap.
     private val _openRequestsSheetArmed = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -906,7 +1019,8 @@ object NostrChatBridge {
         // replay defense the freshness windows below merely backstop; we mark an id seen only AFTER it's
         // been handled (below), so a buffer-full drop isn't permanently suppressed and can still redeliver.
         // KI-24: also a wrap older than the seen list's floor (its id may have left the list; never above now − 49 h).
-        if (prefs.hasSeenNostrEvent(dm.eventId, dm.wrapCreatedAtSec)) {
+        // ZC-2746: by the list alone for a key bound since the floor last rose ([alreadyHandled]).
+        if (alreadyHandled(dm, prefs)) {
             Log.d(TAG, "ignoring already-handled gift-wrap ${dm.eventId.take(8)}… from $peer (replay)")
             return
         }
@@ -928,9 +1042,10 @@ object NostrChatBridge {
                 Log.w(TAG, "ignoring out-of-window ZCALL from $peer (age=${ageSec}s, window ±${CALL_SIGNAL_MAX_AGE_SEC}s — replayed/forged)")
                 return
             }
-            // ZC-1883 (owner W-146): a call from the ZChat Team contact (its address, an alias of it, or its configured
-            // relay key) never rings, in any mode. Marked seen so a relay replay of the same wrap is not judged again.
-            if (TeamCallBlock.isTeamSender(peer, prefs.resolvePeerAddress(peer), dm.senderPubkeyHex)) {
+            // ZC-1883 (owner W-146): a call from the ZChat Team contact (its address, an alias of it either way, ZC-1884, or
+            // its configured relay key) never rings, in any mode. Marked seen so a relay replay of the same wrap is not
+            // judged again.
+            if (TeamCallBlock.isTeamSender(peer, dm.senderPubkeyHex, prefs)) {
                 Log.w(TAG, "DROPPED ZCALL from the ZChat Team contact (calls with the Team are off)")
                 prefs.markNostrEventSeen(dm.eventId, dm.wrapCreatedAtSec)
                 return
@@ -977,7 +1092,12 @@ object NostrChatBridge {
             )
         // R9-6: alert the user (the notifier skips control payloads, replays, muted chats and the Silent level).
         chatNotifier?.let { notify ->
-            runCatching { notify(chat) }.onFailure { Log.w(TAG, "chat notifier failed for ${dm.eventId.take(8)}…", it) }
+            notifyingUnhandled += chat.eventId
+            try {
+                runCatching { notify(chat) }.onFailure { Log.w(TAG, "chat notifier failed for ${dm.eventId.take(8)}…", it) }
+            } finally {
+                notifyingUnhandled -= chat.eventId
+            }
         }
         // T1b-2: straight to a live reader, else HELD (see [hold]) until a chat screen reads. At 00089d8d9 a message
         // with no reader was emitted into nothing (replay 0) and one that met a full buffer was dropped.
@@ -1098,8 +1218,12 @@ object NostrChatBridge {
         }
     }
 
-    /** ZC-1337: a kept key that is now bound to a contact asks for one redelivery, which brings its messages through [dispatch]. */
+    /**
+     * On each watchdog tick: a remembered early key now bound ([noteBoundEarlyKeys], ZC-2728) and a kept key now bound
+     * (ZC-1337) each ask for one redelivery, which brings their messages' relay copies through [dispatch].
+     */
     private fun noteEndedHeldConnections() {
+        noteBoundEarlyKeys()
         if (heldConnectionKeys.isEmpty()) return
         val prefs = unhandledPrefs ?: return
         val ended = heldConnectionKeys.filter { key -> runCatching { prefs.findPeerByNostrPubkey(key) != null }.getOrDefault(false) }
@@ -1107,6 +1231,64 @@ object NostrChatBridge {
             heldConnectionKeys.removeAll(ended.toSet())
             pendingRedelivery.set(true)
         }
+    }
+
+    /**
+     * ZC-2728 — EARLY REPLIES. A contact who taps Accept and writes at once can reach us over the relays from a relay key
+     * nothing names yet (no relay ZBOOT held, the answer not yet bound). Such a DM is not shown (it may be anyone's), but
+     * its key is remembered here with its wrap time: once the key is bound to a contact ([noteBoundEarlyKeys], on each
+     * watchdog tick) one redelivery brings its relay copy through the normal path, where the seen list keeps it to one
+     * delivery. Only keys and times, in memory, at most [EARLY_CAP] keys (oldest dropped first) for [EARLY_TTL_SEC]; the
+     * relay line stays at or below their wrap times meanwhile. A key never bound shows nothing and simply ages out.
+     * ZC-2734: a binding after the key left this memory still asks its redelivery, from the bind site ([noteRelayKeyBound]).
+     */
+    private class EarlyDm(
+        val wrapCreatedAtSec: Long,
+        val arrivalSec: Long,
+    )
+
+    private val earlyDms = LinkedHashMap<String, EarlyDm>() // guarded by itself; relay key -> earliest wrap, first arrival
+
+    private fun noteEarlyDm(dm: NostrInboxManager.InboundDm) {
+        val nowSec = System.currentTimeMillis() / 1000
+        synchronized(earlyDms) {
+            val before = earlyDms.remove(dm.senderPubkeyHex)
+            // Grok G4: a kept wrap past the unhandled age limit gives way to the new one (it holds nothing any more).
+            val kept = before?.wrapCreatedAtSec?.takeIf { it >= nowSec - UNHANDLED_MAX_AGE_SEC }
+            val wrap = kept?.let { minOf(it, dm.wrapCreatedAtSec) } ?: dm.wrapCreatedAtSec
+            // Fable F5: a later DM (or a replay) from a remembered key keeps its first arrival, so it never re-arms the hold.
+            earlyDms[dm.senderPubkeyHex] = EarlyDm(wrap, before?.arrivalSec ?: nowSec)
+            while (earlyDms.size > EARLY_CAP) earlyDms.remove(earlyDms.keys.iterator().next())
+        }
+    }
+
+    private fun dropExpiredEarlyDms(nowSec: Long) {
+        synchronized(earlyDms) { earlyDms.values.removeAll { nowSec - it.arrivalSec >= EARLY_TTL_SEC } }
+    }
+
+    private fun lowestEarlyWrapSec(nowSec: Long): Long? {
+        dropExpiredEarlyDms(nowSec)
+        // Grok G4: like the unhandled list, a wrap past the age limit holds the line no more (dispatch drops its replay).
+        val tooOld = nowSec - UNHANDLED_MAX_AGE_SEC
+        return synchronized(earlyDms) {
+            earlyDms.values.filter { it.wrapCreatedAtSec >= tooOld }.minOfOrNull { it.wrapCreatedAtSec }
+        }
+    }
+
+    /** ZC-2728: a remembered key now bound to a contact asks for one redelivery. The store is read outside the lock. */
+    private fun noteBoundEarlyKeys() {
+        dropExpiredEarlyDms(System.currentTimeMillis() / 1000)
+        val prefs = unhandledPrefs ?: return
+        val keys = synchronized(earlyDms) { earlyDms.keys.toList() }
+        if (keys.isEmpty()) return
+        val bound = keys.filter { key -> runCatching { prefs.findPeerByNostrPubkey(key) != null }.getOrDefault(false) }
+        if (bound.isEmpty()) return
+        synchronized(earlyDms) { bound.forEach { earlyDms.remove(it) } }
+        bound.forEach { noteBoundFloor(it, prefs) }
+        // ZC-2739: also one REQ from below the relay line, so a failed redelivery is asked again (Grok G2).
+        boundKeyGeneration.incrementAndGet()
+        boundKeyRedelivery.set(true)
+        Log.d(TAG, "ZC-2728: ${bound.size} relay key(s) bound after an early DM — asking one redelivery")
     }
 
     /**
@@ -1121,6 +1303,9 @@ object NostrChatBridge {
     private fun routeUnknownPubkeyAsRequest(dm: NostrInboxManager.InboundDm, prefs: ZchatPreferences) {
         val init = co.electriccoin.zcash.ui.screen.chat.model.ZMSGProtocol.parseV4Init(dm.content)
         if (init == null) {
+            // ZC-2728: not shown, but its key and wrap time are kept a while in case an answer binds the key soon after.
+            // ZC-2736: never for a blocked key, so its DMs hold nothing (the relay line, a redelivery).
+            if (!runCatching { prefs.isNostrPubkeyBlocked(dm.senderPubkeyHex) }.getOrDefault(false)) noteEarlyDm(dm)
             Log.d(TAG, "ignoring DM from unknown NOSTR pubkey ${dm.senderPubkeyHex.take(8)}… (not an INIT)")
             return
         }
@@ -1234,4 +1419,8 @@ object NostrChatBridge {
 
     // ZC-1349: how long, from its arrival, a message from a held ZBOOT's relay key may keep the relay `since` line down.
     private const val HELD_CONNECTION_MAX_HOLD_SEC = 24L * 60 * 60
+
+    // ZC-2728: how many relay keys of early DMs are remembered, and for how long after their first DM (Fable F5).
+    private const val EARLY_CAP = 512
+    private const val EARLY_TTL_SEC = 30L * 60
 }

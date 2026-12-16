@@ -179,7 +179,8 @@ abstract class PublishToGooglePlay @Inject constructor(
         serviceAccountKey: String,
         publisherApiKey: String
     ) {
-        val packageName = project.property("ZCASH_RELEASE_PACKAGE_NAME").toString()
+        // ZC-2224 (owner W-186): the store release, the only build on Google Play, is io.zchat.
+        val packageName = project.property("ZCHAT_PLAY_PACKAGE_NAME").toString()
 
         // Walk through the build directory and find the prepared release aab file
         val apkFile = File("app/build/outputs/bundle/zcashmainnetStoreRelease/").walk()

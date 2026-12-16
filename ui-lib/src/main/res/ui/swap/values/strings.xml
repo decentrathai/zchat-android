@@ -2,7 +2,7 @@
 <resources>
     <string name="swap_info_message">Swap %1$s with any NEAR-supported token.\n\nIf swapping TO %2$s, you will send
         funds from a 3rd party wallet and provide an address where change can be refunded.\n\nIf swapping FROM %3$s, you
-        must provide a valid address for the asset you are swapping to.</string>
+        must provide a valid address for the asset you are swapping to.\n\nQuotes, deposits and status checks go through ZChat\'s server, which passes them to NEAR Intents without your IP address and keeps no record of them. NEAR Intents sees each swap: the assets, the amounts and the addresses.</string>
     <string name="swap_info_title">Swap with</string>
     <string name="swap_select_token">Select Token</string>
     <string name="swap_select_chain">Select Chain</string>
@@ -91,4 +91,11 @@
     <string name="swap_slippage_content_description">Slippage</string>
     <!-- QA2 Q2-05 remainder (ZC-1599): the amount field's toggle between the token amount and the dollar amount. -->
     <string name="swap_amount_currency_toggle_content_description">Switch amount currency</string>
+    <!-- ZC-2120 (W-174): identifies the technology provider only (1ClickSwap API Terms 3.5); never partner, powered by or endorsement wording; NEAR Intents and 1Click stay in English. -->
+    <string name="swap_provider_note">Swaps via NEAR Intents (1Click API)</string>
+    <!-- Spoken label of the NEAR Intents logo beside swap_provider_note. -->
+    <string name="swap_provider_logo_cd">NEAR Intents logo</string>
+    <!-- ZC-2282 (W-206): shown instead of Swap or NEAR Pay in the Google Play build, on every install. Neutral: no legal or
+         regulatory claim, no blame, no company named. -->
+    <string name="swap_unavailable_region">Swaps are not available in this version of ZChat.</string>
 </resources>

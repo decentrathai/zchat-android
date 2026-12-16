@@ -6,6 +6,8 @@ import co.electriccoin.zcash.ui.screen.chat.model.AutomaticSetupKind
 import co.electriccoin.zcash.ui.screen.chat.model.ConversationMode
 import co.electriccoin.zcash.ui.screen.chat.model.HANDSHAKE_RESEND_COOLDOWN_MS
 import co.electriccoin.zcash.ui.screen.chat.model.HandshakePaidRecord
+import co.electriccoin.zcash.ui.screen.chat.model.PaidAction
+import co.electriccoin.zcash.ui.screen.chat.model.SendMessageState
 import co.electriccoin.zcash.ui.screen.chat.viewmodel.HandshakeHarness.awaitIdle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,6 +17,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -108,12 +111,27 @@ class AZbootWithAnUnknownSubmitOutcomeIsNotSentAgainByItselfTest {
             vm.reSendOurIdentity(PEER)
             awaitIdle(vm)
             assertEquals("Reconnect inside the hour paid a second ZBOOT", 1, seam.proposalsOf("ZBOOT"))
+            assertFalse(
+                "Reconnect inside the hour asked to pay a second ZBOOT (state ${HandshakeHarness.sendMessageState(vm)})",
+                HandshakeHarness.sendMessageState(vm) is SendMessageState.NeedsPaidActionConfirmation,
+            )
 
             // The hour has passed (the record is two hours old) and the first ZBOOT never arrived.
             chat.paidRecords[SLOT] = HandshakePaidRecord.encode(current, System.currentTimeMillis() - 2 * HANDSHAKE_RESEND_COOLDOWN_MS)
             vm.reSendOurIdentity(PEER)
             awaitIdle(vm)
-            assertEquals("Reconnect after the hour must send our identity again", 2, seam.submittedOf("ZBOOT"))
+            // ZC-2873 (owner W-262): the tap's on-chain ZBOOT is asked with its price first, even under the standing consent.
+            assertEquals("Reconnect after the hour paid before its priced question", 1, seam.submittedOf("ZBOOT"))
+            val question = HandshakeHarness.sendMessageState(vm) as? SendMessageState.NeedsPaidActionConfirmation
+            assertEquals(
+                "Reconnect after the hour opened no priced question (state ${HandshakeHarness.sendMessageState(vm)})",
+                PaidAction.RELAY_IDENTITY_RESEND,
+                question?.confirmation?.action,
+            )
+            assertEquals("the question quotes one on-chain message", 1, question!!.confirmation.onChainMessages)
+            vm.confirmPaidAction()
+            awaitIdle(vm)
+            assertEquals("Reconnect after the hour, answered Pay, must send our identity again", 2, seam.submittedOf("ZBOOT"))
 
             chat.tick(vm)
             awaitIdle(vm)

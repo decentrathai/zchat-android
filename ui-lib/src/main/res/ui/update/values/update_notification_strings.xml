@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ZC-2025: the one notification a background check posts when an update is published and the Zcash network refuses
+  this version (RequiredUpdateNotification.kt, FOSS builds only, once per published version).
+-->
+<resources>
+    <!-- The name of the notification category in Android's settings. -->
+    <string name="update_notification_channel_name">Required updates</string>
+    <string name="update_notification_title">Update ZChat</string>
+    <!-- %1$s is the published version name, e.g. 2.13.1. -->
+    <string name="update_notification_text">This version can\'t send on the upgraded Zcash network. Version %1$s is ready. Your balance is safe.</string>
+    <string name="update_notification_action">Update</string>
+</resources>

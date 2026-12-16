@@ -183,8 +183,11 @@ internal class ScanZashiAddressVM(
 
     private suspend fun onZip321Scanned(zip321ValidationResult: Zip321ParseUriValidation.Valid) {
         state.update { ScanValidationState.VALID }
-        zip321Scanned(zip321ValidationResult, args)
-        hasBeenScannedSuccessfully = true
+        val sheetOverScanner = zip321Scanned(zip321ValidationResult, args)
+        // ZC-2266: a sheet over the scanner (a refusal or an error) leaves the scan undone, so the next code read
+        // after the sheet is dismissed must reach this handler; ScanCameraView holds its own latch while the
+        // sheet shows and re-arms it once the scanner is resumed.
+        hasBeenScannedSuccessfully = !sheetOverScanner
     }
 
     fun onScannedError() =

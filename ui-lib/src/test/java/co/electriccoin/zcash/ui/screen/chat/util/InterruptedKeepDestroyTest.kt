@@ -57,6 +57,7 @@ class InterruptedKeepDestroyTest {
     private fun KeepRig.startPass() {
         phone.killAt = null
         phone.dieAt.clear()
+        phone.dieWhen = null
         phone.newProcess()
         phone.wipe("atProcessStart", phone.context)
     }
@@ -125,7 +126,6 @@ class InterruptedKeepDestroyTest {
                 },
                 "W6 (the settings in memory)" to { rig -> rig.phone.dieAt += "encrypted.clear" },
                 "W7 (background work)" to { rig -> rig.phone.dieAt += "work.cancelAll" },
-                "W9 (Flexa)" to { rig -> rig.phone.dieAt += "flexa.disconnect" },
             )
         for ((name, cut) in cuts) {
             KeepRig().use { rig ->
@@ -152,6 +152,40 @@ class InterruptedKeepDestroyTest {
             }
         }
     }
+
+    // The cut the W9 (Flexa) case gave before ZC-2200: after W8 and before the end. W9 is now the synchronizer's close
+    // alone (no stand-in), so the phone dies at the next one, the final pass's process list (W11), once clearAll ran
+    // (KeepRig's clearAll logs no event; it raises the wallet-scope generation).
+    @Test
+    fun `killed after W8, at the final pass - the start pass keeps the list and its key only`() =
+        KeepRig().use { rig ->
+            val manager = rig.prepare()
+            val generationBefore = rig.generation.get()
+            rig.phone.dieWhen = { step -> step == "proc.list" && rig.generation.get() > generationBefore }
+
+            rig.phone.destroy(manager)
+
+            assertTrue("fixture: W8 (clearAll) ran; events=${rig.phone.events}", rig.generation.get() > generationBefore)
+            assertTrue("fixture: the phone died", rig.phone.dead)
+            assertEquals("fixture: killed at the second process list (W11), after W4's", 2, rig.phone.count("proc.list"))
+            assertFalse("fixture: B10 was not reached", "alarm.arm" in rig.phone.events)
+            val listFile = File(rig.phone.root, list)
+            assertTrue("fixture: the list was written before the cut", listFile.isFile)
+            val listBytes = listFile.readBytes()
+            rig.startPass()
+
+            assertEquals("the files of a full run, no record", keptLeft, rig.phone.files())
+            assertFalse("no record", rig.phone.recordFile.exists())
+            assertArrayEquals("the list byte for byte", listBytes, listFile.readBytes())
+            assertEquals("its key and no other", setOf(KeepRig.ALIAS), rig.phone.keys.toSet())
+            assertEquals(
+                "the start pass finished",
+                "Finished",
+                rig.phone
+                    .wipeField("startOutcome")!!
+                    .javaClass.simpleName
+            )
+        }
 
     @Test
     fun `a start pass that finishes cancels the alarm and the job, one that does not finish leaves them`() {

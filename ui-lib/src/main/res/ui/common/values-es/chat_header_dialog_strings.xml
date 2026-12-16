@@ -23,6 +23,9 @@
     <string name="chat_a11y_mode_shielded">Modo: Shielded</string>
     <string name="chat_a11y_mode_tunnel">Modo: Tunnel</string>
     <string name="chat_a11y_mode_open">Modo: Open</string>
+    <!-- ZC-2805: borradores del agente para la revisión. "Aceptar" es chat_request_accept. -->
+    <string name="chat_a11y_mode_tunnel_pending">Modo: Tunnel, a la espera de que toques Aceptar</string>
+    <string name="chat_mode_dialog_tunnel_pending">Tunnel, a la espera de que toques Aceptar: tu contacto inició un chat Tunnel. Hasta que toques Aceptar, no se envía ningún mensaje desde este chat. Aceptar envía tu respuesta en la cadena, al precio que se muestra a su lado; una vez enviada tu respuesta, este chat pasa a Tunnel y sus mensajes van gratis por los relays.</string>
     <string name="chat_mode_dialog_change">Cambiar el modo</string>
     <!-- %1$s = lo mínimo que cuesta este mensaje, en ZEC. -->
     <string name="chat_send_cost_label">Enviar · al menos %1$s ZEC</string>
@@ -30,7 +33,7 @@
     <string name="chat_send_cost_cd">Enviar. Cuesta al menos %1$s ZEC.</string>
     <!-- ZC-1482: agent drafts, listed for REVIEW.md. Pool names (Ironwood, Orchard, Sapling) are names. -->
     <string name="chat_mode_intro_title">Elige cómo viaja cada chat</string>
-    <string name="chat_mode_intro_tunnel_body">Tunnel: un intercambio de claves seguro y luego mensajes gratis por los mismos relays de Nostr que Open. Si nunca terminaste un intercambio de claves con este contacto, cambiar a Tunnel cuesta dos o tres pagos en la cadena, cada uno de al menos 0,00017 ZEC; el número exacto se muestra antes de pagar, y ambos necesitan ZChat 2.13 o más reciente.</string>
+    <string name="chat_mode_intro_tunnel_body">Tunnel: un intercambio de claves seguro y luego mensajes gratis por los mismos relays de Nostr que Open. Si nunca terminaste un intercambio de claves con este contacto, cambiar a Tunnel cuesta hasta dos pagos en la cadena, cada uno de al menos 0,00017 ZEC; el número exacto se muestra antes de pagar, y ambos necesitan ZChat 2.13 o más reciente.</string>
     <string name="chat_mode_intro_open_body">Mensajes gratis y cifrados de extremo a extremo por tres relays de Nostr, uno de ZChat y dos de otras personas. Los relays no pueden leerlos. Pero cada relay puede ver tu clave de chat (una sola clave para todos tus chats), tu dirección IP, cuándo estás en línea y a qué claves de chat envías. Necesita el código ZCHAT del contacto (escanea su QR o pega su enlace zchat:), que lleva su clave de chat; si solo tienes una dirección de Zcash, usa Tunnel. Admite llamadas de voz.</string>
     <string name="chat_mode_intro_footer">Los tres modos están cifrados de extremo a extremo. El modo se elige en cada conversación y se puede cambiar cuando quieras en la cabecera del chat.</string>
     <string name="chat_privacy_card_pool">Pool:</string>

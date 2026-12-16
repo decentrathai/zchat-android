@@ -84,6 +84,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -127,6 +129,8 @@ fun AiTabView(
     // "Send via ZCHAT": caches the bitmap, arms PendingShareStore, and opens the in-app SharePicker.
     // Wired in AndroidAiTab (needs the NavigationRouter). No-op default keeps previews working.
     onSendViaZchat: (Bitmap) -> Unit = {},
+    // ZC-2120 (W-174): the "Built in Venice" badge opens https://venice.ai (AndroidAiTab, ExternalUrl). Sends nothing.
+    onVeniceBadge: () -> Unit = {},
     modifier: Modifier = Modifier,
     onChatsTab: () -> Unit = {},
     onWalletTab: () -> Unit = {},
@@ -143,6 +147,21 @@ fun AiTabView(
     var confirmClearAllImages by remember { mutableStateOf(false) }
     // Tapping a gallery image opens it full-screen (where it can be saved/shared).
     var fullscreenImage by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    // ZC-2965: saving and sharing an image compress it and write to disk / the gallery; that runs on IO, one at a
+    // time, and the toast or share sheet follows on the main thread (on the tap itself it froze the app).
+    val imageWriteScope = rememberCoroutineScope()
+    val galleryWriter =
+        remember(imageWriteScope) {
+            AiImageWriter(imageWriteScope, kotlinx.coroutines.Dispatchers.IO) { req: AiImageRequest ->
+                saveBitmapToGallery(req.context, req.bitmap)
+            }
+        }
+    val shareWriter =
+        remember(imageWriteScope) {
+            AiImageWriter(imageWriteScope, kotlinx.coroutines.Dispatchers.IO) { req: AiImageRequest ->
+                writeAiShareImage(req.context, req.bitmap)
+            }
+        }
     // Live elapsed-seconds counter while a request is in flight (perceived progress + Stop).
     var elapsedSec by remember { mutableStateOf(0) }
     LaunchedEffect(state.sending) {
@@ -246,6 +265,14 @@ fun AiTabView(
             }
         }
 
+            // ZC-2557: what happens to the AI balance when the phone is lost and the phrase is restored elsewhere.
+            Text(
+                text = stringResource(R.string.ai_account_restore_note),
+                color = cc.textSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+
         Spacer(modifier = Modifier.height(12.dp))
 
         // ── Privacy notice ──────────────────────────────────────────────
@@ -257,6 +284,21 @@ fun AiTabView(
             fontSize = 11.sp,
             modifier = Modifier.padding(bottom = 8.dp),
         )
+
+            // ── ZC-2120 (W-174): the official "Built in Venice" badge (venice.ai/brand), the variant that fits
+            // the background, at its own aspect ratio (never stretched). The 10 dp around it is at least the
+            // wordmark's height, Venice's clear space. A tap opens venice.ai in the browser.
+            Image(
+                painter = painterResource(VeniceBadge.badgeForBackgroundLuminance(cc.background.luminance())),
+                contentDescription = stringResource(R.string.ai_venice_badge_cd),
+                modifier =
+                    Modifier
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onVeniceBadge)
+                        .padding(10.dp)
+                        .height(28.dp),
+            )
 
             // ── AI-KEY-P: a permanent place, in every state (change 3). ZC-1265: the small entry is that place; ────
             // the row stands behind it unless a parked key or a notice of the access makes it matter. Opening sends nothing.
@@ -668,7 +710,12 @@ fun AiTabView(
                                                 )
                                         }
                                         // SECONDARY: generic OS share, now a 44dp tap target with a bigger glyph.
-                                        IconButton(onClick = { shareAiImage(ctx, bmp) }, modifier = Modifier.size(44.dp)) {
+                                            IconButton(
+                                                onClick = {
+                                                    shareWriter.request(AiImageRequest(ctx, bmp)) { launchAiImageShare(ctx, it) }
+                                                },
+                                                modifier = Modifier.size(44.dp),
+                                            ) {
                                                 Icon(
                                                     Icons.Default.Share,
                                                     contentDescription = stringResource(R.string.ai_share_image),
@@ -951,7 +998,7 @@ fun AiTabView(
                                 // SECONDARY: generic OS share — now a larger 48dp tap target with a
                                 // bigger glyph (user reported it was too small).
                                 IconButton(
-                                    onClick = { shareAiImage(fsCtx, fbmp) },
+                                        onClick = { shareWriter.request(AiImageRequest(fsCtx, fbmp)) { launchAiImageShare(fsCtx, it) } },
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
@@ -981,9 +1028,7 @@ fun AiTabView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    val ok = saveBitmapToGallery(fsCtx, fbmp)
-                                        val message = fsCtx.getString(if (ok) R.string.ai_image_saved else R.string.ai_image_save_failed)
-                                        Toast.makeText(fsCtx, message, Toast.LENGTH_SHORT).show()
+                                        galleryWriter.request(AiImageRequest(fsCtx, fbmp)) { ok -> toastAiImageSaved(fsCtx, ok) }
                                 },
                             contentScale = ContentScale.Fit,
                         )
@@ -1255,9 +1300,24 @@ private fun ConfirmDialog(
     }
 }
 
+/** ZC-2965: what a save or share write needs; the write runs on IO through [AiImageWriter]. */
+private class AiImageRequest(
+    val context: Context,
+    val bitmap: Bitmap,
+)
+
+private fun toastAiImageSaved(
+    context: Context,
+    ok: Boolean,
+) {
+    val message = context.getString(if (ok) R.string.ai_image_saved else R.string.ai_image_save_failed)
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
 /**
  * Save a generated image bitmap to the device's Pictures/ZCHAT folder via MediaStore.
  * Works on Android 10+ without any storage permission (scoped storage).
+ * Disk and gallery work: called only from [AiImageWriter]'s write, on IO (ZC-2965).
  */
 private fun saveBitmapToGallery(context: android.content.Context, bitmap: Bitmap): Boolean {
     val filename = "zchat-ai-${System.currentTimeMillis()}.png"
@@ -1306,11 +1366,11 @@ private fun shareAiText(context: Context, text: String) {
 }
 
 /**
- * Share an AI-generated image. Writes the bitmap to the app's external cache, exposes it
- * via FileProvider, and launches Android's Share sheet with the content URI. Same picker
- * lets the user route into ZCHAT, any other gallery/messaging app, or copy.
+ * Share an AI-generated image, step one: writes the bitmap to the app's cache and exposes it via FileProvider.
+ * Disk work: called only from [AiImageWriter]'s write, on IO (ZC-2965); [launchAiImageShare] then opens the
+ * Share sheet with the content URI. Same picker lets the user route into ZCHAT, any other app, or copy.
  */
-private fun shareAiImage(context: Context, bitmap: Bitmap) {
+private fun writeAiShareImage(context: Context, bitmap: Bitmap): Result<Uri> =
     runCatching {
         val cacheDir = java.io.File(context.cacheDir, "ai-share").apply { mkdirs() }
         // Use a stable-ish filename so re-shares don't accumulate cruft (cache cleanup is OS-driven).
@@ -1319,19 +1379,29 @@ private fun shareAiImage(context: Context, bitmap: Bitmap) {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
         val authority = getShareFileProviderAuthority(context)
-        val uri: Uri = FileProvider.getUriForFile(context, authority, file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.ai_shared_from))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(intent, context.getString(R.string.ai_share_image))
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
-    }.onFailure {
-        Toast.makeText(context, context.getString(R.string.ai_share_failed, it.message.toString()), Toast.LENGTH_SHORT).show()
+        FileProvider.getUriForFile(context, authority, file)
     }
+
+/** Opens the Share sheet for the image [writeAiShareImage] wrote, or toasts its failure; main thread. */
+private fun launchAiImageShare(
+    context: Context,
+    written: Result<Uri>,
+) {
+    written
+        .mapCatching { uri ->
+            val intent =
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.ai_shared_from))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            val chooser = Intent.createChooser(intent, context.getString(R.string.ai_share_image))
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+        }.onFailure {
+            Toast.makeText(context, context.getString(R.string.ai_share_failed, it.message.toString()), Toast.LENGTH_SHORT).show()
+        }
 }
 
 /**

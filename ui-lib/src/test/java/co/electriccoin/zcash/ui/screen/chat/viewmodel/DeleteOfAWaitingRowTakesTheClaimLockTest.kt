@@ -62,6 +62,8 @@ class DeleteOfAWaitingRowTakesTheClaimLockTest {
         runBlocking {
             val world = FundsConfirmingChat(PEER)
             val vm = world.screen()
+            // ZC-2216 Rev 2 (§4): the screen holds the hidden set a Delete reads (chatShowsAnotherRow), as a live screen does.
+            canHideMessages(vm)
             val account = syntheticZashiAccount()
             world.chat.prefs.addPendingMessage(
                 ZchatPreferences.PendingMessageData(

@@ -12,6 +12,12 @@ import kotlin.test.assertTrue
  * with the mainnet height (.3) and refuses anything below it.
  *
  * At RED the guard only checks for the "-nu7-zchat." substring.
+ *
+ * ZC-4068 (NU8 hotfix on 2.13.1, work/nu8-hotfix): from mainnet block 3,685,000 every build below NU8 signs under NU7
+ * and nodes refuse its sends. The 2.13.1 line takes exactly build 30 (.3 plus NU8 only): .4 to .7 also carry the ZIP
+ * 2009 fee rule, the SDK's own Tor lightwalletd calls and own full fetch, which the 2.13.1 app was never changed or
+ * tested for (its Kotlin fee estimate is 5,000 per action, as .3 and .30 charge). So on this line the guard refuses
+ * every other build, above as well as below.
  */
 class SdkPinRefusesTestnetOnlyNu7BuildsTest {
     @Test
@@ -26,6 +32,24 @@ class SdkPinRefusesTestnetOnlyNu7BuildsTest {
                 "zchatSdkMinBuild" in
                 settings.substringAfter("val zchatSdkMinBuild"),
             "the guard must parse the build number and compare it with zchatSdkMinBuild",
+        )
+    }
+
+    @Test
+    fun `the 2_13_1 hotfix line takes exactly SDK build 30`() {
+        val settings = File(ChatResourceText.repoRoot, "settings.gradle.kts").readText()
+        assertTrue(
+            Regex("""val\s+zchatSdkRequiredBuild\s*=\s*30\b""").containsMatchIn(settings),
+            "settings.gradle.kts must name build 30 (.3 plus NU8 only) as the one SDK build of the 2.13.1 line",
+        )
+        assertTrue(
+            Regex("""zchatSdkBuild\s*!=\s*zchatSdkRequiredBuild""").containsMatchIn(settings),
+            "the guard must refuse every build but zchatSdkRequiredBuild, above as well as below",
+        )
+        val properties = File(ChatResourceText.repoRoot, "gradle.properties").readText()
+        assertTrue(
+            Regex("""(?m)^ZCASH_SDK_VERSION=3\.0\.0-nu7-zchat\.30$""").containsMatchIn(properties),
+            "gradle.properties must pin 3.0.0-nu7-zchat.30",
         )
     }
 }

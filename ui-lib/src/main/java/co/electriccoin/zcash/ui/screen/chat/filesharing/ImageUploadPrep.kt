@@ -24,7 +24,8 @@ import java.io.File
  *   5. JPEG-compress at [jpegQuality] (memory-bounded by the now-downscaled bitmap, not source).
  *   6. Recycle the bitmap aggressively.
  *
- * For sources below [compressBytesThreshold], read straight through without re-decoding.
+ * For sources at or below [compressBytesThreshold], read straight through without re-decoding, but with the
+ * metadata removed by [ImageMetadataStrip] (ZC-2602); a source it cannot strip takes the re-encode path.
  */
 object ImageUploadPrep {
 
@@ -55,9 +56,15 @@ object ImageUploadPrep {
         }
 
         if (sourceSize != null && sourceSize <= compressBytesThreshold) {
-            return contentResolver.openInputStream(uri)?.use { it.readBytes() }.also {
-                if (it == null) Log.w(TAG, "reject: openInputStream returned null (small-file path)")
+            val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (raw == null) {
+                Log.w(TAG, "reject: openInputStream returned null (small-file path)")
+                return null
             }
+            // ZC-2602: never send the original bytes; they carry Exif GPS / device tags and XMP. Strip the metadata
+            // without re-encoding, or (unknown format, malformed structure) fall through to the re-encode below.
+            ImageMetadataStrip.strip(raw)?.let { return it }
+            Log.w(TAG, "small-file path: metadata strip not possible, re-encoding")
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -93,12 +100,17 @@ object ImageUploadPrep {
             return null
         }
 
+        // ZC-2660: BitmapFactory ignores the Exif Orientation and compress writes no Exif, so turn the (sampled)
+        // pixels upright here; the re-encoded bytes then carry no Orientation tag and no other metadata (ZC-2602).
+        val orientation = BitmapOrientation.read { contentResolver.openInputStream(uri) }
+        val upright = BitmapOrientation.upright(decoded, orientation)
+
         return try {
             val out = ByteArrayOutputStream()
-            decoded.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+            upright.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
             out.toByteArray()
         } finally {
-            decoded.recycle()
+            upright.recycle()
         }
     }
 

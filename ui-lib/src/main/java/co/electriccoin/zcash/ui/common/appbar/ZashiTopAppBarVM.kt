@@ -12,7 +12,6 @@ import co.electriccoin.zcash.ui.common.model.KeystoneAccount
 import co.electriccoin.zcash.ui.common.model.WalletAccount
 import co.electriccoin.zcash.ui.common.model.ZashiAccount
 import co.electriccoin.zcash.ui.common.provider.GetVersionInfoProvider
-import co.electriccoin.zcash.ui.common.repository.ConfigurationRepository
 import co.electriccoin.zcash.ui.common.usecase.GetWalletAccountsUseCase
 import co.electriccoin.zcash.ui.design.R
 import co.electriccoin.zcash.ui.design.component.IconButtonState
@@ -37,7 +36,6 @@ class ZashiTopAppBarVM(
     private val standardPreferenceProvider: StandardPreferenceProvider,
     private val navigationRouter: NavigationRouter,
     private val getVersionInfo: GetVersionInfoProvider,
-    private val configurationRepository: ConfigurationRepository,
 ) : ViewModel() {
     private val isHideBalances: StateFlow<Boolean?> = booleanStateFlow(StandardPreferenceKeys.IS_HIDE_BALANCES)
 
@@ -116,9 +114,9 @@ class ZashiTopAppBarVM(
     private fun onInfoClick(accounts: List<WalletAccount>?) =
         viewModelScope.launch {
             if (getVersionInfo().distribution == DistributionDimension.FOSS) {
-                val isFlexaAvailable = configurationRepository.isFlexaAvailable()
+                // ZC-2200: Flexa (always off in ZChat) is gone; the FOSS build still opens More when a Keystone is connected.
                 val isKSConnected = accounts.orEmpty().any { it is KeystoneAccount }
-                if (!isFlexaAvailable && isKSConnected) {
+                if (isKSConnected) {
                     navigationRouter.forward(MoreArgs)
                 } else {
                     navigationRouter.forward(IntegrationsArgs)

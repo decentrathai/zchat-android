@@ -1056,6 +1056,8 @@ class AiAccountAccess(
                     .put(FIELD_PUBLIC_KEY, proof.publicKey)
                     .put(FIELD_SIGNATURE, proof.signature)
                     .put(FIELD_CREATE, create)
+                    // ZC-2686: the 2.13.1 app claims its trial only on the sign-in that opens an account.
+                    .apply { if (create) put(FIELD_TRIAL, TRIAL_LATER) }
                     .toString()
             val reply = ask("POST", SIGN_IN, null, body)
             if (!holds(fence)) return NoSignIn(text(NOT_READY))
@@ -1470,6 +1472,8 @@ class AiAccountAccess(
         private const val FIELD_WALLET_PROOF = "walletProof"
         private const val FIELD_CREATE = "create"
         private const val FIELD_CREATED = "created"
+        private const val FIELD_TRIAL = "trial"
+        private const val TRIAL_LATER = "later"
         private const val FIELD_TOKEN = "token"
         private const val FIELD_USER_ID = "userId"
         private const val FIELD_FOUND = "found"

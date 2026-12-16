@@ -34,4 +34,6 @@
     <string name="about_quantum_learn_more">Aprende más sobre la hoja de ruta cuántica de Zcash</string>
     <string name="about_quantum_badge_tooltip">Los fondos nuevos usan el pool Ironwood de Zcash</string>
     <string name="about_check_for_updates">Buscar actualizaciones</string>
+    <!-- ZC-2120 (W-174): borrador (W-171.3). -->
+    <string name="about_trademark_notice">Venice y NEAR Intents son marcas comerciales de sus respectivos titulares. ZChat es independiente y no está afiliado a ellos ni cuenta con su respaldo.</string>
 </resources>

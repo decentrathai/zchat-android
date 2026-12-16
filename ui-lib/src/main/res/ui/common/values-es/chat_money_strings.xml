@@ -15,6 +15,16 @@
         <item quantity="many">Llegó un intercambio de claves a este chat. No se ha pagado nada. Aceptar envía hasta %1$d transacciones de enlace (al menos %2$s ZEC con comisiones) para completarlo. No prueba quién lo envió: compara el número de seguridad con tu contacto.</item>
         <item quantity="other">Llegó un intercambio de claves a este chat. No se ha pagado nada. Aceptar envía hasta %1$d transacciones de enlace (al menos %2$s ZEC con comisiones) para completarlo. No prueba quién lo envió: compara el número de seguridad con tu contacto.</item>
     </plurals>
+    <!-- ZC-2836 (borrador para revisión nativa): el texto del aviso mientras la respuesta de Aceptar puede haberse enviado o no pudo terminarse; nunca "No se ha pagado nada". -->
+    <string name="chat_request_banner_answer_may_have_gone">Esta dirección inició un chat seguro contigo. Puede que tu respuesta ya se haya enviado y pagado: lee la línea de abajo antes de volver a tocar Aceptar.</string>
+    <!-- ZC-2836 (borrador): lo mismo en un chat al que ya escribimos. -->
+    <string name="chat_request_banner_answer_may_have_gone_known">Llegó un intercambio de claves a este chat. Puede que tu respuesta ya se haya enviado y pagado: lee la línea de abajo antes de volver a tocar Aceptar. No prueba quién lo envió: compara el número de seguridad con tu contacto.</string>
+    <!-- ZC-2849 (borrador para revisión nativa): la frase tras chat_request_banner_answer_may_have_gone(_known). %1$d = transacciones de enlace, %2$s = lo mínimo que cuestan en ZEC. -->
+    <plurals name="chat_request_banner_accept_again_price">
+        <item quantity="one">Si Aceptar paga ahora, envía %1$d transacción de enlace (al menos %2$s ZEC con comisiones).</item>
+        <item quantity="many">Si Aceptar paga ahora, envía hasta %1$d transacciones de enlace (al menos %2$s ZEC con comisiones).</item>
+        <item quantity="other">Si Aceptar paga ahora, envía hasta %1$d transacciones de enlace (al menos %2$s ZEC con comisiones).</item>
+    </plurals>
     <string name="chat_request_accept">Aceptar</string>
     <!-- ZC-1017: %1$s = el contacto, %2$s = el costo cotizado en ZEC. Borrador de agente para la revisión nativa. -->
     <string name="chat_open_tunnel_offer_full">%1$s quiere un chat Tunnel privado y ya pagó su parte. Aceptar cambia este chat a Tunnel y cuesta unos %2$s ZEC una sola vez. Después los mensajes son gratis.</string>
@@ -70,6 +80,16 @@
     <string name="paid_action_long_message">Este mensaje es largo, así que va por la cadena como varios memos en una sola transacción. Cada memo aumenta la comisión de red.</string>
     <!-- ZC-1478: borrador del agente, pendiente de la revisión de un hablante nativo. -->
     <string name="paid_action_peer_moved_to_shielded">Tu contacto ha cambiado este chat a Shielded. Ahora cada mensaje va por la cadena y cuesta ZEC. Este es tu primer mensaje desde el cambio.</string>
+    <!-- ZC-1274 (borrador para revisión nativa): la pregunta antes de un primer contacto en UNA transacción (el mensaje y el intercambio de claves). Sin argumentos; la línea del precio viene de paid_action_cost_exact. -->
+    <string name="paid_action_first_contact_one_transaction">Tu primer mensaje a este contacto, con tu intercambio de claves, va por la cadena como una sola transacción de Zcash. No se paga nada más por él.</string>
+    <!-- ZC-1274 (borrador): lo mismo con tu identidad de relay en esa transacción. Sin argumentos. -->
+    <string name="paid_action_first_contact_one_transaction_relay">Tu primer mensaje a este contacto, con tu intercambio de claves y tu identidad de relay, va por la cadena como una sola transacción de Zcash. No se paga nada más por él.</string>
+    <!-- ZC-1274 (borrador): la pregunta de una sola transacción mientras se confirman los fondos. Sin argumentos. -->
+    <string name="paid_action_first_contact_one_transaction_waits">Tu primer mensaje a este contacto, con tu intercambio de claves, va por la cadena como una sola transacción de Zcash. Tu ZEC aún se está confirmando: ahora no se paga nada. Sale solo cuando tu ZEC pueda pagarlo, o el chat te avisa de que no se pudo.</string>
+    <!-- ZC-1274 (borrador): lo mismo con tu identidad de relay. Sin argumentos. -->
+    <string name="paid_action_first_contact_one_transaction_relay_waits">Tu primer mensaje a este contacto, con tu intercambio de claves y tu identidad de relay, va por la cadena como una sola transacción de Zcash. Tu ZEC aún se está confirmando: ahora no se paga nada. Sale solo cuando tu ZEC pueda pagarlo, o el chat te avisa de que no se pudo.</string>
+    <!-- ZC-1274 (borrador): la línea del precio de un primer contacto en una transacción que espera sus fondos. %1$s = lo máximo que puede costar, en ZEC. -->
+    <string name="paid_action_cost_one_transaction_at_most">Esto cuesta como máximo %1$s ZEC, en una sola transacción. No se paga nada hasta que tu ZEC se confirme.</string>
     <string name="paid_action_status_broadcast">Enviar tu estado a cada contacto Shielded.</string>
     <!-- ZC-283: borrador de un agente; en la lista para la revisión nativa (train T5b REVIEW.md). -->
     <string name="paid_action_status_broadcast_rest">Enviar tu estado a los contactos Shielded a los que aún no ha llegado.</string>
@@ -92,6 +112,18 @@
     <string name="paid_action_kex_answer_true_price">Responder a este intercambio de claves cuesta más que el precio habitual, normalmente porque tu ZEC está repartido en varias notas pequeñas. Aún no se ha pagado nada. Si cancelas, no se paga nada y el chat queda como está.</string>
     <string name="paid_action_own_setup_true_price">Enviar el mensaje de configuración de este chat cuesta más que el precio habitual, normalmente porque tu ZEC está repartido en varias notas pequeñas. Aún no se ha pagado nada. Si cancelas, no se paga nada y el chat queda como está.</string>
     <string name="paid_action_handshake_retry">Enviando de nuevo el mensaje de configuración de este chat: tu intercambio de claves, su respuesta o tu identidad de relay, el que no salió.</string>
+    <!-- ZC-2350 (W-212): a Call or Reconnect tap after a Cancel on the first-contact question asks the price of our key exchange. Argument-free; the count and total come from paid_action_cost. -->
+    <string name="paid_action_key_exchange_after_cancel">Enviando tu intercambio de claves a este contacto. Está en espera desde que cancelaste el precio de tu primer mensaje; las llamadas y Reconectar lo necesitan.</string>
+    <!-- ZC-2873 (W-262): como en inglés. -->
+    <string name="paid_action_relay_identity_resend">Enviando tu identidad de relay a este contacto. Ahora no puede ir por los relays, así que va por la cadena. Las llamadas y Reconectar la necesitan. Si cancelas, no se paga nada.</string>
+    <!-- ZC-2878 (W-262): como en inglés. -->
+    <string name="paid_action_key_exchange_on_tap">Enviando tu intercambio de claves a este contacto. Solo puede ir por la cadena. Las llamadas y Reconectar lo necesitan. Si cancelas, no se paga nada.</string>
+    <!-- ZC-2861 (W-261.3): la línea de precio de la confirmación de Rotar clave. %1$d = contactos, %2$s = el mínimo en ZEC. -->
+    <plurals name="chat_rotation_confirm_cost">
+        <item quantity="one">%1$d contacto puede necesitar una resincronización en la cadena si los relays no le llegan: al menos %2$s ZEC con comisiones. Un contacto al que llegan los relays no cuesta nada.</item>
+        <item quantity="many">Hasta %1$d contactos pueden necesitar una resincronización en la cadena si los relays no les llegan: al menos %2$s ZEC con comisiones. Un contacto al que llegan los relays no cuesta nada.</item>
+        <item quantity="other">Hasta %1$d contactos pueden necesitar una resincronización en la cadena si los relays no les llegan: al menos %2$s ZEC con comisiones. Un contacto al que llegan los relays no cuesta nada.</item>
+    </plurals>
     <string name="paid_action_group_message">Enviar mensajes a este grupo: cada mensaje va a cada miembro al que no se puede llegar por los relays en su propia transacción en la cadena. Se pregunta una vez por grupo, y otra vez si el grupo crece.</string>
     <!-- R5-1: lo que cuesta ahora mismo un mensaje a este grupo en la cadena, con las cifras del propio envío. -->
     <string name="group_message_cost_free">Este mensaje es gratis ahora mismo: se puede llegar a todos los miembros por los relays.</string>
